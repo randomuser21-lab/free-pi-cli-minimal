@@ -4,7 +4,7 @@
 // JWT and metadata headers go only there; (b) refuses a free-pi provider whose endpoint
 // was moved away from that base (its config carries the JWT as its key); (c) marks
 // side/summary requests to free-pi with x-ad-context: none, so older conversation text
-// is never kept as ad context; (d) applies the secret-shield runtime guard when enabled.
+// is never kept as ad context.
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT } from "@freepi/shared";

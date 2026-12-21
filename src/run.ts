@@ -247,9 +247,8 @@ async function defaultFindLatestSession(cwd: string, agentDir: string): Promise<
 }
 
 /**
- * Acts on a non-"ok" version check: try the in-place self-update first, then
- * fall back to the notice / hard-stop text. Returns an exit code when the run
- * must end here, and `updateLatest` when only a banner is wanted.
+ * Acts on a non-"ok" version check: a required minimum stops the run with a
+ * short manual update message; an optional notice is ignored.
  */
 async function handleVersionAction(
   deps: RunDeps,

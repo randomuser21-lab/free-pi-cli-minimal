@@ -553,7 +553,7 @@ export function buildRuntimeOptions(
   });
 
   let checkpointsController: CheckpointsController | undefined;
-  // 0.2.6: free-pi's slash commands — /close-other-session, /whats-new, /update.
+  // free-pi's slash commands — /close-other-session, /feedback, /rename, /exit.
   // A dedicated extension rather than folding into usage-tool (which stays
   // read-only).
   const commandsExtension: InlineExtension = createFreePiCommandsExtension({

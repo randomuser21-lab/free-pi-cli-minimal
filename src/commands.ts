@@ -1,8 +1,6 @@
-// 0.2.6: free-pi's slash commands — /close-other-session (self-service lease
-// reset), /whats-new (bundled changelog), /update (self-update trigger), and
-// 0.2.12: /buy-credits (opens the buy page). One inline extension
-// (free-pi-commands) registers all four. Grouped here rather than in
-// usage-tool, which stays read-only.
+// free-pi's slash commands — /close-other-session (self-service lease reset),
+// /feedback, /rename, /exit and account commands. One inline extension
+// (free-pi-commands) registers them. Grouped here rather than in usage-tool.
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { SessionResetResponseSchema } from "@freepi/shared";
 import { getAttributionPath, loadAttribution } from "./attribution";

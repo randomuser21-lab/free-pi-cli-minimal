@@ -1,5 +1,5 @@
 // Where npm's own CLI JS lives relative to the running Node. Every update
-// path (/update, self-update, the required-update relaunch) resolves npm
+// path resolves npm
 // through this one trust boundary: spawn process.execPath on the returned
 // absolute path, so a bare `npm` is never resolved through PATH — where a
 // hostile project's node_modules/.bin/npm shim would win even with cwd set
@@ -20,7 +20,7 @@ export interface NpmCliDeps {
 /**
  * Absolute path to npm's `bin/<cli>` beside `execPath`, or undefined when the
  * npm that belongs to this Node is missing or broken (each caller decides
- * what that means: relaunch skips with a message, self-update and /update
+ * what that means: callers skip with a message,
  * fall back). Never a PATH lookup. Debian/Ubuntu's distro node keeps npm
  * under /usr/share/nodejs instead of beside the binary.
  */
@@ -64,7 +64,7 @@ function hasNodeModulesBin(entry: string): boolean {
 }
 
 // Exact x.y.z, no leading zeros. We do not publish prereleases; only this
-// shape may be handed to npm by any caller (relaunch, self-update, /update).
+// shape may be handed to npm by any caller.
 export const EXACT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 /** Child env: no npm_*, NODE_OPTIONS or NODE_PATH; PATH = node's dir + vetted old entries. */
