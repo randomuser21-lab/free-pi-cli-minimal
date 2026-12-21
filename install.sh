@@ -65,8 +65,18 @@ trap 'rm -f "$tmp"' EXIT
 
 # Dark theme only: the pi SDK always reads dark.json and light.json. Drop the light
 # built-in so only dark.json is needed and listed.
-theme_js="$SRC_DIR/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js"
+pi_dist_dir="$SRC_DIR/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive"
+theme_js="$pi_dist_dir/theme/theme.js"
 sed -i '/const lightPath = path.join(themesDir, "light.json");/d; /light: JSON.parse(stripBom(fs.readFileSync(lightPath, "utf-8"))),/d' "$theme_js"
+# Remove the Theme row from the /settings menu (theme switching is disabled).
+selector_js="$pi_dist_dir/components/settings-selector.js"
+bun -e '
+const fs = require("fs");
+const p = process.argv[1];
+const s = fs.readFileSync(p, "utf8").replace(/\n\s*\{\s*id: "theme",[\s\S]*?new ThemeSubmenu\([^\n]*\),\s*\},/, "");
+fs.writeFileSync(p, s);
+' "$selector_js"
+grep -q 'id: "theme"' "$selector_js" && die "failed to remove the theme setting"
 
 echo "Building standalone binary..."
 (cd "$SRC_DIR" && bun build src/index.ts --compile --outfile "$tmp" >/dev/null) \

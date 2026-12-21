@@ -15,7 +15,8 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 - Old experiments: resume on launch, switch-in, cost experiment.
 - Leftover `/redeem`, `/usage`, `/buy-credits` UI.
 - Dead `fetchExactLatestVersion` helper and stale test references.
-- Theme choice and `light.json`: the CLI always uses `dark.json`.
+- Theme choice and `light.json`: the CLI always uses `dark.json`, and `/settings` has no Theme row.
+- `/undo` checkpoints and `/todos` task list tool/widget.
 
 ### Kept
 

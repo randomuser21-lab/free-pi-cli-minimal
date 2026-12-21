@@ -22,7 +22,6 @@ import { adOptOutHeaders, buildProviderConfig, webSearchAdHeaders, completionsBa
 import { CHOICE_RULES, ASK_USER_TOOL_NAME, choiceEnabled, createChoiceToolExtension, type ChoiceArm } from "./choice-tool";
 import { getConfigPath } from "./paths";
 import { createWebToolsExtension, DOCS_LOOKUP_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from "./web-tools";
-import { createTodoToolExtension, TODO_TOOL_NAME } from "./todo-tool";
 import { BG_TOOL_NAMES } from "./bg-shell";
 import { createToolAliasesExtension } from "./tool-aliases";
 import { createActiveLimitTracker, createErrorNoticeExtension, createNoRetryLimitExtension, NO_SERVING_RECOVERY } from "./error-notice";
@@ -43,7 +42,6 @@ import { createToolGuardExtension } from "./tool-guard";
 import { inputPlaceholderForFolder, installBottomPin, installCompactUserMessages, installEditorPlaceholder, installFooterRightAlign, installModelStatus, installWidthGuard } from "./footer-align";
 import { createGuestNotesExtension } from "./guest-handoff";
 import { checkBigTurnInput, createFreePiCommandsExtension, createGuestLoginExtension, installLoginHandler, installLogoutHandler } from "./commands";
-import { createCheckpointsExtension, type CheckpointsController } from "./checkpoints";
 import { getToolModePath } from "./paths";
 import { installModelPicker, orderPicker, setPickerEntries } from "./model-picker";
 import { createHeaderExtension, FREE_LABEL, freeModelBase } from "./header";
@@ -229,7 +227,7 @@ export function compactFreeModels(opts: LaunchOptions): Array<{ provider: string
 
 // The exact, closed set of tool names the shipped distro ever
 // legitimately runs — SAFE_TOOLS' built-ins, the registered custom tools
-// (free_pi_usage, U5; free_pi_buy_credits; free_pi_docs; todo), and
+// (free_pi_usage, U5; free_pi_buy_credits; free_pi_docs), and
 // pi's `codemode` and `tool_search` (2026-10-13, user-added MCP servers). MCP
 // tools themselves (`mcp__<server>__<tool>` and the three MCP resource tools)
 // are not listed: the user picks those servers, and tool-guard.ts admits them
@@ -247,7 +245,6 @@ export const ALLOWED_TOOL_NAMES: readonly string[] = [
   WEB_SEARCH_TOOL_NAME,
   DOCS_LOOKUP_TOOL_NAME,
   SKILL_TOOL_NAME,
-  TODO_TOOL_NAME,
   "codemode",
   "tool_search",
 ];
@@ -345,7 +342,7 @@ export function buildSettingsManager(
       // The picker starts on the saved default, else the first available catalog model (the server lists the
       // default first); the user switches with /model.
       defaultModel: start?.model ?? fallbackModelId,
-      defaultTools: [...SAFE_TOOLS, TODO_TOOL_NAME],
+      defaultTools: [...SAFE_TOOLS],
       packages: [],
       // Hides pi's own startup header/skills/extensions dump so the
       // free-pi-header extension's setHeader is the only header shown (R5).
@@ -585,7 +582,6 @@ export function buildRuntimeOptions(
     agentDir: opts.agentDir,
   });
 
-  let checkpointsController: CheckpointsController | undefined;
   // free-pi's slash commands — /close-other-session, /feedback, /rename, /exit.
   // A dedicated extension rather than folding into usage-tool (which stays
   // read-only).
@@ -611,13 +607,10 @@ export function buildRuntimeOptions(
     modelNameFor: (id, provider) => headerModelName(opts, { id, provider }),
   });
 
-  // 2026-10-13: a task list for the model, and pi's own MCP support so users
-  // can add their own MCP servers (`free-pi-cli mcp add`, ~/.free-pi/agent/mcp.json).
-  // The pi factories are bare functions with no name, so wrap them to keep
-  // extensionNames stable. free-pi bundles no MCP servers. Codemode runs with
-  // `models: false`: scripts get no `models` global, so a script can never
-  // start a model request of its own (one agent per user, SB2).
-  const todoToolExtension: InlineExtension = createTodoToolExtension();
+  // pi's own MCP support so users can add their own MCP servers
+  // (`free-pi-cli mcp add`, ~/.free-pi/agent/mcp.json).
+  // Codemode runs with `models: false`: scripts get no `models` global, so a
+  // script can never start a model request of its own (one agent per user, SB2).
   // One sandbox object for both sides of the hive bash flow: hive.ts asks the host and
   // marks the choice, tool-aliases.ts (which owns the bash tool) consumes it.
   const shellSandbox = opts.shellSandbox ?? createShellSandbox();
@@ -642,7 +635,7 @@ export function buildRuntimeOptions(
   // Closed list — SB1's structural test fails if a future edit
   // adds or drops one. Settings deliberately omit pi packages (`packages: []`,
   // so no subagent extension or registry MCP adapter can be pulled in) and
-  // pin `defaultTools` to the built-in tool set plus `todo`. The only MCP
+  // pin `defaultTools` to the built-in tool set. The only MCP
   // servers that load are the ones the user put in mcp.json; the MCP
   // extension turns `codemode` on when one connects, and the model reaches
   // MCP tools through codemode scripts (every call still passes the guard).
@@ -674,12 +667,6 @@ export function buildRuntimeOptions(
         return checkBigTurnInput(opts.bigTurn, () => freeCatalogModels(opts).filter(m => !m.unavailable), pi, ctx, measuredText, restoreText);
       },
     }),
-    createCheckpointsExtension({
-      sessionId,
-      onController: (c) => {
-        checkpointsController = c;
-      },
-    }),
     // Reacts to a compaction that failed at the token cap (retries once with a brevity instruction)
     // or on a model limit/credit refusal (temporarily compacts on a free model, then restores).
     createCompactFallbackExtension({ freeModels: () => compactFreeModels(opts), limitTracker }),
@@ -688,7 +675,6 @@ export function buildRuntimeOptions(
       terminal: tty.stdin && tty.stdout,
     }),
     headerExtension,
-    todoToolExtension,
     toolAliasesExtension,
     mcpExtension,
     codemodeExtension,

@@ -47,7 +47,9 @@ sign-in live in `~/.free-pi/agent`.
 - `/feedback` and `/bug` reports
 - `/import` and `--import`
 - `/redeem`, `/usage`, `/buy-credits`
-- Theme selection: the CLI always uses the built-in `dark.json` theme
+- Theme selection: the CLI always uses the built-in `dark.json` theme (`Theme` is gone from `/settings`)
+- `/undo` checkpoints (shadow git refs)
+- `/todos` task list tool and widget
 
 ## Development
 

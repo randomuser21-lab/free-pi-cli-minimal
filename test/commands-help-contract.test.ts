@@ -126,7 +126,6 @@ describe("slash-command registration & /help contract", () => {
       "rename",
       "jobs",
       "tools",
-      "todos",
       "mcp",
     ]) {
       expect(names).toContain(expected);
