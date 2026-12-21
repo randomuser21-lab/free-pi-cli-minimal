@@ -5,6 +5,7 @@ import {
   createCodemodeExtension,
   createMcpExtension,
   createToolSearchExtension,
+  initTheme,
   InteractiveMode,
   SessionManager,
   SettingsManager,
@@ -360,8 +361,8 @@ export function buildSettingsManager(
       tuiMode: "fullscreen",
       // On exit, leave the terminal clean and print only the resume command instead of dumping the full transcript.
       fullscreenExitOutput: "resume-hint",
-      // pi 1.2.0 falls back to a "system" palette; keep 0.84's light/dark pick from the terminal background.
-      theme: "light/dark",
+      // Fork minimal: one theme only, the built-in dark.json. No light/system/auto theme.
+      theme: "dark",
       // Pi's own install ping to pi.dev/api/report-install (interactive-mode.js)
       // is off for free-pi users; PI_TELEMETRY=0 below enforces it too.
       enableInstallTelemetry: false,
@@ -371,7 +372,40 @@ export function buildSettingsManager(
   };
   const storage = new DefaultModelStorage(opts.agentDir);
   storage.withLock("global", () => JSON.stringify(settings, null, 2));
-  return SettingsManager.fromStorage(storage, { projectTrusted });
+  const manager = SettingsManager.fromStorage(storage, { projectTrusted });
+  // Theme switching is disabled: always dark.json, ignore saved or user-picked themes.
+  manager.getThemeSetting = () => "dark";
+  manager.getTheme = () => "dark";
+  manager.setTheme = () => {};
+  return manager;
+}
+
+/** Lock the interactive TUI to the built-in dark theme (no preview, no switch, no terminal auto-sync). */
+export function forceDarkTheme(mode: object): void {
+  const m = mode as {
+    themeController?: {
+      activeThemeName?: string;
+      applyFromSettings?: () => void;
+      setThemeName?: (name: string, showError?: boolean) => { success: boolean };
+      setThemeSetting?: (setting: string) => void;
+      preview?: (setting: string) => void;
+    };
+    updateEditorBorderColor?: () => void;
+    ui?: { requestRender?: () => void };
+  };
+  const tc = m.themeController;
+  if (!tc) return;
+  initTheme("dark", false);
+  tc.activeThemeName = "dark";
+  tc.applyFromSettings = () => {
+    tc.activeThemeName = "dark";
+    initTheme("dark", false);
+    m.updateEditorBorderColor?.();
+    m.ui?.requestRender?.();
+  };
+  tc.setThemeName = () => ({ success: true });
+  tc.setThemeSetting = () => {};
+  tc.preview = () => {};
 }
 
 /** Settings for one runtime: pi calls the runtime factory per folder (resume, new, fork, tree). */
@@ -1118,6 +1152,7 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
   });
 
   const mode = new InteractiveMode(runtime, interactiveModeOptions(opts));
+  forceDarkTheme(mode);
   // Start from a clean screen (after the first-run terms and the folder-trust prompt), like Claude Code.
   // Screen only, not scrollback: startup results printed earlier (guest claim code, --redeem) stay reachable by scrolling up.
   const pinBottom = Boolean(process.stdin.isTTY && process.stdout.isTTY && !process.env.CI);
