@@ -18,6 +18,20 @@ Rules for agents:
   of this repo.
 - Do not publish to npm from this repo.
 
+## Do not remove: sign-in and ads
+
+The FreePi free provider only works with the full sign-in and ads system.
+Keep these intact unless the owner explicitly agrees:
+
+- Sign-in and account: `auth-flow.ts`, `login-ux.ts`, `logout.ts`, `consent.ts`,
+  `credentials.ts`, `session-auth.ts`, `pending-login.ts`, `prompt.ts`,
+  `guest-handoff.ts`, `provider.ts`, `default-model.ts`, `model-picker.ts`,
+  `model-list-cache.ts`, `allowance-counter.ts`, `saved-credits.ts`,
+  `error-notice.ts`, `compact-fallback.ts`, `update-check.ts`
+- Ads and metering: `vendor/pi-ads/*`, `adsExtension` in `pi-launch.ts`,
+  `gravity-pixel.ts`, `experiment-telemetry.ts`, `refill-card.ts`,
+  `upgrade-notice.ts`
+
 ## Local install (this machine)
 
 - Built package is installed globally under Node 24:
