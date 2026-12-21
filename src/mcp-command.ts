@@ -34,6 +34,12 @@ export function piMcpCliPath(): string {
 const MCP_UNAVAILABLE = "free-pi-cli mcp isn't available in this install. Reinstall with npx -y free-pi-cli@latest.";
 
 async function loadPiRunner(): Promise<RunMcpCommand> {
+  try {
+    const mod = (await import("./mcp-cli")) as { runMcpCommand?: RunMcpCommand };
+    if (typeof mod.runMcpCommand === "function") return mod.runMcpCommand;
+  } catch {
+    // Fall back to pi's on-disk module (Node/npm install, or a custom runtime layout).
+  }
   const path = piMcpCliPath();
   if (!existsSync(path)) {
     throw new Error(MCP_UNAVAILABLE);

@@ -31,9 +31,13 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 ### Added
 
 - `install.sh`: one-line install that clones the repo and builds a standalone
-  binary with Bun (no npm, no Node at runtime); it now uses Bun `--aot` when
-  available (fallback `--minify`) and preinstalls `rg`/`fd` in
-  `~/.free-pi/agent/bin`.
+  binary with Bun (no npm, no Node at runtime) and preinstalls `rg`/`fd` in
+  `~/.free-pi/agent/bin`. Builds are cached in `~/.cache/free-pi-cli-build` by
+  commit/platform/Bun/build mode; repeat installs reuse the cached binary and
+  runtime assets. The default fast `--minify` build takes ~0.5 s (fresh local
+  install ~1.6 s, cached ~0.3 s) instead of ~18 s for `--aot`; set
+  `FREEPI_AOT=1` to opt into AOT startup. pi's `mcp` CLI is bundled in a lazy
+  chunk so it also works in non-AOT compiled binaries.
 - Single-file binary support: skips the `node_modules` install check and embeds
   skill helper files.
 - Performance: streaming assistant updates are throttled (80 ms) and rendered
