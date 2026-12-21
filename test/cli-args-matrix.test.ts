@@ -7,7 +7,6 @@ import {
   parseCliArgs,
   parseImportFlag,
   parseModelFlag,
-  parseRedeemFlag,
 } from "../src/cli-args";
 import { parseResumeFlags } from "../src/resume-on-launch";
 import { argvWithSession } from "../src/update-resume-on-426";
@@ -41,8 +40,6 @@ describe("parseCliArgs — full command & flag matrix", () => {
     [["--model", "savant-1.4"], { kind: "run" }],
     [["--model=savant-1.4"], { kind: "run" }],
     [["--model="], { kind: "run" }],
-    [["--redeem", "FREEPI-ABCD"], { kind: "run" }],
-    [["--redeem=FREEPI-ABCD"], { kind: "run" }],
     [["--ref", "Abcd1234"], { kind: "run" }],
     [["--ref=Abcd1234"], { kind: "run" }],
     [["--ref=!!"], { kind: "run" }],
@@ -52,7 +49,6 @@ describe("parseCliArgs — full command & flag matrix", () => {
     [["--model", "-h"], { kind: "run" }],
     [["--session", "-h"], { kind: "run" }],
     // Combined flags in mixed orders
-    [["--new", "--model=savant-1.4", "--redeem", "FREEPI-1234", "--device-login"], { kind: "run" }],
     [["-c", "--ref=Abcd1234", "--src", "campus"], { kind: "run" }],
     [["-c", "--session", "s-123"], { kind: "run" }],
     [["-c", "--new"], { kind: "run" }],
@@ -96,13 +92,10 @@ describe("parseCliArgs <-> parseResumeFlags parity", () => {
     [["--import=opencode"]],
     [["--model", "savant-1.4"]],
     [["--model=savant-1.4"]],
-    [["--redeem", "FREEPI-1234"]],
-    [["--redeem=FREEPI-1234"]],
     [["--ref", "Abcd1234"]],
     [["--ref=Abcd1234"]],
     [["--src", "twitter"]],
     [["--src=twitter"]],
-    [["--new", "--model", "savant-1.4", "--redeem", "CODE", "--ref", "Abcd1234", "--src", "x", "--device-login"]],
   ])("run flags %j have hasPrompt === false (prefixed and bare)", (flags) => {
     expect(parseCliArgs(flags)).toEqual({ kind: "run" });
     expect(parseResumeFlags(["node", "free-pi-cli", ...flags]).hasPrompt).toBe(false);
@@ -177,16 +170,6 @@ describe("individual flag parsers — edge cases & duplicate precedence", () => 
     expect(parseResumeFlags(["node", "cli", "--session"]).sessionError).toBe("Missing value for --session");
     expect(parseResumeFlags(["node", "cli", "--session", "--new"]).sessionError).toBe("Missing value for --session");
     expect(parseResumeFlags(["node", "cli", "--session="]).sessionError).toBe("Missing value for --session");
-  });
-
-  test("parseRedeemFlag handles space, =, missing value, and first-wins on duplicates", () => {
-    expect(parseRedeemFlag(["--redeem", "CODE-1"])).toEqual({ requested: true, code: "CODE-1" });
-    expect(parseRedeemFlag(["--redeem=CODE-1"])).toEqual({ requested: true, code: "CODE-1" });
-    expect(parseRedeemFlag(["--redeem"])).toEqual({ requested: true, code: undefined });
-    expect(parseRedeemFlag(["--redeem", "--new"])).toEqual({ requested: true, code: undefined });
-    expect(parseRedeemFlag(["--redeem="])).toEqual({ requested: true, code: undefined });
-    expect(parseRedeemFlag(["--new"])).toEqual({ requested: false, code: undefined });
-    expect(parseRedeemFlag(["--redeem", "FIRST", "--redeem", "SECOND"])).toEqual({ requested: true, code: "FIRST" });
   });
 
   test("parseImportFlag handles bare, space, =, and first-wins on duplicates", () => {

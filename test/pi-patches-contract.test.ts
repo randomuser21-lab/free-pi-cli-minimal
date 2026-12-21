@@ -140,8 +140,6 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
       expect(guest.extensionNames).toContain("free-pi-guest-login");
       const commandOptions = commandsSpy.mock.calls[0]![0];
       const guestOptions = guestSpy.mock.calls[0]![0];
-      expect(commandOptions.gift).toBe(false);
-      expect(guestOptions.gift).toBeUndefined();
       for (const options of [commandOptions, guestOptions]) {
         expect(options.getToken()).toBe("fake-guest-jwt");
         expect(options.isGuest!()).toBe(true);
@@ -190,12 +188,7 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
       const signedIn = buildRuntimeOptions(opts, "signed-in-login-session", onLogin);
       expect(guestSpy.mock.calls).toHaveLength(1);
       expect(signedIn.extensionNames).not.toContain("free-pi-guest-login");
-      expect(commandsSpy.mock.calls[1]![0].gift).toBe(false);
 
-      opts.startupMe = { me: { owner_unlimited: true }, jwt: opts.jwt, at: Date.now() };
-      const owner = buildRuntimeOptions(opts, "owner-session", onLogin);
-      expect(owner.extensionNames).not.toContain("free-pi-guest-login");
-      expect(commandsSpy.mock.calls[2]![0].gift).toBe(true);
       expect(runLoginSpy).toHaveBeenCalledTimes(3);
       expect(fetchSpy).toHaveBeenCalled();
     } finally {

@@ -18,29 +18,16 @@ import {
   LOGOUT_OTHER_SERVER_REPLACED_LINE,
   logoutStatusLine,
   LOGOUT_NOT_SIGNED_IN_LINE,
-  openPrivacyPolicy,
-  openTos,
-  openDashboard,
-  DASHBOARD_URL,
-  PRIVACY_URL,
   RENAME_MAX,
   renameSession,
   resetLoginAttemptForTests,
   runLogin,
   runUpdate,
-  SPEND_BONUS_USAGE,
-  SPEND_MODE_ASK,
-  SPEND_MODE_AUTO,
-  spendBonusCredits,
-  showInvite,
-  showReferrals,
   showWhatsNew,
-  TERMS_URL,
 } from "../src/commands";
 import {
   createSavedCreditsGuard,
   NOT_NOW,
-  SPEND_BONUS_DESCRIPTION,
   USE_THEM,
   type SavedCreditsGuard,
   type SpendMode,
@@ -321,43 +308,7 @@ describe("/update (runUpdate)", () => {
   });
 });
 
-describe("/tos (openTos)", () => {
-  test("opens the terms URL and notifies with it; no fetch made", async () => {
-    const requests: string[] = [];
-    const opened: string[] = [];
-    const fetchImpl = (async (input: URL | string) => {
-      requests.push(String(input));
-      return Response.json({});
-    }) as unknown as typeof fetch;
-    const o = { baseUrl: "https://api.test", getToken: () => "jwt", fetchImpl, openBrowserImpl: (u: string) => void opened.push(u) };
-    const { ctx, notes } = notifyCtx();
-    await openTos(o, ctx);
-    expect(opened).toEqual([TERMS_URL]);
-    expect(notes).toHaveLength(1);
-    expect(notes[0]?.msg).toBe(`Opening the Terms of Service in your browser: ${TERMS_URL}`);
-    expect(notes[0]?.type).toBe("info");
-    expect(requests).toEqual([]);
-  });
-});
 
-describe("/privacy-policy (openPrivacyPolicy)", () => {
-  test("opens the privacy URL and notifies with it; no fetch made", async () => {
-    const requests: string[] = [];
-    const opened: string[] = [];
-    const fetchImpl = (async (input: URL | string) => {
-      requests.push(String(input));
-      return Response.json({});
-    }) as unknown as typeof fetch;
-    const o = { baseUrl: "https://api.test", getToken: () => "jwt", fetchImpl, openBrowserImpl: (u: string) => void opened.push(u) };
-    const { ctx, notes } = notifyCtx();
-    await openPrivacyPolicy(o, ctx);
-    expect(opened).toEqual([PRIVACY_URL]);
-    expect(notes).toHaveLength(1);
-    expect(notes[0]?.msg).toBe(`Opening the Privacy Policy in your browser: ${PRIVACY_URL}`);
-    expect(notes[0]?.type).toBe("info");
-    expect(requests).toEqual([]);
-  });
-});
 
 describe("/login", () => {
   test("registers the command and completes device flow", async () => {
@@ -374,7 +325,6 @@ describe("/login", () => {
     });
     // pi owns /login; registering it would print an "[Extension issues]" conflict warning at startup.
     expect(names).not.toContain("login");
-    expect(names).toContain("dashboard");
     expect(names).not.toContain("support");
     const mode: Record<string, unknown> = { showStatus() {}, showWarning() {}, showError() {} };
     installLoginHandler(mode, { baseUrl: "https://api.test", getToken: () => "guest-jwt" });
@@ -443,135 +393,7 @@ describe("/login", () => {
   });
 });
 
-describe("/invite", () => {
-  const ME_REFERRAL = {
-    code: "k7m2p9xq",
-    share_url: "https://freepi.ai/?ref=k7m2p9xq",
-    share_line: "Invite a friend: you both get +5k credits/day for 30 days.",
-    leaderboard_opt_in: false,
-  };
 
-  test("prints the code, the link, and the share line, from GET /me/referral with the Bearer JWT", async () => {
-    let seen: { url: string; init?: RequestInit } | undefined;
-    const { ctx, notes } = notifyCtx();
-    await showInvite(
-      {
-        baseUrl: "https://api.test",
-        getToken: () => "jwt-1",
-        fetchImpl: fakeFetch((url, init) => {
-          seen = { url, init };
-          return Response.json(ME_REFERRAL);
-        }),
-      },
-      ctx,
-    );
-    expect(seen?.url).toBe("https://api.test/me/referral");
-    expect((seen?.init?.headers as Record<string, string>).authorization).toBe("Bearer jwt-1");
-    expect(notes).toHaveLength(1);
-    expect(notes[0]!.msg.split("\n")).toEqual([
-      "Your invite code: k7m2p9xq",
-      "Your invite link: https://freepi.ai/?ref=k7m2p9xq",
-      "Invite a friend: you both get +5k credits/day for 30 days.",
-    ]);
-  });
-
-  test("a guest is told to sign in and no request is made", async () => {
-    let calls = 0;
-    const { ctx, notes } = notifyCtx();
-    await showInvite(
-      { baseUrl: "https://api.test", getToken: () => "g", isGuest: () => true, fetchImpl: fakeFetch(() => (calls++, Response.json(ME_REFERRAL))) },
-      ctx,
-    );
-    expect(calls).toBe(0);
-    expect(notes[0]!.msg).toContain("Sign in to invite");
-    expect(notes[0]!.msg).toContain("/login");
-    expect(notes[0]!.msg).not.toContain("k7m2p9xq");
-  });
-
-  test("a server-side guest refusal shows the server's message", async () => {
-    const { ctx, notes } = notifyCtx();
-    await showInvite(
-      {
-        baseUrl: "https://api.test",
-        getToken: () => "g",
-        fetchImpl: fakeFetch(() => Response.json({ code: "guest_unavailable", message: "Sign in with GitHub to invite. Run /login." }, { status: 403 })),
-      },
-      ctx,
-    );
-    expect(notes[0]).toEqual({ msg: "Sign in with GitHub to invite. Run /login.", type: "warning" });
-  });
-
-  test("an unreachable or erroring server is one error notice, never a throw", async () => {
-    const { ctx, notes } = notifyCtx();
-    await showInvite({ baseUrl: "https://api.test", getToken: () => "t", fetchImpl: fakeFetch(() => new Response("x", { status: 500 })) }, ctx);
-    await showInvite({ baseUrl: "https://api.test", getToken: () => "t", fetchImpl: (() => Promise.reject(new Error("down"))) as unknown as typeof fetch }, ctx);
-    expect(notes.map((n) => n.type)).toEqual(["error", "error"]);
-  });
-});
-
-describe("/referrals", () => {
-  const status = (over: Record<string, unknown> = {}) => ({
-    signups: 0,
-    qualified: 0,
-    active_bonuses: 0,
-    active_bonus_credits_per_day: 0,
-    latest_bonus_ends_at: null,
-    own_bonus: null,
-    ...over,
-  });
-  const run = async (body: unknown, extra: Record<string, unknown> = {}) => {
-    const { ctx, notes } = notifyCtx();
-    let url = "";
-    await showReferrals(
-      { baseUrl: "https://api.test", getToken: () => "jwt", fetchImpl: fakeFetch((u) => ((url = u), Response.json(body))), ...extra },
-      ctx,
-    );
-    return { notes, url };
-  };
-
-  test("empty state points at /invite", async () => {
-    const { notes, url } = await run(status());
-    expect(url).toBe("https://api.test/me/referral/status");
-    expect(notes[0]!.msg).toBe("No referrals yet. Run /invite to get your link.");
-  });
-
-  test("shows signups, qualified, active bonuses with total extra credits/day, and when the latest ends", async () => {
-    const { notes } = await run(
-      status({ signups: 4, qualified: 2, active_bonuses: 2, active_bonus_credits_per_day: 10000, latest_bonus_ends_at: "2026-11-22T10:00:00.000Z" }),
-    );
-    expect(notes[0]!.msg.split("\n")).toEqual([
-      "Signups via your code: 4",
-      "Qualified (made a first request): 2",
-      "Active bonuses: 2 (+10,000 credits/day extra)",
-      "Latest bonus ends: Nov 22, 2026",
-    ]);
-  });
-
-  test("includes your own signup bonus when you have one, even with no referrals yet", async () => {
-    const { notes } = await run(status({ own_bonus: { credits_per_day: 5000, ends_at: "2026-12-01T00:00:00.000Z" } }));
-    expect(notes[0]!.msg.split("\n")).toEqual([
-      "No referrals yet. Run /invite to get your link.",
-      "Your signup bonus: +5,000 credits/day until Dec 1, 2026",
-    ]);
-  });
-
-  test("a guest is told to sign in and no request is made", async () => {
-    let calls = 0;
-    const { ctx, notes } = notifyCtx();
-    await showReferrals(
-      { baseUrl: "https://api.test", getToken: () => "g", isGuest: () => true, fetchImpl: fakeFetch(() => (calls++, Response.json(status()))) },
-      ctx,
-    );
-    expect(calls).toBe(0);
-    expect(notes[0]!.msg).toContain("Sign in to invite");
-  });
-
-  test("server error is one error notice", async () => {
-    const { ctx, notes } = notifyCtx();
-    await showReferrals({ baseUrl: "https://api.test", getToken: () => "t", fetchImpl: fakeFetch(() => new Response("x", { status: 503 })) }, ctx);
-    expect(notes[0]!.type).toBe("error");
-  });
-});
 
 describe("model_select allowance notify", () => {
   test("treatment notifies remaining credits; control is silent", () => {
@@ -644,18 +466,6 @@ describe("model_select switch-context notice", () => {
   });
 });
 
-describe("referral slash commands are registered", () => {
-  test("/invite and /referrals appear next to the other commands", () => {
-    const names: string[] = [];
-    const ext = createFreePiCommandsExtension({ baseUrl: "https://api.test", getToken: () => "t" });
-    (ext as unknown as { factory: (pi: { on: () => void; registerCommand: (n: string) => void }) => void }).factory({
-      on: () => {},
-      registerCommand: (n: string) => names.push(n),
-    });
-    expect(names).toContain("invite");
-    expect(names).toContain("referrals");
-  });
-});
 
 describe("installLoginHandler output", () => {
   test("every info line stays in the status text (pi's showStatus replaces, so lines accumulate)", async () => {
@@ -925,20 +735,6 @@ describe("/exit", () => {
   });
 });
 
-describe("/dashboard (openDashboard)", () => {
-  test("opens the dashboard URL without a token, prints it, makes no fetch", async () => {
-    const opened: string[] = [];
-    const fetchImpl = (async () => {
-      throw new Error("no fetch expected");
-    }) as unknown as typeof fetch;
-    const o = { baseUrl: "https://api.test", getToken: () => "jwt", fetchImpl, openBrowserImpl: (u: string) => void opened.push(u) };
-    const { ctx, notes } = notifyCtx();
-    await openDashboard(o, ctx);
-    expect(DASHBOARD_URL).toBe("https://freepi.ai/dashboard");
-    expect(opened).toEqual([DASHBOARD_URL]);
-    expect(notes[0]?.msg).toContain(DASHBOARD_URL);
-  });
-});
 
 describe("/rename", () => {
   /** The pi ExtensionAPI surface /rename touches, backed by a mutable name. */
@@ -1003,6 +799,9 @@ describe("/rename", () => {
   });
 });
 
+
+
+
 function spendGuard(opts: { mode?: SpendMode; writeOk?: boolean; check?: SavedCreditsGuard["check"] } = {}) {
   const state: { mode: SpendMode; resets: number; writes: SpendMode[]; checks: number } = { mode: opts.mode ?? "ask", resets: 0, writes: [], checks: 0 };
   const guard: SavedCreditsGuard = {
@@ -1023,113 +822,6 @@ function spendGuard(opts: { mode?: SpendMode; writeOk?: boolean; check?: SavedCr
   };
   return { guard, state };
 }
-
-function selectCtx(pick: string | undefined) {
-  const notes: Array<{ msg: string; type?: string }> = [];
-  const selects: Array<{ title: string; options: string[] }> = [];
-  return {
-    ctx: {
-      ui: {
-        notify: (msg: string, type?: "info" | "warning" | "error") => notes.push({ msg, type }),
-        select: (title: string, options: string[]) => (selects.push({ title, options }), Promise.resolve(pick)),
-      },
-    },
-    notes,
-    selects,
-  };
-}
-
-describe("/spend-bonus-credits", () => {
-  test("registers with its description only when the guard exists, plus its input handler", () => {
-    const wire = (savedCredits?: SavedCreditsGuard) => {
-      const cmds: Record<string, { description?: string }> = {};
-      let inputs = 0;
-      const ext = createFreePiCommandsExtension({ baseUrl: "https://api.test", getToken: () => "t", ...(savedCredits ? { savedCredits } : {}) });
-      (ext as unknown as { factory: (pi: unknown) => void }).factory({
-        on: (name: string) => void (name === "input" && inputs++),
-        registerCommand: (n: string, c: { description?: string }) => (cmds[n] = c),
-        registerMcpServer: () => {},
-        getMcpServers: () => [],
-      });
-      return { cmds, inputs };
-    };
-    const withGuard = wire(spendGuard().guard);
-    expect(withGuard.cmds["spend-bonus-credits"]?.description).toBe(SPEND_BONUS_DESCRIPTION);
-    expect(withGuard.inputs).toBe(1);
-    const without = wire();
-    expect(without.cmds["spend-bonus-credits"]).toBeUndefined();
-    expect(without.inputs).toBe(0);
-  });
-
-  test("auto and on set auto mode and say so; ask and off set ask mode, reset the session answer, and say so", async () => {
-    for (const arg of ["auto", "ON"]) {
-      const { guard, state } = spendGuard();
-      const { ctx, notes } = selectCtx(undefined);
-      await spendBonusCredits(guard, arg, ctx);
-      expect(state.mode).toBe("auto");
-      expect(state.writes).toEqual(["auto"]);
-      expect(state.resets).toBe(0);
-      expect(notes).toEqual([{ msg: "Saved credits will be used without asking.", type: "info" }]);
-    }
-    for (const arg of ["ask", "off"]) {
-      const { guard, state } = spendGuard({ mode: "auto" });
-      const { ctx, notes } = selectCtx(undefined);
-      await spendBonusCredits(guard, arg, ctx);
-      expect(state.mode).toBe("ask");
-      expect(state.writes).toEqual(["ask"]);
-      expect(state.resets).toBe(1);
-      expect(notes).toEqual([{ msg: "You will be asked before a message uses your saved credits.", type: "info" }]);
-    }
-  });
-
-  test("an invalid argument lists the valid ones and changes nothing", async () => {
-    const { guard, state } = spendGuard();
-    const { ctx, notes, selects } = selectCtx(undefined);
-    await spendBonusCredits(guard, "maybe", ctx);
-    expect(state.writes).toEqual([]);
-    expect(state.resets).toBe(0);
-    expect(selects).toEqual([]);
-    expect(notes).toEqual([{ msg: SPEND_BONUS_USAGE, type: "warning" }]);
-  });
-
-  test("no argument offers the two states with the current one marked, then saves the pick", async () => {
-    const { guard, state } = spendGuard({ mode: "auto" });
-    const { ctx, notes, selects } = selectCtx(SPEND_MODE_AUTO);
-    await spendBonusCredits(guard, "", ctx);
-    expect(selects).toHaveLength(1);
-    expect(selects[0]?.options).toEqual([SPEND_MODE_ASK, `${SPEND_MODE_AUTO} (current)`]);
-    expect(state.writes).toEqual(["auto"]);
-    expect(notes).toEqual([{ msg: "Saved credits will be used without asking.", type: "info" }]);
-  });
-
-  test("a dismissed selector changes nothing", async () => {
-    const { guard, state } = spendGuard();
-    const { ctx, notes, selects } = selectCtx(undefined);
-    await spendBonusCredits(guard, "", ctx);
-    expect(selects).toHaveLength(1);
-    expect(state.writes).toEqual([]);
-    expect(notes).toEqual([]);
-  });
-
-  test("a failed save reports the error and keeps the old state", async () => {
-    const { guard, state } = spendGuard({ writeOk: false });
-    const { ctx, notes } = selectCtx(undefined);
-    await spendBonusCredits(guard, "auto", ctx);
-    expect(state.mode).toBe("ask");
-    expect(state.writes).toEqual(["auto"]);
-    expect(notes[0]?.type).toBe("error");
-  });
-
-  test("a failed save to `ask` does not clear the session answer either — reset comes after the save", async () => {
-    const { guard, state } = spendGuard({ mode: "auto", writeOk: false });
-    const { ctx, notes } = selectCtx(undefined);
-    await spendBonusCredits(guard, "ask", ctx);
-    expect(state.writes).toEqual(["ask"]);
-    expect(state.resets).toBe(0);
-    expect(state.mode).toBe("auto");
-    expect(notes[0]?.type).toBe("error");
-  });
-});
 
 describe("saved-credits input handler", () => {
   type InputHandler = (event: unknown, ctx: unknown) => Promise<{ action: string }>;

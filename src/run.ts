@@ -12,8 +12,7 @@ import {
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { getAttributionPath, loadAttribution, mergeAttribution, saveAttribution } from "./attribution";
-import { parseAttributionFlags, parseImportFlag, parseModelFlag, parseRedeemFlag } from "./cli-args";
-import { redeemCode } from "./redeem-tool";
+import { parseAttributionFlags, parseImportFlag, parseModelFlag } from "./cli-args";
 import { applyStartModel } from "./default-model";
 import { splitCatalogModels } from "./provider";
 import type { ImportSource } from "./import-sessions";
@@ -31,7 +30,6 @@ import { CredentialsChangedError, loadCredentials, normalizeOrigin, saveJwt, typ
 import { DEFAULT_BASE_URL } from "./env";
 import { reportExperiment } from "./experiment-telemetry";
 import { redactSecrets } from "./import-sessions";
-import { sourceAskedPath } from "./source-question";
 import { CONSENT_VERSION, hasCurrentConsentReceipt, REPROMPT_CONSENT_TEXT, saveConsentReceipt } from "./consent";
 import { emphasize, runLoginAuto, signedInLine, GUEST_REFUSAL_LINE, LOGIN_DENIED_LINE, LOGIN_REWARD_LINE, LOGIN_TIMEOUT_LINE } from "./login-ux";
 import { formatGuestBonusBox, isHandoffTreatment, LOGIN_VALUE_LINE } from "./guest-handoff";
@@ -166,10 +164,6 @@ export interface RunDeps {
   prepareImport?: (req: { source?: ImportSource; jwt: string; model?: string }) => Promise<string | undefined>;
   /** One startup line offering /import; `latestFreePi` is free-pi's own newest session here. Absent in tests. */
   importHint?: (latestFreePi: Date | undefined) => Promise<string | undefined>;
-  /** A random tip line for this launch, or undefined (see tips.ts). Absent in tests. */
-  startupTip?: (o: { importAvailable: boolean }) => string | undefined;
-  /** Whether a Claude Code, Codex or OpenCode session exists for this folder (lets the tip mention /import). */
-  hasImportableSession?: () => Promise<boolean>;
   /** First-launch interactive Secret Shield prompt. Injected by main.ts when stdin/stdout are TTY; absent in tests. */
   promptSecretShield?: () => Promise<"enable" | "disable" | "aborted">;
   /** Optional path override for ~/.free-pi/config.json (used in tests). */
@@ -264,8 +258,6 @@ async function promptGuestSigninInteractive(): Promise<"signin" | "guest" | "abo
     if (choice) return choice;
   }
 }
-
-export { parseSourceAnswer } from "./source-question";
 
 /**
  * What a rejected stored token was, read from its (unverified) payload. Only a
@@ -665,12 +657,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
   const interactive = deps.stdinIsTTY ?? process.stdin.isTTY === true;
   /** Startup sign-in offers never block a scripted run: no TTY, a prompt on the command line, or print mode. */
   const canPrompt = interactive && !resumeFlags.hasPrompt && !argv.some((a) => a === "-p" || a === "--print");
-  // Prefetch the local importable-session scan in parallel with /me and the resume prompt so returning launches
-  // do not pay a ~300ms disk scan sequentially after the user presses Y/Enter.
-  const prefetchImportable =
-    deps.startupTip && deps.hasImportableSession && canPrompt && hadJwt && !parseImportFlag(argv).requested
-      ? deps.hasImportableSession().catch(() => false)
-      : undefined;
   /** What the rejected stored token was, when the server refused it. */
   /** The rejected token itself; sent on sign-in only when it was a guest token (links the guest-to-GitHub bonus). */
   let rejectedJwt: string | undefined;
@@ -684,8 +670,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
   let consentCurrent = false;
   /** The expired credentials, still on disk while the user signs in again. */
   let expiredStored: StoredCredentials | undefined;
-  /** First run with no source yet: ask "How did you find free-pi?" after the first answer. */
-  let askSource = false;
   /** A former signed-in user whose login expired: the consent screen is skipped before sign-in. */
   let skipConsent = false;
   /** The consent screen was shown and accepted in this run. */
@@ -835,9 +819,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       return 1;
     }
     const attribution = resolved.attribution ?? {};
-    // Optional: a first run with no source yet is asked "How did you find free-pi?" in the TUI after its first
-    // answer (source-question.ts), not before it. An expired former user is not a first run.
-    askSource = canPrompt && rejectedKind === "unknown" && !attribution.signup_src && !existsSync(sourceAskedPath(deps.agentDir));
     try {
       const guest = await startGuestSession(deps.baseUrl, CONSENT_VERSION, attribution);
       await saveJwt(deps.credentialsPath, guest.token, expiredStored ? { issuer: deps.baseUrl, replaceToken: expiredStored.token } : { issuer: deps.baseUrl, onlyIfMissing: true });
@@ -881,13 +862,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       }
     }
     consentCurrent = true;
-  }
-
-  // A stored sign-in that never saw the source question (it quit before its first answer, or predates the question)
-  // is asked it once too. An expired former user is still excluded.
-  if (hadJwt && rejectedJwt === undefined && canPrompt && !existsSync(sourceAskedPath(deps.agentDir))) {
-    const resolved = await resolveAttribution(deps.agentDir, argv).catch(() => undefined);
-    askSource = Boolean(resolved && "attribution" in resolved && !resolved.attribution?.signup_src);
   }
 
   let preservedPreviousList = false;
@@ -1044,13 +1018,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
   const streakGreeting = formatStreakGreeting(me?.streak, { guest: me?.guest === true });
   if (streakGreeting) note(streakGreeting);
 
-  // --redeem: claim a credit code before the session starts. A refusal is a friendly line; the session starts either way.
-  const redeemFlag = parseRedeemFlag(argv);
-  if (redeemFlag.requested) {
-    const r = await redeemCode({ baseUrl: deps.baseUrl, getToken: () => jwt, isGuest: () => Boolean(me?.guest) }, redeemFlag.code ?? "");
-    note(`\n${r.text}\n`);
-  }
-
   // --model <id> (the homepage copies it for a model's ad): saved as the default when the server serves that id.
   const modelFlag = parseModelFlag(argv);
   if (modelFlag.requested) {
@@ -1193,15 +1160,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     }
   }
 
-  // A tip (about one launch in three), on a returning interactive launch. Never blocks launch. It stacks with the import
-  // hint; the import tip is skipped when the hint already says it.
-  if (deps.startupTip && !importFlag.requested && canPrompt && hadJwt) {
-    try {
-      const importAvailable = !hintShown && ((await (prefetchImportable ?? deps.hasImportableSession?.().catch(() => false))) ?? false);
-      const tip = deps.startupTip({ importAvailable });
-      if (tip) note(tip);
-    } catch {}
-  }
   if (importHintNote) note(importHintNote);
 
   const updateResume: UpdateResumeState = {
@@ -1338,8 +1296,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       updateResume,
       noServingRecovery: versionCheck.experiments?.no_serving_recovery?.variant === "treatment",
       secretShield,
-      ...(askSource ? { askSource } : {}),
-      ...(canPrompt && !introSkipped() ? { showSecondTaskHint: true } : {}),
     }).then(
       (id) => ({ kind: "returned" as const, id }),
       (err: unknown) => ({ kind: "threw" as const, err }),

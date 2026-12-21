@@ -8,7 +8,6 @@ import { prepareStartupImport, startupImportHint } from "./import-handoff";
 import { listFolderSessions } from "./import-sessions";
 import { readOneKeypress } from "./resume-on-launch";
 import { prepareSwitchInOffer, SWITCH_IN_EXPERIMENT } from "./switch-in";
-import { maybeTip } from "./tips";
 import { HELP_TEXT, parseCliArgs, versionLine } from "./cli-args";
 import { readAutoUpdate } from "./cli-config";
 import { clearJwt, loadCredentials } from "./credentials";
@@ -104,11 +103,6 @@ async function main(): Promise<void> {
         log: (message) => console.log(message),
         askKey: (prompt) => readOneKeypress(prompt),
       }),
-    startupTip: ({ importAvailable }) => {
-      if (process.env.FREEPI_NO_TIPS && process.env.FREEPI_NO_TIPS !== "0") return undefined;
-      return maybeTip({ agentDir, importAvailable });
-    },
-    hasImportableSession: async () => (await listFolderSessions({ cwd: process.cwd(), home: homedir(), limit: 1 })).length > 0,
     importHint: (latestFreePi) => startupImportHint({ cwd: process.cwd(), home: homedir(), now: new Date(), latestFreePi }),
     prepareSwitchIn: ({ jwt, model }) =>
       prepareSwitchInOffer({

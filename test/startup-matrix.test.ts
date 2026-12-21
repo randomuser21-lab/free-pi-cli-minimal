@@ -313,10 +313,6 @@ describe("run() startup matrix", () => {
           calls.push("starter");
           return "1";
         },
-        startupTip: () => {
-          calls.push("tip");
-          return "a tip";
-        },
       });
       await saveJwt(credentialsPath, "guest-jwt", { issuer: stub.url });
 
@@ -329,54 +325,7 @@ describe("run() startup matrix", () => {
     }
   });
 
-  test("startupNotes aggregates notice, tip, and importHint in exact order into launchPi", async () => {
-    const stub = startStartupStub({ notice: "Server maintenance at 02:00 UTC." });
-    try {
-      const { deps, credentialsPath, launches } = makeDeps(stub.url, {
-        findLatestSession: async () => undefined,
-        importHint: async () => "Tip: run /import to continue your Claude Code session.",
-        startupTip: () => "Tip: use /model to switch models.",
-      });
-      await saveJwt(credentialsPath, "valid-jwt", { issuer: stub.url });
 
-      const code = await run(deps, ["node", "free-pi-cli"]);
-      expect(code).toBe(0);
-      expect(launches).toHaveLength(1);
-      expect(launches[0]!.startupNotes).toEqual([
-        "Server maintenance at 02:00 UTC.",
-        "Tip: use /model to switch models.",
-        "Tip: run /import to continue your Claude Code session.",
-      ]);
-    } finally {
-      stub.stop();
-    }
-  });
-
-  test("--redeem + aborting at promptResume flushes redemption note before 'Aborted.' and exits 1", async () => {
-    const stub = startStartupStub({
-      experiments: {
-        [RESUME_ON_LAUNCH_EXPERIMENT]: { variant: "treatment", recent_hours: 48 },
-      },
-    });
-    try {
-      const { deps, credentialsPath, logs, launches } = makeDeps(stub.url, {
-        findLatestSession: async () => ({ id: "prev-1", modified: new Date(), firstMessage: "hi" }),
-        promptResume: async () => "aborted",
-        reportResumeExposure: () => {},
-      });
-      await saveJwt(credentialsPath, "valid-jwt", { issuer: stub.url });
-
-      const code = await run(deps, ["node", "free-pi-cli", "--redeem", "FREEPI-TEST"]);
-      expect(code).toBe(1);
-      expect(launches).toHaveLength(0);
-      const abortIdx = logs.indexOf("Aborted.");
-      const redeemIdx = logs.findIndex((l) => l.includes("5,000"));
-      expect(redeemIdx).toBeGreaterThanOrEqual(0);
-      expect(abortIdx).toBeGreaterThan(redeemIdx);
-    } finally {
-      stub.stop();
-    }
-  });
 
   test("--import combined with --continue ignores import and queues a startupNote", async () => {
     const stub = startStartupStub();

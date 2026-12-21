@@ -199,19 +199,10 @@ describe("run() startup tip wiring", () => {
       maybeSelfUpdate: async () => "blocked",
       stdinIsTTY: true,
       findLatestSession: async () => undefined,
-      startupTip: ({ importAvailable }) => `TIP importAvailable=${importAvailable}`,
-      hasImportableSession: async () => true,
     };
     return { credentialsPath, logs, deps };
   }
 
-  test("a returning interactive launch shows the tip once, before the TUI, and tells it whether /import has something to offer", async () => {
-    const s = setup();
-    await saveJwt(s.credentialsPath, "jwt", { issuer: s.deps.baseUrl });
-    await run(s.deps, ["node", "cli"]);
-    expect(s.logs.filter((l) => l.startsWith("TIP"))).toEqual(["TIP importAvailable=true"]);
-    expect(s.logs.indexOf("TIP importAvailable=true")).toBeLessThan(s.logs.indexOf("LAUNCH"));
-  });
 
   test.each([
     ["not a TTY", { stdinIsTTY: false }, ["node", "cli"]],
@@ -224,43 +215,6 @@ describe("run() startup tip wiring", () => {
     expect(s.logs.some((l) => l.startsWith("TIP"))).toBe(false);
   });
 
-  test("no tip on a first run (no stored sign-in yet)", async () => {
-    const s = setup();
-    const server = Bun.serve({
-      port: 0,
-      fetch: (req) =>
-        new URL(req.url).pathname === "/auth/guest"
-          ? Response.json({ token: "guest-jwt", guest: true, allowance_usd: "0.030000", remaining_usd: "0.030000" })
-          : new Response("{}", { status: 404 }),
-    });
-    try {
-      const code = await run({ ...s.deps, baseUrl: `http://localhost:${server.port}` }, ["node", "cli"]);
-      expect(code).toBe(0);
-      expect(s.logs).toContain("LAUNCH");
-      expect(s.logs.some((l) => l.startsWith("TIP"))).toBe(false);
-    } finally {
-      server.stop(true);
-    }
-  });
 
-  test("a launch that shows the import hint also gets the tip, with the hint last (and the tip not told /import is on offer)", async () => {
-    const s = setup();
-    await saveJwt(s.credentialsPath, "jwt", { issuer: s.deps.baseUrl });
-    await run({ ...s.deps, importHint: async () => "Pick up where Codex left off? Run /import" }, ["node", "cli"]);
-    expect(s.logs).toContain("Pick up where Codex left off? Run /import");
-    const tip = s.logs.findIndex((l) => l.startsWith("TIP"));
-    expect(s.logs[tip]).toBe("TIP importAvailable=false");
-    expect(tip).toBeLessThan(s.logs.indexOf("Pick up where Codex left off? Run /import"));
-  });
 
-  test("a tip failure never blocks launch", async () => {
-    const s = setup();
-    await saveJwt(s.credentialsPath, "jwt", { issuer: s.deps.baseUrl });
-    const code = await run(
-      { ...s.deps, startupTip: () => { throw new Error("boom"); }, hasImportableSession: async () => { throw new Error("boom"); } },
-      ["node", "cli"],
-    );
-    expect(code).toBe(0);
-    expect(s.logs).toContain("LAUNCH");
-  });
 });

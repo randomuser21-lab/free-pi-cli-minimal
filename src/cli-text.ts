@@ -15,8 +15,6 @@ Usage:
                               (inside Freepi, /import does the same)
   free-pi-cli --model <id>    start on this model and keep it as your default (an id from /model, e.g. savant-1.4)
   free-pi-cli --device-login  sign in with a GitHub device code instead of the browser page
-  free-pi-cli --redeem <code> redeem a credit code from an email, then start
-                              (inside Freepi, /redeem does the same)
   free-pi-cli --ref <code>    first-run referral code (from freepi.ai/?ref=)
   free-pi-cli --src <channel> first-run campaign attribution (from freepi.ai/?src=)
   free-pi-cli logout          sign out everywhere: revokes the sign-in server-side,

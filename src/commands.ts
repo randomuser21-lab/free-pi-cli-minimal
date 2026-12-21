@@ -4,7 +4,7 @@
 // (free-pi-commands) registers all four. Grouped here rather than in
 // usage-tool, which stays read-only.
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
-import { compareVersions, MeReferralResponseSchema, ReferralStatusResponseSchema, SessionResetResponseSchema } from "@freepi/shared";
+import { compareVersions, SessionResetResponseSchema } from "@freepi/shared";
 import { getAttributionPath, loadAttribution } from "./attribution";
 import {
   buildBugRequest,
@@ -20,7 +20,6 @@ import { fetchStatusText } from "./status";
 import { formatWhatsNewCard, whatsNewForUpdate } from "./whats-new";
 import { CLI_VERSION } from "./version";
 import { withoutModelPersistence } from "./default-model";
-import { copyCode } from "./copy-code";
 import { pickerEntry } from "./model-picker";
 import { openBrowser } from "./browser";
 import { basename } from "node:path";
@@ -36,8 +35,6 @@ import {
 } from "./guest-handoff";
 import { LOGIN_DENIED_LINE, LOGIN_REWARD_LINE, LOGIN_TIMEOUT_LINE, runLoginAuto, signedInLine } from "./login-ux";
 import { clearPendingLogin } from "./pending-login";
-import { redeemCode } from "./redeem-tool";
-import { giftCommand } from "./gift-tool";
 import { runImportCommand, type ImportCommandEnv } from "./import-handoff";
 import { homedir } from "node:os";
 import { COMPACT_OFFER_MIN_TOKENS, roughTokens, type BigTurnGuard } from "./big-turn";
@@ -45,10 +42,8 @@ import {
   AUTO_NOTIFY,
   AUTO_SAVE_FAILED_NOTIFY,
   NOT_SENT_NOTIFY,
-  SPEND_BONUS_DESCRIPTION,
   type SavedCreditsCheck,
   type SavedCreditsGuard,
-  type SpendMode,
 } from "./saved-credits";
 import { notifyAllowance } from "./allowance-counter";
 import { EXACT_SEMVER, npmChildEnv, resolveNpmCliPath } from "./npm-cli";
@@ -66,16 +61,8 @@ export interface CreateCommandsOptions {
   updateLatest?: string;
   /** Recent changelog entries from /client-version, so /whats-new shows newer releases too. */
   serverWhatsNew?: ChangelogEntry[];
-  /** Injected in tests: overrides the npx command /reverse-engineer-anything registers. */
-  reaServer?: { command: string; args: string[] };
-  /** Injected in tests; defaults to process.versions.node. */
-  nodeVersion?: string;
   /** Injected in tests; defaults to process.platform. */
   platform?: NodeJS.Platform;
-  /** Injected in tests; defaults to process.execPath (used by /reverse-engineer-anything on win32). */
-  execPath?: string;
-  /** Injected in tests; defaults to fs.existsSync (used by /reverse-engineer-anything on win32). */
-  exists?: (path: string) => boolean;
   /** Set after a successful /login so the next restart uses the GitHub JWT. */
   credentialsPath?: string;
   agentDir?: string;
@@ -101,8 +88,6 @@ export interface CreateCommandsOptions {
   deferSkillBigTurn?: boolean;
   /** Asks before a message would spend the bought-or-given credits (saved-credits.ts). Absent = no gate and no /spend-bonus-credits. */
   savedCredits?: SavedCreditsGuard;
-  /** Owner accounts only (the startup /me says owner_unlimited): register /gift. Everyone else never sees it. */
-  gift?: boolean;
   /** /login uses the GitHub device code. Defaults to the startup --device-login flag (FREEPI_DEVICE_LOGIN is read by runLoginAuto). */
   forceDevice?: boolean;
   /** Whether project resources (.agents/skills/) are trusted for a working directory. */
@@ -380,31 +365,6 @@ export async function runUpdate(ctx: NotifyContext, deps: UpdateDeps = {}): Prom
   } catch {
     ctx.ui.notify(`Update failed. Try manually: npm install -g ${pkgSpec}`, "error");
   }
-}
-
-// ---- /tos / /privacy-policy -------------------------------------------------
-
-export const TERMS_URL = "https://freepi.ai/terms";
-export const PRIVACY_URL = "https://freepi.ai/privacy";
-
-/** Opens the Terms of Service in the browser. Never throws. */
-export async function openTos(opts: CreateCommandsOptions, ctx: NotifyContext): Promise<void> {
-  (opts.openBrowserImpl ?? openBrowser)(TERMS_URL);
-  ctx.ui.notify(`Opening the Terms of Service in your browser: ${TERMS_URL}`, "info");
-}
-
-/** Opens the Privacy Policy in the browser. Never throws. */
-export async function openPrivacyPolicy(opts: CreateCommandsOptions, ctx: NotifyContext): Promise<void> {
-  (opts.openBrowserImpl ?? openBrowser)(PRIVACY_URL);
-  ctx.ui.notify(`Opening the Privacy Policy in your browser: ${PRIVACY_URL}`, "info");
-}
-
-export const DASHBOARD_URL = "https://freepi.ai/dashboard";
-
-/** Opens the web dashboard (usage, credits, privacy, settings). No token in the URL; the site handles sign-in. Never throws. */
-export async function openDashboard(opts: CreateCommandsOptions, ctx: NotifyContext): Promise<void> {
-  (opts.openBrowserImpl ?? openBrowser)(DASHBOARD_URL);
-  ctx.ui.notify(`Opening your dashboard in your browser. If it did not open (for example over SSH), visit:\n${DASHBOARD_URL}`, "info");
 }
 
 // ---- /login ---------------------------------------------------------------
@@ -698,83 +658,6 @@ export function installLogoutHandler(
   };
 }
 
-// ---- /invite and /referrals -------------------------------------------------
-
-const GUEST_REFERRAL_LINE = "Sign in to invite friends and earn bonus credits. Run /login.";
-const NO_REFERRALS_LINE = "No referrals yet. Run /invite to get your link.";
-
-/**
- * GET a referral endpoint with the CLI's JWT. Shows the guest/server message or
- * a friendly error and returns undefined on any failure. The code and link are
- * printed to the user's screen only; nothing here is a model tool or prompt.
- */
-async function getReferralJson(opts: CreateCommandsOptions, ctx: NotifyContext, path: string): Promise<unknown> {
-  if (opts.isGuest?.()) {
-    ctx.ui.notify(GUEST_REFERRAL_LINE, "warning");
-    return undefined;
-  }
-  try {
-    const res = await (opts.fetchImpl ?? fetch)(new URL(path, opts.baseUrl), {
-      headers: { authorization: `Bearer ${await opts.getToken()}` },
-    });
-    if (res.status === 403) {
-      const body = (await res.json().catch(() => undefined)) as { message?: unknown } | undefined;
-      ctx.ui.notify(typeof body?.message === "string" ? body.message : GUEST_REFERRAL_LINE, "warning");
-      return undefined;
-    }
-    if (!res.ok) {
-      ctx.ui.notify("Couldn't load your referral info (the server said no) — try again in a moment.", "error");
-      return undefined;
-    }
-    return await res.json();
-  } catch {
-    ctx.ui.notify("Couldn't reach Freepi for your referral info — check your connection.", "error");
-    return undefined;
-  }
-}
-
-/** Prints the user's invite code, link, and the bonus line. Never throws. */
-export async function showInvite(opts: CreateCommandsOptions, ctx: NotifyContext): Promise<void> {
-  const parsed = MeReferralResponseSchema.safeParse(await getReferralJson(opts, ctx, "/me/referral"));
-  if (!parsed.success) return;
-  const r = parsed.data;
-  ctx.ui.notify([`Your invite code: ${r.code}`, `Your invite link: ${r.share_url}`, r.share_line].join("\n"), "info");
-}
-
-const formatDay = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-
-/** Prints referral status: signups, qualified, active bonuses, latest end, and your own signup bonus. Never throws. */
-export async function showReferrals(opts: CreateCommandsOptions, ctx: NotifyContext): Promise<void> {
-  const parsed = ReferralStatusResponseSchema.safeParse(await getReferralJson(opts, ctx, "/me/referral/status"));
-  if (!parsed.success) return;
-  const s = parsed.data;
-  const lines: string[] = [];
-  if (s.signups === 0) {
-    lines.push(NO_REFERRALS_LINE);
-  } else {
-    lines.push(
-      `Signups via your code: ${s.signups}`,
-      `Qualified (made a first request): ${s.qualified}`,
-      `Active bonuses: ${s.active_bonuses}` +
-        (s.active_bonuses > 0 ? ` (+${s.active_bonus_credits_per_day.toLocaleString("en-US")} credits/day extra)` : ""),
-    );
-    if (s.latest_bonus_ends_at) lines.push(`Latest bonus ends: ${formatDay(s.latest_bonus_ends_at)}`);
-  }
-  if (s.own_bonus) {
-    lines.push(`Your signup bonus: +${s.own_bonus.credits_per_day.toLocaleString("en-US")} credits/day until ${formatDay(s.own_bonus.ends_at)}`);
-  }
-  ctx.ui.notify(lines.join("\n"), "info");
-}
-
-// ---- /redeem ----------------------------------------------------------------
-
-/** Claims a credit code (for example the apology code from an email). Never throws. */
-export async function showRedeem(opts: CreateCommandsOptions, args: string, ctx: NotifyContext): Promise<void> {
-  const r = await redeemCode(opts, args);
-  ctx.ui.notify(r.text, r.type);
-}
-
 // ---- /rename ----------------------------------------------------------------
 
 /** Longest session name /rename accepts. */
@@ -803,64 +686,6 @@ export function renameSession(
   }
   pi.setSessionName(name);
   ctx.ui.notify(`Session name set: ${pi.getSessionName() ?? name}. If you have not sent a message yet, the name is saved with your first message.`, "info");
-}
-
-// ---- /reverse-engineer-anything ---------------------------------------------
-
-const REA_ARGS = ["-y", "rea-agents@6.7.0", "mcp"];
-const REA_DESCRIPTION =
-  "Reverse-engineering tools (REA): native binaries, JS/Electron apps, APKs, .NET, websites. Use for lawful, authorized analysis only.";
-const REA_NODE_RANGE = "^22.19.0, ^24.11.0, or >=26.0.0";
-
-/** rea-agents' engines range: ^22.19.0 || ^24.11.0 || >=26.0.0 (no semver dependency for one range). */
-function reaSupportsNode(version: string): boolean {
-  const [major = 0, minor = 0] = version.split(".").map(Number);
-  return major >= 26 || (major === 24 && minor >= 11) || (major === 22 && minor >= 19);
-}
-
-/**
- * Registers the rea MCP server for this session only. Registering it at
- * startup would spawn it for every user and add a line to every system prompt,
- * so it happens only here. Never throws.
- */
-export function loadRea(pi: Pick<ExtensionAPI, "registerMcpServer" | "getMcpServers">, opts: CreateCommandsOptions, ctx: NotifyContext): void {
-  const nodeVersion = opts.nodeVersion ?? process.versions.node;
-  if (!reaSupportsNode(nodeVersion)) {
-    ctx.ui.notify(`REA needs Node ${REA_NODE_RANGE}; you are on Node ${nodeVersion}. Update Node and restart free-pi-cli.`, "error");
-    return;
-  }
-  if (pi.getMcpServers().some((s) => s.name === "rea")) {
-    ctx.ui.notify("REA is already loaded in this session.", "info");
-    return;
-  }
-  const platform = opts.platform ?? process.platform;
-  const win = platform === "win32";
-  let server = opts.reaServer;
-  if (!server) {
-    if (win) {
-      const execPath = opts.execPath ?? process.execPath;
-      const npxCli = resolveNpmCliPath("npx-cli.js", { execPath, platform, exists: opts.exists });
-      if (!npxCli) {
-        ctx.ui.notify("Couldn't find npm's npx-cli.js beside Node — reinstall Node or update npm to load REA.", "error");
-        return;
-      }
-      server = { command: execPath, args: [npxCli, ...REA_ARGS] };
-    } else {
-      server = { command: "npx", args: REA_ARGS };
-    }
-  }
-  try {
-    // 300 s per request: the first npx download and native decompiles can outlast pi's 60 s default.
-    pi.registerMcpServer("rea", { ...server, exposure: "codemode", description: REA_DESCRIPTION, timeout: 300 });
-  } catch {
-    ctx.ui.notify("Couldn't load REA in this session.", "error");
-    return;
-  }
-  ctx.ui.notify(
-    "Loading REA (reverse-engineering tools) for this session. The first run downloads rea-agents, so it can take a minute. " +
-      "Deep native analysis needs your own Hopper, Ghidra, or IDA install.",
-    "info",
-  );
 }
 
 // ---- extension ------------------------------------------------------------
@@ -941,55 +766,6 @@ export function createGuestLoginExtension(opts: CreateCommandsOptions): InlineEx
   };
 }
 
-// ---- /spend-bonus-credits ---------------------------------------------------
-
-export const SPEND_BONUS_USAGE = "Usage: /spend-bonus-credits ask|off|auto|on";
-export const SPEND_MODE_ASK = "Ask before a message uses them";
-export const SPEND_MODE_AUTO = "Use them without asking";
-const SPEND_BONUS_SELECT_TITLE = "Spend the credits you bought or were given:";
-const CURRENT_MARK = " (current)";
-
-/** Command context for /spend-bonus-credits: notify plus the select dialog. */
-export interface SpendBonusContext extends NotifyContext {
-  ui: {
-    notify(message: string, type?: "info" | "warning" | "error"): void;
-    select(title: string, options: string[]): Promise<string | undefined>;
-  };
-}
-
-/**
- * The saved-credits gate's mode: `ask`/`off` and `auto`/`on` (case-insensitive), anything else lists the valid
- * arguments, and no argument offers the two states with the current one marked. Switching to ask also clears this
- * process's "Use them" answer. Never throws.
- */
-export async function spendBonusCredits(guard: SavedCreditsGuard, args: string, ctx: SpendBonusContext): Promise<void> {
-  const arg = args.trim().toLowerCase();
-  let target: SpendMode;
-  if (arg === "ask" || arg === "off") target = "ask";
-  else if (arg === "auto" || arg === "on") target = "auto";
-  else if (arg !== "") {
-    ctx.ui.notify(SPEND_BONUS_USAGE, "warning");
-    return;
-  } else {
-    const current = guard.mode();
-    const pick = await ctx.ui
-      .select(SPEND_BONUS_SELECT_TITLE, [
-        current === "ask" ? SPEND_MODE_ASK + CURRENT_MARK : SPEND_MODE_ASK,
-        current === "auto" ? SPEND_MODE_AUTO + CURRENT_MARK : SPEND_MODE_AUTO,
-      ])
-      .catch(() => undefined);
-    if (pick === undefined) return; // a dismissed dialog changes nothing
-    target = pick.startsWith(SPEND_MODE_AUTO) ? "auto" : "ask";
-  }
-  if (!guard.setMode(target)) {
-    ctx.ui.notify("Could not save that setting — it is unchanged.", "error");
-    return;
-  }
-  // Only once the new mode is on disk: a failed save must leave this process's "Use them" answer alone too.
-  if (target === "ask") guard.reset();
-  ctx.ui.notify(target === "auto" ? "Saved credits will be used without asking." : "You will be asked before a message uses your saved credits.", "info");
-}
-
 const roundTokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
 /** Mid-conversation switch to a paid model: the whole conversation is re-sent to it, uncached. Free models get no notice here:
@@ -1054,47 +830,6 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
         description: FEEDBACK_DESCRIPTION,
         handler: (args, ctx) => sendFeedback(opts, args, ctx),
       });
-      pi.registerCommand("invite", {
-        description: "Get your invite code and link: you and a friend both get +5k credits/day.",
-        handler: (_args, ctx) => showInvite(opts, ctx),
-      });
-      pi.registerCommand("referrals", {
-        description: "See how many friends signed up with your code and your active bonuses.",
-        handler: (_args, ctx) => showReferrals(opts, ctx),
-      });
-      pi.registerCommand("redeem", {
-        description: "Redeem a credit code from an email: /redeem FREEPI-XXXX-XXXX.",
-        handler: (args, ctx) => showRedeem(opts, args, ctx),
-      });
-      if (opts.savedCredits) {
-        const guard = opts.savedCredits;
-        pi.registerCommand("spend-bonus-credits", {
-          description: SPEND_BONUS_DESCRIPTION,
-          handler: (args, ctx) => spendBonusCredits(guard, args, ctx),
-        });
-      }
-      if (opts.gift) {
-        pi.registerCommand("gift", {
-          description: "Owner: make a single-use credit code to give away: /gift 50000, or /gift list.",
-          handler: async (args, ctx) => {
-            const r = await giftCommand(opts, args);
-            ctx.ui.notify(r.text, r.type);
-          },
-        });
-      }
-      // /copy is a pi built-in that copies the whole last message; this one copies one fenced block's exact contents.
-      pi.registerCommand("copy-code", {
-        description: "Copy a fenced code block cleanly (no borders/wrapping): /copy-code [N|pick], or Alt+C.",
-        handler: (args, ctx) => copyCode(args, ctx),
-      });
-      pi.registerShortcut?.("alt+c", {
-        description: "Copy the latest fenced code block (no TUI borders)",
-        handler: (ctx) => copyCode("", ctx),
-      });
-      pi.registerShortcut?.("shift+ctrl+x", {
-        description: "Pick a fenced code block to copy",
-        handler: (ctx) => copyCode("pick", ctx),
-      });
       pi.registerCommand("clear", {
         description: "Clear the conversation and start a fresh session (alias for /new).",
         handler: async (_args, ctx) => {
@@ -1108,18 +843,6 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
       pi.registerCommand("rename", {
         description: "Name this session — the name shows in /resume and the launch resume offer.",
         handler: async (args, ctx) => renameSession(pi, args, ctx),
-      });
-      pi.registerCommand("dashboard", {
-        description: "Open your Freepi dashboard (usage, credits, privacy) in your browser.",
-        handler: (_args, ctx) => openDashboard(opts, ctx),
-      });
-      pi.registerCommand("tos", {
-        description: "Open the Freepi Terms of Service in your browser.",
-        handler: (_args, ctx) => openTos(opts, ctx),
-      });
-      pi.registerCommand("privacy-policy", {
-        description: "Open the Freepi Privacy Policy in your browser.",
-        handler: (_args, ctx) => openPrivacyPolicy(opts, ctx),
       });
       if (opts.savedCredits) {
         const guard = opts.savedCredits;
@@ -1171,10 +894,6 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
           return { action: handled ? "handled" as const : "continue" as const };
         });
       }
-      pi.registerCommand("reverse-engineer-anything", {
-        description: "Load reverse-engineering tools (REA: binaries, apps, APKs, websites) for this session.",
-        handler: async (_args, ctx) => loadRea(pi, opts, ctx),
-      });
     },
   };
 }

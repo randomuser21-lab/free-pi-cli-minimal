@@ -71,10 +71,13 @@ describe("freeModelBase", () => {
 });
 
 describe("/help lists every command", () => {
-  test("includes the commands that left the startup screen, /tos and /privacy-policy among them", () => {
+  test("lists the remaining core and account commands", () => {
     const text = helpLines().join("\n");
-    for (const c of ["/model", "/login", "/usage", "/dashboard", "/import", "/tos", "/privacy-policy", "/tools", "/buy-credits", "/close-other-session", "/invite", "/referrals", "/redeem", "/update", "/help"]) {
+    for (const c of ["/model", "/login", "/logout", "/import", "/tools", "/close-other-session", "/update", "/help", "/jobs", "/secret-shield"]) {
       expect(text).toContain(c);
+    }
+    for (const gone of ["/copy-code", "/redeem", "/dashboard", "/invite", "/referrals", "/tos", "/privacy-policy"]) {
+      expect(text).not.toContain(gone);
     }
   });
 
@@ -98,18 +101,6 @@ describe("/help lists every command", () => {
     expect(lines.indexOf("Shell & Other")).toBeLessThan(lines.indexOf("More"));
   });
 
-  test("hive is hidden unless FREEPI_HIVE=1", () => {
-    const prev = process.env.FREEPI_HIVE;
-    delete process.env.FREEPI_HIVE;
-    expect(helpLines().join("\n")).not.toContain("/hive");
-    process.env.FREEPI_HIVE = "1";
-    try {
-      expect(helpLines().join("\n")).toContain("/hive");
-    } finally {
-      if (prev === undefined) delete process.env.FREEPI_HIVE;
-      else process.env.FREEPI_HIVE = prev;
-    }
-  });
 });
 
 describe("createHeaderExtension", () => {
@@ -174,7 +165,7 @@ describe("createHeaderExtension", () => {
     asObjectExtension(createHeaderExtension({ modelName: FREE })).factory(pi);
     const notes: string[] = [];
     commands.get("help")!.handler("", { ui: { notify: (m: string) => notes.push(m) } });
-    expect(notes[0]).toContain("/privacy-policy");
+    expect(notes[0]).not.toContain("/privacy-policy");
     for (const c of ["/bug", "/whats-new", "/new", "/resume", "/compact", "/logout"]) expect(notes[0]).toContain(c);
     expect(notes[0]).not.toContain("some-skill");
   });

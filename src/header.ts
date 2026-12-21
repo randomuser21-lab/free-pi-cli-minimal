@@ -40,7 +40,6 @@ export function helpLines(registered: ReadonlyArray<{ name: string; description?
       rows: [
         { name: "/model", description: "switch models (\ud83d\udd25 = free, no credits)" },
         { name: "/tools", description: "tool calls: compact (default), full, or hidden" },
-        { name: "/copy-code", description: "copy a code block cleanly (Alt+C latest, Shift+Ctrl+X pick)" },
         { name: "/new", description: "start a new session" },
         { name: "/clear", description: "clear the conversation and start a new session" },
         { name: "/resume", description: "resume a different session" },
@@ -55,10 +54,6 @@ export function helpLines(registered: ReadonlyArray<{ name: string; description?
       rows: [
         { name: "/login", description: "sign in on freepi.ai for a free daily allowance" },
         { name: "/logout", description: "sign out" },
-        { name: "/redeem", description: "redeem a credit code" },
-        { name: "/dashboard", description: "open your dashboard in the browser" },
-        { name: "/invite", description: "invite a friend, you both get +5k credits/day" },
-        { name: "/referrals", description: "your referral status" },
         { name: "/close-other-session", description: "free a stuck session on another machine" },
       ],
     },
@@ -71,8 +66,6 @@ export function helpLines(registered: ReadonlyArray<{ name: string; description?
         { name: "/jobs", description: "list, inspect, or stop background shell jobs" },
         { name: "/secret-shield", description: "toggle local secret redaction (on, off, status, clear)" },
         { name: "/update", description: "get the latest Freepi" },
-        { name: "/tos", description: "terms of service" },
-        { name: "/privacy-policy", description: "privacy policy" },
       ],
     },
   ];

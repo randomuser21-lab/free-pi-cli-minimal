@@ -58,12 +58,12 @@ export function parseCliArgs(argv: readonly string[]): CliCommand {
         i += 1;
         continue;
       }
-      if (arg === "--session" || arg === "--ref" || arg === "--src" || arg === "--redeem" || arg === "--model") {
+      if (arg === "--session" || arg === "--ref" || arg === "--src" || arg === "--model") {
         i += 1;
         if (argv[i] && !String(argv[i]).startsWith("--")) i += 1;
         continue;
       }
-      if (arg.startsWith("--session=") || arg.startsWith("--ref=") || arg.startsWith("--src=") || arg.startsWith("--redeem=") || arg.startsWith("--model=")) {
+      if (arg.startsWith("--session=") || arg.startsWith("--ref=") || arg.startsWith("--src=") || arg.startsWith("--model=")) {
         i += 1;
         continue;
       }
@@ -121,19 +121,6 @@ export function parseAttributionFlags(
     signupRaw = parseSignupSrc(env.FREEPI_SRC);
   }
   return { referralCode: referralRaw, signupSrc: signupRaw };
-}
-
-/** `--redeem <code>` or `--redeem=<code>`. A flag with no code is still "requested" (run() then shows the usage line). */
-export function parseRedeemFlag(argv: readonly string[]): { requested: boolean; code: string | undefined } {
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i] as string;
-    if (arg === "--redeem") {
-      const next = argv[i + 1];
-      return { requested: true, code: next && !next.startsWith("--") ? next : undefined };
-    }
-    if (arg.startsWith("--redeem=")) return { requested: true, code: arg.slice("--redeem=".length) || undefined };
-  }
-  return { requested: false, code: undefined };
 }
 
 /** `--model <id>` or `--model=<id>`: start on this model (run.ts checks it against the served catalog). A flag with no id is still "requested". */

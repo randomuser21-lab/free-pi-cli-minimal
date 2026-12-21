@@ -59,8 +59,6 @@ import { createToolGuardExtension } from "./tool-guard";
 import { installBugHandler } from "./bug-report";
 import { inputPlaceholderForFolder, installBottomPin, installCompactUserMessages, installEditorPlaceholder, installFooterRightAlign, installModelStatus, installWidthGuard } from "./footer-align";
 import { createGuestNotesExtension } from "./guest-handoff";
-import { createSourceQuestionExtension } from "./source-question";
-import { createSecondTaskHintExtension } from "./second-task-hint";
 import { checkBigTurnInput, createFreePiCommandsExtension, createGuestLoginExtension, installImportHandler, installLoginHandler, installLogoutHandler } from "./commands";
 import { createCheckpointsExtension, type CheckpointsController } from "./checkpoints";
 import { getToolModePath } from "./paths";
@@ -69,7 +67,6 @@ import { createHeaderExtension, FREE_LABEL, freeModelBase } from "./header";
 import type { ChangelogEntry } from "./changelog";
 import type { WhatsNewCardSpec } from "./whats-new";
 import type { BackgroundUpdateStatus } from "./self-update";
-import { createYearRecapExtension } from "./year-recap";
 import { resolveFreePiScope } from "./provider-lock";
 import { createBigTurnGuard, fetchPremiumBalance, type BigTurnGuard } from "./big-turn";
 import { createSavedCreditsGuard, fetchSavedCreditBalances, type SavedCreditsGuard } from "./saved-credits";
@@ -187,9 +184,6 @@ export interface LaunchOptions {
   tty?: { stdin: boolean; stdout: boolean };
   /** Test seam: the CLI config file read for the `choicePrompts:false` off-switch. */
   choiceConfigPath?: string;
-  /** First run with no source yet: ask "How did you find free-pi?" once, after the first answer. */
-  askSource?: boolean;
-  showSecondTaskHint?: boolean;
   /**
    * Mid-session 426 update-and-continue. Mutable: the error-notice hook may set
    * `requested` so run.ts can relaunch with `--session`. InteractiveMode.shutdown
@@ -684,8 +678,6 @@ export function buildRuntimeOptions(
   // read-only).
   const commandsExtension: InlineExtension = createFreePiCommandsExtension({
     ...loginOptions(opts, auth, onLogin),
-    // /gift exists only when the server's /me called this account an owner account at startup (the server still checks every call).
-    gift: (opts.startupMe?.me as MeResponse | undefined)?.owner_unlimited === true,
     bigTurn: opts.bigTurn,
     deferSkillBigTurn: true,
     freeModels: () => freeCatalogModels(opts).filter((m) => !m.unavailable),
@@ -793,21 +785,12 @@ export function buildRuntimeOptions(
       terminal: tty.stdin && tty.stdout,
     }),
     headerExtension,
-    createYearRecapExtension({
-      baseUrl: opts.baseUrl,
-      getToken: () => auth.getJwt(),
-      sessionId,
-      guest: Boolean(opts.guest),
-    }),
     todoToolExtension,
     toolAliasesExtension,
     mcpExtension,
     codemodeExtension,
     toolSearchExtension,
-    // Before the guest sign-in: pi awaits agent_end handlers in order, so the sign-in carries the answer.
-    ...(opts.askSource ? [createSourceQuestionExtension({ agentDir: opts.agentDir, baseUrl: opts.baseUrl, getToken: () => auth.getJwt() }) as InlineExtension] : []),
     ...(guestLoginExtension ? [guestLoginExtension] : []),
-    createSecondTaskHintExtension({ agentDir: opts.agentDir, enabled: Boolean(opts.showSecondTaskHint) }) as InlineExtension,
     ...(opts.guest ? [createGuestNotesExtension({ isGuest: () => auth.isGuest() }) as InlineExtension] : []),
     createSecretShieldExtension(opts.secretShield),
     // Last: its tool_call handler runs only for calls no guard above refused (a run using a free-pi tool becomes an ad run there).

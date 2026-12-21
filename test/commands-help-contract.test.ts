@@ -122,25 +122,16 @@ describe("slash-command registration & /help contract", () => {
     for (const expected of [
       "help",
       "exit",
-      "redeem",
-      "dashboard",
-      "tos",
-      "privacy-policy",
       "close-other-session",
-      "invite",
-      "referrals",
       "feedback",
       "whats-new",
       "unshare",
       "update",
-      "copy-code",
       "rename",
       "jobs",
       "tools",
       "todos",
       "secret-shield",
-      "reverse-engineer-anything",
-      "d",
       "mcp",
     ]) {
       expect(names).toContain(expected);
@@ -155,6 +146,11 @@ describe("slash-command registration & /help contract", () => {
     expect(names).not.toContain("disconnect");
     expect(names).not.toContain("hive");
     expect(names).not.toContain("spend-bonus-credits");
+    expect(names).not.toContain("invite");
+    expect(names).not.toContain("referrals");
+    expect(names).not.toContain("redeem");
+    expect(names).not.toContain("copy-code");
+    expect(names).not.toContain("reverse-engineer-anything");
 
     // Reverse /help parity: every /command advertised by helpLines([]) must map to a
     // real SDK built-in, a patched InteractiveMode handler, or a registered extension command.
@@ -184,7 +180,7 @@ describe("slash-command registration & /help contract", () => {
     expect(cmds.map((c) => c.name)).not.toContain("d");
   });
 
-  test("owner_unlimited registers /gift; savedCredits registers /spend-bonus-credits", () => {
+  test("removed promo commands stay unregistered", () => {
     const savedCredits = createSavedCreditsGuard({
       providerName: PROVIDER_NAME,
       models: () => [],
@@ -199,11 +195,11 @@ describe("slash-command registration & /help contract", () => {
       }),
     );
     const names = cmds.map((c) => c.name);
-    expect(names).toContain("gift");
-    expect(names).toContain("spend-bonus-credits");
+    expect(names).not.toContain("gift");
+    expect(names).not.toContain("spend-bonus-credits");
     const help = helpLines(cmds).join("\n");
-    expect(help).toContain("/gift");
-    expect(help).toContain("/spend-bonus-credits");
+    expect(help).not.toContain("/gift");
+    expect(help).not.toContain("/spend-bonus-credits");
   });
 
 });
