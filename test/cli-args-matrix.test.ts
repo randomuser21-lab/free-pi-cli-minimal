@@ -1,11 +1,10 @@
 // Unified CLI-argument matrix test. Locks down the contract across parseCliArgs,
-// parseResumeFlags, parseAttributionFlags, parseModelFlag, parseRedeemFlag, and
-// parseImportFlag before unifying or extending argument parsing.
+// parseResumeFlags, parseAttributionFlags, parseModelFlag and parseRedeemFlag
+// before unifying or extending argument parsing.
 import { describe, expect, test } from "bun:test";
 import {
   parseAttributionFlags,
   parseCliArgs,
-  parseImportFlag,
   parseModelFlag,
 } from "../src/cli-args";
 import { parseResumeFlags } from "../src/run-flags";
@@ -29,13 +28,6 @@ describe("parseCliArgs — full command & flag matrix", () => {
     [["--session", "s-123"], { kind: "run" }],
     [["--session=s-123"], { kind: "run" }],
     [["--session="], { kind: "run" }],
-    [["--import"], { kind: "run" }],
-    [["--import", "claude"], { kind: "run" }],
-    [["--import", "codex"], { kind: "run" }],
-    [["--import", "opencode"], { kind: "run" }],
-    [["--import=claude"], { kind: "run" }],
-    [["--import=codex"], { kind: "run" }],
-    [["--import=opencode"], { kind: "run" }],
     [["--model", "savant-1.4"], { kind: "run" }],
     [["--model=savant-1.4"], { kind: "run" }],
     [["--model="], { kind: "run" }],
@@ -52,14 +44,11 @@ describe("parseCliArgs — full command & flag matrix", () => {
     [["-c", "--session", "s-123"], { kind: "run" }],
     [["-c", "--new"], { kind: "run" }],
     [["--continue", "--ref=Abcd1234", "--src", "campus"], { kind: "run" }],
-    [["--import", "opencode", "--model", "flash"], { kind: "run" }],
     // Unknown / rejected inputs
     [["loguot"], { kind: "unknown", arg: "loguot" }],
     [["--unknown-flag"], { kind: "unknown", arg: "--unknown-flag" }],
     [["--session", ""], { kind: "unknown", arg: "" }],
     [["--new", "--help"], { kind: "unknown", arg: "--help" }],
-    [["--import", "cursor"], { kind: "unknown", arg: "cursor" }],
-    [["--import=cursor"], { kind: "unknown", arg: "--import=cursor" }],
     [["logout", "extra"], { kind: "unknown", arg: "extra" }],
     [["--version", "extra"], { kind: "unknown", arg: "extra" }],
     [["--help", "extra"], { kind: "unknown", arg: "extra" }],
@@ -82,13 +71,6 @@ describe("parseCliArgs <-> parseResumeFlags parity", () => {
     [["--device-login"]],
     [["--session", "abc"]],
     [["--session=abc"]],
-    [["--import"]],
-    [["--import", "claude"]],
-    [["--import", "codex"]],
-    [["--import", "opencode"]],
-    [["--import=claude"]],
-    [["--import=codex"]],
-    [["--import=opencode"]],
     [["--model", "savant-1.4"]],
     [["--model=savant-1.4"]],
     [["--ref", "Abcd1234"]],
@@ -111,33 +93,33 @@ describe("launcher prefix parity for normal startup and update recovery", () => 
   }[] = [
     {
       label: "bare argv with --continue",
-      original: ["--session", "old", "--model", "flash", "--import", "claude", "--continue", "prompt"],
+      original: ["--session", "old", "--model", "flash", "--continue", "prompt"],
       flags: { session: "old", sessionError: undefined, continueLast: true, startNew: false, hasPrompt: true },
-      rewritten: ["--model", "flash", "--import", "claude", "prompt", "--session", "resume-42"],
+      rewritten: ["--model", "flash", "prompt", "--session", "resume-42"],
     },
     {
       label: "Unix Node with --resume and inline values",
-      original: ["/usr/local/bin/node", "/opt/freepi/cli.js", "--session=old", "--model=flash", "--import=claude", "--resume", "prompt"],
+      original: ["/usr/local/bin/node", "/opt/freepi/cli.js", "--session=old", "--model=flash", "--resume", "prompt"],
       flags: { session: "old", sessionError: undefined, continueLast: true, startNew: false, hasPrompt: true },
-      rewritten: ["--model=flash", "--import=claude", "prompt", "--session", "resume-42"],
+      rewritten: ["--model=flash", "prompt", "--session", "resume-42"],
     },
     {
       label: "Unix Bun with --new and space values",
-      original: ["/opt/homebrew/bin/bun", "/opt/freepi/cli.js", "--session", "old", "--model", "flash", "--import", "codex", "--new", "prompt"],
+      original: ["/opt/homebrew/bin/bun", "/opt/freepi/cli.js", "--session", "old", "--model", "flash", "--new", "prompt"],
       flags: { session: "old", sessionError: undefined, continueLast: false, startNew: true, hasPrompt: true },
-      rewritten: ["--model", "flash", "--import", "codex", "prompt", "--session", "resume-42"],
+      rewritten: ["--model", "flash", "prompt", "--session", "resume-42"],
     },
     {
       label: "mixed-case Windows Node with inline session and --continue",
-      original: ["C:\\Tools\\NoDe.ExE", "C:\\Freepi\\cli.js", "--session=old", "--model=flash", "--import=opencode", "--continue", "prompt"],
+      original: ["C:\\Tools\\NoDe.ExE", "C:\\Freepi\\cli.js", "--session=old", "--model=flash", "--continue", "prompt"],
       flags: { session: "old", sessionError: undefined, continueLast: true, startNew: false, hasPrompt: true },
-      rewritten: ["--model=flash", "--import=opencode", "prompt", "--session", "resume-42"],
+      rewritten: ["--model=flash", "prompt", "--session", "resume-42"],
     },
     {
       label: "mixed-case Windows Bun with -c and no prompt",
-      original: ["D:\\Tools\\BuN.eXe", "D:\\Freepi\\cli.js", "-c", "--model", "flash", "--import", "codex", "--session=old"],
+      original: ["D:\\Tools\\BuN.eXe", "D:\\Freepi\\cli.js", "-c", "--model", "flash", "--session=old"],
       flags: { session: "old", sessionError: undefined, continueLast: true, startNew: false, hasPrompt: false },
-      rewritten: ["--model", "flash", "--import", "codex", "--session", "resume-42"],
+      rewritten: ["--model", "flash", "--session", "resume-42"],
     },
   ];
   test.each(cases)("parses and rewrites $label arguments consistently", ({ original, flags, rewritten }) => {
@@ -147,7 +129,7 @@ describe("launcher prefix parity for normal startup and update recovery", () => 
   });
 
   test("missing old session value leaves the following option available and replaces once", () => {
-    const original = ["node", "cli.js", "--session", "--new", "--model", "flash", "--import", "opencode"];
+    const original = ["node", "cli.js", "--session", "--new", "--model", "flash"];
     const originalSnapshot = original.slice();
     expect(parseResumeFlags(original)).toEqual({
       session: undefined,
@@ -165,17 +147,6 @@ describe("individual flag parsers — edge cases & duplicate precedence", () => 
     expect(parseResumeFlags(["node", "cli", "--session"]).sessionError).toBe("Missing value for --session");
     expect(parseResumeFlags(["node", "cli", "--session", "--new"]).sessionError).toBe("Missing value for --session");
     expect(parseResumeFlags(["node", "cli", "--session="]).sessionError).toBe("Missing value for --session");
-  });
-
-  test("parseImportFlag handles bare, space, =, and first-wins on duplicates", () => {
-    expect(parseImportFlag(["--import"])).toEqual({ requested: true, source: undefined });
-    expect(parseImportFlag(["--import", "claude"])).toEqual({ requested: true, source: "claude" });
-    expect(parseImportFlag(["--import", "codex"])).toEqual({ requested: true, source: "codex" });
-    expect(parseImportFlag(["--import", "opencode"])).toEqual({ requested: true, source: "opencode" });
-    expect(parseImportFlag(["--import=opencode"])).toEqual({ requested: true, source: "opencode" });
-    expect(parseImportFlag(["--import", "--new"])).toEqual({ requested: true, source: undefined });
-    expect(parseImportFlag([])).toEqual({ requested: false, source: undefined });
-    expect(parseImportFlag(["--import=claude", "--import=codex"])).toEqual({ requested: true, source: "claude" });
   });
 
   test("parseModelFlag handles space, =, missing value, and first-wins on duplicates", () => {

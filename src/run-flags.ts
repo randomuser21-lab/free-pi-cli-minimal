@@ -52,10 +52,6 @@ export function parseResumeFlags(argv: readonly string[]): ResumeFlags {
       startNew = true;
       continue;
     }
-    if (arg === "--import") {
-      if (args[i + 1] === "claude" || args[i + 1] === "codex" || args[i + 1] === "opencode") i += 1;
-      continue;
-    }
     if (arg === "--ref" || arg === "--src" || arg === "--model") {
       if (args[i + 1] && !String(args[i + 1]).startsWith("--")) i += 1;
       continue;

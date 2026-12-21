@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Fast installer for the free-pi-cli-minimal fork: one curl request, no npm, no Node.
+# Fast installer for the free-pi-cli-minimal fork: git clone + Bun build, no npm.
 # Usage: curl -fsSL https://raw.githubusercontent.com/randomuser21-lab/free-pi-cli-minimal/main/install.sh | bash
 set -euo pipefail
 
-REPO="randomuser21-lab/free-pi-cli-minimal"
-BASE="${FREEPI_INSTALL_BASE_URL:-https://github.com/$REPO/releases/latest/download}"
+REPO_URL="${FREEPI_REPO_URL:-https://github.com/randomuser21-lab/free-pi-cli-minimal.git}"
+BRANCH="${FREEPI_BRANCH:-main}"
+SRC_DIR="${FREEPI_SRC_DIR:-$HOME/.cache/free-pi-cli-src}"
 
 die() {
   echo "install.sh: $*" >&2
@@ -13,22 +14,22 @@ die() {
 
 os="$(uname -s)"
 case "$os" in
-  Linux) os=linux ;;
-  Darwin) os=darwin ;;
+  Linux|Darwin) ;;
   *) die "unsupported OS: $os (Linux and macOS only)" ;;
 esac
 
-arch="$(uname -m)"
-case "$arch" in
-  x86_64|amd64) arch=x64 ;;
-  aarch64|arm64) arch=arm64 ;;
-  *) die "unsupported CPU: $arch" ;;
-esac
-
-asset="free-pi-cli-$os-$arch.gz"
-
+command -v git >/dev/null 2>&1 || die "git is required"
 command -v curl >/dev/null 2>&1 || die "curl is required"
-command -v gzip >/dev/null 2>&1 || die "gzip is required"
+
+# Bun is only needed to build; the installed free-pi-cli is a standalone binary.
+if ! command -v bun >/dev/null 2>&1; then
+  if [ ! -x "$HOME/.bun/bin/bun" ]; then
+    echo "Installing Bun..."
+    curl -fsSL https://bun.sh/install | bash || die "could not install Bun"
+  fi
+  export PATH="$HOME/.bun/bin:$PATH"
+fi
+command -v bun >/dev/null 2>&1 || die "bun is not on PATH after install"
 
 # Install folder: explicit dir, then the folder of an existing free-pi-cli on PATH
 # (so the new binary replaces it), then /usr/local/bin if writable, else ~/.local/bin.
@@ -45,14 +46,26 @@ else
 fi
 [ -w "$dir" ] || die "cannot write to $dir (set FREEPI_INSTALL_DIR to a writable folder on your PATH)"
 
+echo "Fetching source ($REPO_URL)..."
+if [ -d "$SRC_DIR/.git" ]; then
+  git -C "$SRC_DIR" fetch --depth 1 origin "$BRANCH" >/dev/null 2>&1 \
+    && git -C "$SRC_DIR" reset --hard --quiet FETCH_HEAD \
+    || { rm -rf "$SRC_DIR"; git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$SRC_DIR"; }
+else
+  rm -rf "$SRC_DIR"
+  git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$SRC_DIR"
+fi
+
+echo "Installing build dependencies..."
+(cd "$SRC_DIR" && bun install --frozen-lockfile >/dev/null)
+
 target="$dir/free-pi-cli"
 tmp="$dir/.free-pi-cli.$$.tmp"
 trap 'rm -f "$tmp"' EXIT
 
-echo "Downloading $asset..."
-curl -fsSL --retry 3 --retry-delay 1 --connect-timeout 15 "$BASE/$asset" | gzip -dc > "$tmp" \
-  || die "download or decompression failed"
-
+echo "Building standalone binary..."
+(cd "$SRC_DIR" && bun build src/index.ts --compile --outfile "$tmp" >/dev/null) \
+  || die "build failed"
 chmod 755 "$tmp"
 mv -f "$tmp" "$target"
 trap - EXIT

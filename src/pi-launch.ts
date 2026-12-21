@@ -39,10 +39,9 @@ import { installPastePolish } from "./paste-polish";
 import { detectStackSkills } from "./stack-skills";
 import { SKILL_TOOL_NAME, createSkillToolExtension } from "./skill-tool";
 import { createToolGuardExtension } from "./tool-guard";
-import { installBugHandler } from "./bug-report";
 import { inputPlaceholderForFolder, installBottomPin, installCompactUserMessages, installEditorPlaceholder, installFooterRightAlign, installModelStatus, installWidthGuard } from "./footer-align";
 import { createGuestNotesExtension } from "./guest-handoff";
-import { checkBigTurnInput, createFreePiCommandsExtension, createGuestLoginExtension, installImportHandler, installLoginHandler, installLogoutHandler } from "./commands";
+import { checkBigTurnInput, createFreePiCommandsExtension, createGuestLoginExtension, installLoginHandler, installLogoutHandler } from "./commands";
 import { createCheckpointsExtension, type CheckpointsController } from "./checkpoints";
 import { getToolModePath } from "./paths";
 import { installModelPicker, orderPicker, setPickerEntries } from "./model-picker";
@@ -986,15 +985,7 @@ export function installPiPatches(mode: object, p: InstallPiPatchesOptions): { mo
   const { opts, auth, cwd, runtime } = p;
   installModelAndThinkingPersistence(mode, runtime as { session?: object }, opts.agentDir);
   p.bigTurn?.attach(mode as never);
-  installBugHandler(mode, { baseUrl: opts.baseUrl, getToken: () => auth.getJwt() });
-  installShareHandler(mode, { apiBase: opts.baseUrl, getToken: () => auth.getJwt(), agentDir: opts.agentDir });
   installLoginHandler(mode, loginOptions(opts, auth, p.onLogin));
-  installImportHandler(mode, {
-    baseUrl: opts.baseUrl,
-    getToken: () => auth.getJwt(),
-    model: opts.model,
-    cwd,
-  });
   installLogoutHandler(mode, {
     credentialsPath: opts.credentialsPath,
     baseUrl: opts.baseUrl,

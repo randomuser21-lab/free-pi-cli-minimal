@@ -3,7 +3,7 @@
 // 2. Multi-experiment prompt precedence / non-stacking
 // 3. Non-interactive (stdinIsTTY: false) behavior across auth states
 // 4. startupNotes aggregation & flushNotes() on abort
-// 5. Combined CLI-flag edge cases (--redeem, --import + --continue, --model, --ref)
+// 5. Combined CLI-flag edge cases (--redeem, --model, --ref)
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -266,32 +266,6 @@ describe("run() startup matrix", () => {
   });
 
 
-
-  test("--import combined with --continue ignores import and queues a startupNote", async () => {
-    const stub = startStartupStub();
-    try {
-      let importCalled = false;
-      const { deps, credentialsPath, launches } = makeDeps(stub.url, {
-        findLatestSession: async () => ({ id: "prev-1", modified: new Date(), firstMessage: "hi" }),
-        prepareImport: async () => {
-          importCalled = true;
-          return "handoff";
-        },
-      });
-      await saveJwt(credentialsPath, "valid-jwt", { issuer: stub.url });
-
-      const code = await run(deps, ["node", "free-pi-cli", "--import", "claude", "--continue"]);
-      expect(code).toBe(0);
-      expect(importCalled).toBe(false);
-      expect(launches).toHaveLength(1);
-      expect(launches[0]!.session).toBe("prev-1");
-      expect(launches[0]!.startupNotes).toContain(
-        "--import starts a new session, so it is ignored together with --session or --continue.",
-      );
-    } finally {
-      stub.stop();
-    }
-  });
 
   test("--model with unknown id still launches and queues a non-fatal warning in startupNotes", async () => {
     const stub = startStartupStub();

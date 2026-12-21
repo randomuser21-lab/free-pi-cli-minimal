@@ -12,17 +12,16 @@ import {
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { getAttributionPath, loadAttribution, mergeAttribution, saveAttribution } from "./attribution";
-import { parseAttributionFlags, parseImportFlag, parseModelFlag } from "./cli-args";
+import { parseAttributionFlags, parseModelFlag } from "./cli-args";
 import { applyStartModel } from "./default-model";
 import { splitCatalogModels } from "./provider";
-import type { ImportSource } from "./import-sessions";
 import { findLatestSession, getSessionDir } from "./pi-launch";
 import { parseResumeFlags } from "./run-flags";
 import { readOneKeypress } from "./keypress";
 import { CredentialsChangedError, loadCredentials, normalizeOrigin, saveJwt, type StoredCredentials } from "./credentials";
 import { DEFAULT_BASE_URL } from "./env";
 import { reportExperiment } from "./experiment-telemetry";
-import { redactSecrets } from "./import-sessions";
+import { redactSecrets } from "@freepi/shared/secret-patterns";
 import { CONSENT_VERSION, hasCurrentConsentReceipt, REPROMPT_CONSENT_TEXT, saveConsentReceipt } from "./consent";
 import { emphasize, runLoginAuto, signedInLine, GUEST_REFUSAL_LINE, LOGIN_DENIED_LINE, LOGIN_REWARD_LINE, LOGIN_TIMEOUT_LINE } from "./login-ux";
 import { formatGuestBonusBox, isHandoffTreatment, LOGIN_VALUE_LINE } from "./guest-handoff";
@@ -99,13 +98,6 @@ export interface RunDeps {
    * consent version (which discloses it). Must not block; run() swallows throws.
    */
   startGravityPixel?: (jwt: string) => (() => string | undefined) | undefined;
-  /**
-   * `--import`: builds the first message from another agent's session in this folder (it asks the
-   * user to confirm and prints its own lines). Undefined = start normally. Absent in tests.
-   */
-  prepareImport?: (req: { source?: ImportSource; jwt: string; model?: string }) => Promise<string | undefined>;
-  /** One startup line offering /import; `latestFreePi` is free-pi's own newest session here. Absent in tests. */
-  importHint?: (latestFreePi: Date | undefined) => Promise<string | undefined>;
 }
 
 async function resolveAttribution(agentDir: string, argv: readonly string[]) {
@@ -718,7 +710,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     if (problem) note(`\n${problem}\n`);
   }
 
-  const importFlag = parseImportFlag(argv);
   let session = resumeFlags.session;
   const lookupLatest = deps.findLatestSession ?? defaultFindLatestSession;
   if (!session && resumeFlags.continueLast && !resumeFlags.startNew) {
@@ -726,34 +717,7 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     if (!session) note("No earlier session in this folder; starting a new one.");
   }
 
-  // --import: seed the new session with another agent's session. It starts a new session, so it
-  // does not combine with resuming one; it asks a question, so it needs a terminal.
   let initialMessage: string | undefined;
-  let hintShown = false;
-  let importHintNote: string | undefined; // shown last, just above the ad
-  if (importFlag.requested && deps.prepareImport) {
-    if (resumeFlags.session || resumeFlags.continueLast) {
-      note("--import starts a new session, so it is ignored together with --session or --continue.");
-    } else if (!interactive) {
-      note("--import needs an interactive terminal. Starting normally.");
-    } else {
-      initialMessage = await deps.prepareImport({ source: importFlag.source, jwt, model: versionCheck.model }).catch(() => undefined);
-    }
-  } else if (
-    !session &&
-    !resumeFlags.continueLast &&
-    !importFlag.requested &&
-    canPrompt &&
-    !resumeFlags.startNew &&
-    deps.importHint
-  ) {
-    const latest = await lookupLatest(process.cwd(), deps.agentDir).catch(() => undefined);
-    const hint = await deps.importHint(latest?.modified).catch(() => undefined);
-    if (hint) {
-      importHintNote = hint;
-      hintShown = true;
-    }
-  }
 
   // first_session_starter (treatment only): offer three starter prompts once, on a new user's first launch.
   // The server only assigns users with no earlier requests; the marker makes it once per machine.
@@ -764,7 +728,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     !initialMessage &&
     !session &&
     !showFirstTask &&
-    !importFlag.requested &&
     !resumeFlags.startNew &&
     canPrompt &&
     !introSkipped() &&
@@ -793,8 +756,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       }
     }
   }
-
-  if (importHintNote) note(importHintNote);
 
   let finalSessionId: string | void | undefined;
   let launchError: unknown | undefined;

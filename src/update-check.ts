@@ -3,7 +3,6 @@
 // through to an `{ action: "ok", failed: true }` result, never to a block. Uses the one shared `compareVersions` (@freepi/shared) — no second
 // copy of the semver logic here.
 import { ClientVersionResponseSchema, compareVersions } from "@freepi/shared";
-import { EXACT_SEMVER } from "./npm-cli";
 
 export interface ClientVersionCheck {
   action: "block" | "notice" | "ok";
@@ -58,30 +57,5 @@ export async function checkClientVersion(
     return { action: "ok", ...extra };
   } catch {
     return { action: "ok", failed: true };
-  }
-}
-
-/**
- * Fresh `latest` from GET /client-version. Startup `checkClientVersion` omits
- * `latest` on `ok`, and a mid-session 426 needs the version the server
- * requires *now*, not the one from process start.
- */
-export async function fetchExactLatestVersion(
-  baseUrl: string,
-  jwt: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<string | undefined> {
-  try {
-    const res = await fetchImpl(new URL("/client-version", baseUrl), {
-      signal: AbortSignal.timeout(3_000),
-      headers: { authorization: `Bearer ${jwt}` },
-      redirect: "error",
-    });
-    if (!res.ok) return undefined;
-    const parsed = ClientVersionResponseSchema.safeParse(await res.json());
-    if (!parsed.success) return undefined;
-    return EXACT_SEMVER.test(parsed.data.latest) ? parsed.data.latest : undefined;
-  } catch {
-    return undefined;
   }
 }

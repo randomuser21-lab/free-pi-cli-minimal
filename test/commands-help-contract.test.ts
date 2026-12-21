@@ -123,7 +123,6 @@ describe("slash-command registration & /help contract", () => {
       "help",
       "exit",
       "close-other-session",
-      "feedback",
       "rename",
       "jobs",
       "tools",
@@ -157,9 +156,7 @@ describe("slash-command registration & /help contract", () => {
       "quit",
       "login",
       "logout",
-      "import",
       "model",
-      "bug",
     ]);
     const registeredNames = new Set(names);
     for (const line of helpLines([])) {

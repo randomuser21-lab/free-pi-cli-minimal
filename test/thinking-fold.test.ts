@@ -52,10 +52,10 @@ describe("thinking fold", () => {
     expect(toolRowVisible(t, z, false)).toBe(true);
   });
 
-  test("a compact Ran row never leaks raw output; only link tools show URLs", () => {
+  test("a compact Ran row never leaks raw output", () => {
     const body = '{"a":"https://x.test/1"}\n{"b":"https://x.test/2"}\nplain';
     expect(toolLines({ name: "bash", args: { command: "curl x" }, result: out(body) }).map((r) => r.text)).toEqual(["✓ Ran curl x · 3 lines"]);
-    expect(toolLines({ name: "create_website", args: {}, result: out("Site: https://x.test/s\nnote") }).map((r) => r.text)).toContain("  Site: https://x.test/s");
+    expect(toolLines({ name: "create_website", args: {}, result: out("Site: https://x.test/s\nnote") }).map((r) => r.text)).toEqual(["✓ Create_website"]);
     // create_artifact writes local files now: its paths are not URLs and never get a link row.
     expect(toolLines({ name: "create_artifact", args: {}, result: out("Saved /tmp/x/a.html\nIndex: /tmp/x/index.html") }).map((r) => r.text)).toEqual(["✓ Create_artifact"]);
   });

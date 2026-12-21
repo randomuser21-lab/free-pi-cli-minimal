@@ -1,22 +1,12 @@
 // free-pi's slash commands — /close-other-session (self-service lease reset),
-// /feedback, /rename, /exit and account commands. One inline extension
-// (free-pi-commands) registers them. Grouped here rather than in usage-tool.
+// /rename, /exit and account commands. One inline extension
+// (free-pi-commands) registers them.
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { SessionResetResponseSchema } from "@freepi/shared";
 import { getAttributionPath, loadAttribution } from "./attribution";
-import {
-  buildBugRequest,
-  FEEDBACK_DESCRIPTION,
-  FEEDBACK_MAX,
-  FEEDBACK_USAGE,
-  parseFeedbackArgs,
-  registerBugAutocomplete,
-  sendBugReport,
-} from "./bug-report";
 import { withoutModelPersistence } from "./default-model";
 import { pickerEntry } from "./model-picker";
 import { openBrowser } from "./browser";
-import { basename } from "node:path";
 import { clearJwt, loadCredentials, saveJwt, type StoredCredentials } from "./credentials";
 import { runLogout, type LogoutResult } from "./logout";
 import { fetchMe, LoginDeniedError, LoginTimeoutError } from "./auth-flow";
@@ -29,8 +19,6 @@ import {
 } from "./guest-handoff";
 import { LOGIN_DENIED_LINE, LOGIN_REWARD_LINE, LOGIN_TIMEOUT_LINE, runLoginAuto, signedInLine } from "./login-ux";
 import { clearPendingLogin } from "./pending-login";
-import { runImportCommand, type ImportCommandEnv } from "./import-handoff";
-import { homedir } from "node:os";
 import { COMPACT_OFFER_MIN_TOKENS, roughTokens, type BigTurnGuard } from "./big-turn";
 import {
   AUTO_NOTIFY,
@@ -66,8 +54,6 @@ export interface CreateCommandsOptions {
   variant?: ExperimentVariant | (() => ExperimentVariant | undefined);
   /** The default model id, used for /import's summary call. */
   model?: string;
-  /** Where /import looks for ~/.claude and ~/.codex. Injected in tests; defaults to the user's home. */
-  home?: string;
   /** Warns before one message on a premium model would use a large share of the premium credits (big-turn.ts). */
   bigTurn?: BigTurnGuard;
   /** Free models from the catalog, best first. Used by bigTurn to compact on a free model before sending. */
@@ -155,12 +141,6 @@ export async function checkBigTurnInput(
   return true;
 }
 
-/** Command context for /feedback: the notify surface plus the session id and model that go with the report. */
-export interface FeedbackContext extends NotifyContext {
-  sessionManager?: { getSessionId(): string };
-  model?: { id: string };
-}
-
 /** Minimal shape of the command context we use — just the notify surface. */
 export interface NotifyContext {
   ui: { notify(message: string, type?: "info" | "warning" | "error"): void };
@@ -195,25 +175,6 @@ export async function closeOtherSession(opts: CreateCommandsOptions, ctx: Notify
   } catch {
     ctx.ui.notify("Couldn't reach Freepi to reset your session — check your connection.", "error");
   }
-}
-
-// ---- /feedback ------------------------------------------------------------
-
-/**
- * Sends free text to POST /bug-reports with a "[feedback] " prefix (no separate endpoint).
- * Never throws — every outcome is one notify line.
- */
-export async function sendFeedback(opts: CreateCommandsOptions, args: string, ctx: FeedbackContext): Promise<void> {
-  const parsed = parseFeedbackArgs(args);
-  if (parsed.kind === "usage") return ctx.ui.notify(FEEDBACK_USAGE, "info");
-  if (parsed.kind === "too_long") return ctx.ui.notify(`Couldn't send feedback: it is too long (${FEEDBACK_MAX} characters max).`, "error");
-  const r = await sendBugReport(
-    { baseUrl: opts.baseUrl, getToken: opts.getToken, fetchImpl: opts.fetchImpl },
-    buildBugRequest(parsed.description, { sessionId: ctx.sessionManager?.getSessionId(), model: ctx.model?.id }),
-    "feedback",
-  );
-  if (r.ok) ctx.ui.notify(`Thanks for the feedback (#${r.id}).`, "info");
-  else ctx.ui.notify(r.message, "error");
 }
 
 // ---- /login ---------------------------------------------------------------
@@ -327,81 +288,6 @@ export function installLoginHandler(mode: object, opts: CreateCommandsOptions): 
     };
     const forceDevice = args?.split(/\s+/).includes("--device-login") ? true : opts.forceDevice;
     return runLogin({ ...opts, forceDevice }, { ui: { notify } });
-  };
-}
-
-type ImportMode = {
-  session: {
-    prompt(text: string, options?: { streamingBehavior?: "steer" | "followUp" }): Promise<unknown>;
-    readonly isStreaming: boolean;
-    readonly isCompacting: boolean;
-  };
-  showStatus(m: string): void;
-  showWarning(m: string): void;
-  showError(m: string): void;
-  showExtensionSelector(title: string, options: string[]): Promise<string | undefined>;
-  showExtensionConfirm(title: string, message: string): Promise<boolean>;
-};
-
-/**
- * pi has a built-in /import (load a pi session from a JSONL path) that runs before extension
- * commands, so an extension cannot register that name. Same approach as /login: replace the mode's
- * handler. free-pi's /import brings over a Claude Code or Codex session instead. The handoff goes
- * in as a normal user prompt, which starts a turn.
- */
-const IMPORT_NEXT_STEP = "Run /import again, or start a fresh session.";
-const FS_REASONS: Record<string, string> = {
-  EACCES: "permission denied",
-  EPERM: "permission denied",
-  ENOENT: "not found",
-  EISDIR: "that is a folder, not a file",
-  EMFILE: "too many files are open",
-  ENOSPC: "the disk is full",
-};
-
-/** Plain-sentence version of an /import failure: no raw errno text, no long paths, with a next step. */
-export function friendlyImportError(err: unknown, action = "import"): string {
-  const e = err as { code?: unknown; path?: unknown; message?: unknown };
-  const code = typeof e?.code === "string" && /^E[A-Z0-9]+$/.test(e.code) ? e.code : undefined;
-  if (code) {
-    const file = typeof e.path === "string" && e.path ? basename(e.path) : undefined;
-    const reason = FS_REASONS[code] ?? `error ${code}`;
-    return `Couldn't ${action}${file ? ` ${file}` : ""}: ${reason}. ${IMPORT_NEXT_STEP}`;
-  }
-  const msg = (err instanceof Error ? err.message : String(err)).trim().replace(/[.\s]+$/, "");
-  return `Couldn't ${action}: ${msg || "unknown error"}. ${IMPORT_NEXT_STEP}`;
-}
-
-export function installImportHandler(mode: object, opts: CreateCommandsOptions & { cwd?: string }): void {
-  const m = mode as ImportMode;
-  (mode as { handleImportCommand: unknown }).handleImportCommand = async (text: string) => {
-    const notify: ImportCommandEnv["ui"]["notify"] = (message, type) =>
-      type === "error" ? m.showError(message) : type === "warning" ? m.showWarning(message) : m.showStatus(message);
-    try {
-      await runImportCommand(text.replace(/^\/import\s*/, ""), {
-        cwd: opts.cwd ?? process.cwd(),
-        home: opts.home ?? homedir(),
-        baseUrl: opts.baseUrl,
-        getToken: opts.getToken,
-        model: opts.model,
-        fetchImpl: opts.fetchImpl,
-        ui: {
-          select: (title, options) => m.showExtensionSelector(title, options),
-          confirm: (title, message) => m.showExtensionConfirm(title, message),
-          notify,
-        },
-        isBusy: () => m.session.isStreaming || m.session.isCompacting,
-        // The user may have started a turn while the summary was being made: wait out a compaction,
-        // and queue behind a running turn, so the handoff is never dropped after it was paid for.
-        send: async (message) => {
-          for (let waited = 0; m.session.isCompacting && waited < 60_000; waited += 100) await new Promise((r) => setTimeout(r, 100));
-          const options = m.session.isStreaming ? { streamingBehavior: "followUp" as const } : undefined;
-          void m.session.prompt(message, options).catch((err: unknown) => m.showError(friendlyImportError(err, "send the import")));
-        },
-      });
-    } catch (err) {
-      m.showError(friendlyImportError(err));
-    }
   };
 }
 
@@ -642,8 +528,6 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
   return {
     name: "free-pi-commands",
     factory(pi: ExtensionAPI) {
-      // 0.3.0: keep /bug listed with a free-pi description (the handler itself is installed in pi-launch.ts).
-      registerBugAutocomplete(pi);
       // /quit is a pi built-in; /exit runs the same graceful shutdown (session_shutdown, saved session).
       pi.registerCommand("exit", {
         description: "Quit Freepi (same as /quit).",
@@ -658,17 +542,12 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
         handler: (_args, ctx) => closeOtherSession(opts, ctx),
       });
       // /login is a pi built-in, so pi would skip an extension command of that name (and warn at startup).
-      // pi-launch.ts installs the handler with installLoginHandler; registerBugAutocomplete lists it.
       // /model is a pi built-in (the picker). We cannot replace it; model_select
       // fires after a pick so treatment users still see remaining credits there.
       pi.on("model_select", (event, ctx) => {
         const ev = event as { model?: { provider?: string; id?: string; name?: string }; previousModel?: { provider?: string; id?: string } };
         switchContextNotice(ev, ctx);
         notifyAllowance(ctx);
-      });
-      pi.registerCommand("feedback", {
-        description: FEEDBACK_DESCRIPTION,
-        handler: (args, ctx) => sendFeedback(opts, args, ctx),
       });
       pi.registerCommand("clear", {
         description: "Clear the conversation and start a fresh session (alias for /new).",

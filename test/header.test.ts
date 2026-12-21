@@ -68,7 +68,7 @@ describe("freeModelBase", () => {
 describe("/help lists every command", () => {
   test("lists the remaining core and account commands", () => {
     const text = helpLines().join("\n");
-    for (const c of ["/model", "/login", "/logout", "/import", "/tools", "/close-other-session", "/help", "/jobs"]) {
+    for (const c of ["/model", "/login", "/logout", "/tools", "/close-other-session", "/help", "/jobs"]) {
       expect(text).toContain(c);
     }
     for (const gone of ["/copy-code", "/redeem", "/dashboard", "/invite", "/referrals", "/tos", "/privacy-policy"]) {
@@ -106,7 +106,6 @@ describe("createHeaderExtension", () => {
       on: (name: string, h: (e: unknown, c: unknown) => void) => handlers.set(name, h),
       registerCommand: (name: string, o: { handler: (args: string, ctx: unknown) => unknown }) => commands.set(name, o),
       getCommands: () => [
-        { name: "bug", description: "Report a bug", source: "extension" },
         { name: "whats-new", description: "recent releases", source: "extension" },
         { name: "some-skill", description: "x", source: "skill" },
       ],
@@ -161,7 +160,7 @@ describe("createHeaderExtension", () => {
     const notes: string[] = [];
     commands.get("help")!.handler("", { ui: { notify: (m: string) => notes.push(m) } });
     expect(notes[0]).not.toContain("/privacy-policy");
-    for (const c of ["/bug", "/new", "/resume", "/compact", "/logout"]) expect(notes[0]).toContain(c);
+    for (const c of ["/new", "/resume", "/compact", "/logout"]) expect(notes[0]).toContain(c);
     expect(notes[0]).not.toContain("some-skill");
   });
 

@@ -10,9 +10,6 @@ Usage:
   free-pi-cli --session <id>  resume a previous session
   free-pi-cli -c, --continue  resume the last session in this folder
   free-pi-cli --new           start a new session
-  free-pi-cli --import [claude|codex|opencode]
-                              continue a Claude Code, Codex or OpenCode session from this folder
-                              (inside Freepi, /import does the same)
   free-pi-cli --model <id>    start on this model and keep it as your default (an id from /model, e.g. savant-1.4)
   free-pi-cli --device-login  sign in with a GitHub device code instead of the browser page
   free-pi-cli --ref <code>    first-run referral code (from freepi.ai/?ref=)

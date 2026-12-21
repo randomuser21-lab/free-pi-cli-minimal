@@ -1,8 +1,5 @@
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { openBrowser } from "./browser";
-import { prepareStartupImport, startupImportHint } from "./import-handoff";
-import { readOneKeypress } from "./keypress";
 import { HELP_TEXT, parseCliArgs, versionLine } from "./cli-args";
 import { clearJwt, loadCredentials } from "./credentials";
 import { resolveBaseUrl } from "./env";
@@ -55,18 +52,6 @@ async function main(): Promise<void> {
   const baseUrl = resolveBaseUrl();
   const code = await run({
     baseUrl,
-    prepareImport: ({ source, jwt, model }) =>
-      prepareStartupImport({
-        cwd: process.cwd(),
-        home: homedir(),
-        baseUrl,
-        jwt,
-        model,
-        source,
-        log: (message) => console.log(message),
-        askKey: (prompt) => readOneKeypress(prompt),
-      }),
-    importHint: (latestFreePi) => startupImportHint({ cwd: process.cwd(), home: homedir(), now: new Date(), latestFreePi }),
     agentDir,
     credentialsPath: getCredentialsPath(agentDir),
     promptConsent: promptConsentInteractive,
