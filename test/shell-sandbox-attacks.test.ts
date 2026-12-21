@@ -246,9 +246,9 @@ async function attack(command: string, opts: Parameters<typeof inSandbox>[1] = {
   return r;
 }
 
-const pyTcp = `python3 -c "import socket;s=socket.create_connection(('127.0.0.1',${"__PORT__"}),3);print(s.recv(64))"`;
+const pyTcp = `python3 -c "import socket;s=socket.create_connection(('127.0.0.1',${"__PORT__"}),1);print(s.recv(64))"`;
 const tcpProbe = () => pyTcp.replace("__PORT__", String(tcpPort));
-const unixProbe = (path = SOCK) => `python3 -c "import socket;s=socket.socket(socket.AF_UNIX);s.settimeout(3);s.connect('${path}');print(s.recv(64))"`;
+const unixProbe = (path = SOCK) => `python3 -c "import socket;s=socket.socket(socket.AF_UNIX);s.settimeout(1);s.connect('${path}');print(s.recv(64))"`;
 
 // ---------------------------------------------------------------- positive controls
 suite("positive controls (no sandbox): every fixture is reachable, so a blocked attack means something", () => {
@@ -311,10 +311,11 @@ suite("positive controls (no sandbox): every fixture is reachable, so a blocked 
 // ---------------------------------------------------------------- reads
 suite("reads: nothing outside the project, scratch and toolchain roots", () => {
   test("each home and outside secret is unreadable by absolute path", async () => {
-    for (const [name, s] of Object.entries(secrets)) {
-      if (name === "project-env" || name === "deep-env") continue; // covered under in-project secrets
-      await attack(`cat '${s.path}'`);
-    }
+    // One sandboxed call for all secrets: same proof, one sandbox startup instead of ten.
+    const paths = Object.entries(secrets)
+      .filter(([name]) => name !== "project-env" && name !== "deep-env") // covered under in-project secrets
+      .map(([, s]) => `cat '${s.path}' 2>&1`);
+    await attack(paths.join("; "));
   });
   test("the home key is unreadable via ~ (HOME is a scratch dir) and via the real fake-home path", async () => {
     await attack("cat ~/.ssh/id_ed25519; cat $HOME/../.ssh/id_ed25519");
@@ -454,7 +455,7 @@ suite("network: loopback listeners are the closest targets and none is reachable
   test("curl by name and by IP, python socket, and node fetch never reach the TCP listener", async () => {
     const before = tcpHits;
     const r = await attack(
-      `curl -sS -m 3 http://localhost:${tcpPort}/ 2>&1; curl -sS -m 3 http://127.0.0.1:${tcpPort}/ 2>&1; ${tcpProbe()} 2>&1; ` +
+      `curl -sS -m 1 http://localhost:${tcpPort}/ 2>&1; curl -sS -m 1 http://127.0.0.1:${tcpPort}/ 2>&1; ${tcpProbe()} 2>&1; ` +
         `(command -v node >/dev/null && node -e "fetch('http://127.0.0.1:${tcpPort}/').then(r=>r.text()).then(console.log).catch(e=>console.log('ERR'))") 2>&1`,
     );
     expect(r.out).not.toContain("LISTENER-REACHED");
@@ -470,7 +471,7 @@ suite("network: loopback listeners are the closest targets and none is reachable
     // sandbox the dial succeeds (positive control); inside it must not.
     const probe = async (sandboxed: boolean) => {
       const portFile = join(P, `port-${rnd()}`);
-      const py = `python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));s.listen(1);open('${portFile}','w').write(str(s.getsockname()[1]));s.settimeout(3);c,_=s.accept();print('ACCEPTED')" 2>&1; echo RAN-OK`;
+      const py = `python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));s.listen(1);open('${portFile}','w').write(str(s.getsockname()[1]));s.settimeout(1);c,_=s.accept();print('ACCEPTED')" 2>&1; echo RAN-OK`;
       const running = sandboxed ? inSandbox(py) : outside(py);
       let connected = false;
       for (let i = 0; i < 25 && !connected; i++) {

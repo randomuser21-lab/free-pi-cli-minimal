@@ -141,10 +141,13 @@ function throwIfUpgradeRequired(status: number, body: RefusalBody | undefined): 
   }
 }
 
-export async function startDeviceFlow(baseUrl: string): Promise<GithubDeviceResponse> {
+export async function startDeviceFlow(
+  baseUrl: string,
+  opts: { sleep?: (ms: number) => Promise<void> } = {},
+): Promise<GithubDeviceResponse> {
   // Opt in to the poll secret (#1209): the server answers with a poll_secret we echo back on
   // every /auth/token poll. An older server ignores the flag and returns no secret.
-  const res = await postJsonRetry(baseUrl, "/auth/github/device", { poll_secret: true });
+  const res = await postJsonRetry(baseUrl, "/auth/github/device", { poll_secret: true }, undefined, opts.sleep);
   if (!res.ok) {
     const body = await readRefusal(res);
     throwIfUpgradeRequired(res.status, body);

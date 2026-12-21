@@ -41,6 +41,7 @@ function setup(opts: LoopGuardOptions = {}, ctxOverrides: Record<string, unknown
 
   const ext = createLoopGuardExtension({
     ...opts,
+    env: opts.env ?? {},
     onTrip: (t) => {
       trips.push(t);
       opts.onTrip?.(t);
@@ -313,12 +314,20 @@ describe("real AgentSession runaway loop integration", () => {
     cleanup.push(() => void server.stop(true));
 
     const prevEnv = process.env[LOOP_GUARD_ENV_TURNS];
+    const prevDisable = process.env[LOOP_GUARD_ENV_DISABLE];
+    const prevCompactions = process.env[LOOP_GUARD_ENV_COMPACTIONS];
     process.env[LOOP_GUARD_ENV_TURNS] = "3";
+    delete process.env[LOOP_GUARD_ENV_DISABLE];
+    delete process.env[LOOP_GUARD_ENV_COMPACTIONS];
     const agentDir = mkdtempSync(join(tmpdir(), "fp-loop-agent-"));
     const cwd = mkdtempSync(join(tmpdir(), "fp-loop-cwd-"));
     cleanup.push(() => {
       if (prevEnv === undefined) delete process.env[LOOP_GUARD_ENV_TURNS];
       else process.env[LOOP_GUARD_ENV_TURNS] = prevEnv;
+      if (prevDisable === undefined) delete process.env[LOOP_GUARD_ENV_DISABLE];
+      else process.env[LOOP_GUARD_ENV_DISABLE] = prevDisable;
+      if (prevCompactions === undefined) delete process.env[LOOP_GUARD_ENV_COMPACTIONS];
+      else process.env[LOOP_GUARD_ENV_COMPACTIONS] = prevCompactions;
       rmSync(agentDir, { recursive: true, force: true });
       rmSync(cwd, { recursive: true, force: true });
     });

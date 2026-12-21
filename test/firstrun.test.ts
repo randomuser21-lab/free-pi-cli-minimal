@@ -1868,11 +1868,17 @@ describe("startDeviceFlow network resilience", () => {
     const dead = Bun.serve({ port: 0, fetch: () => new Response("x") });
     const deadUrl = `http://localhost:${dead.port}`;
     dead.stop(true);
-    const started = Date.now();
-    await expect(startDeviceFlow(deadUrl)).rejects.toThrow(/Can't reach Freepi/);
-    // 3 backoff sleeps of 1.5s/3s/4.5s = 9s minimum wall time proves retries ran.
-    expect(Date.now() - started).toBeGreaterThan(8_000);
-  }, 30_000);
+    const sleeps: number[] = [];
+    await expect(
+      startDeviceFlow(deadUrl, {
+        sleep: async (ms) => {
+          sleeps.push(ms);
+        },
+      }),
+    ).rejects.toThrow(/Can't reach Freepi/);
+    // 3 retries with linear backoff; recording the sleeps proves them without waiting 9s.
+    expect(sleeps).toEqual([1_500, 3_000, 4_500]);
+  });
 });
 
 describe("retain.first_task first-run hint", () => {
