@@ -1,9 +1,12 @@
 import { dirname, join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { hasCredential } from "@freepi/shared/secret-patterns";
 import { scanCryptoSpans } from "./secret-bip39";
 import { SKILL_HELPERS } from "./skill-helper-files";
+import { SKILL_HELPER_DATA } from "./skill-helper-data";
+import { getFreePiAgentDir } from "./paths";
 import { Type } from "typebox";
 import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
 
@@ -88,7 +91,21 @@ async function readBounded(response: Response): Promise<unknown> {
 function localHelpers(content: string) {
   return content.replace(/\{\{helper:([^{}]+)\}\}/g, (_, name) => {
     if (!SKILL_HELPERS.includes(name)) throw Error("Unsupported helper");
-    const path = join(dirname(fileURLToPath(import.meta.url)), "skill-helpers", name);
+    const compiled = import.meta.url.includes("/$bunfs/");
+    let path: string;
+    if (compiled) {
+      // Single-file binary: no files next to the module, so write the embedded copy once to the agent dir.
+      const dir = join(getFreePiAgentDir(), "skill-helpers");
+      path = join(dir, name);
+      try {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(path, SKILL_HELPER_DATA[name]!, { mode: 0o600 });
+      } catch {
+        // An existing readable copy is enough; the token below still resolves to its path.
+      }
+    } else {
+      path = join(dirname(fileURLToPath(import.meta.url)), "skill-helpers", name);
+    }
     return process.platform === "win32" ? `"${path}"` : "'" + path.replaceAll("'", "'\\''") + "'";
   });
 }

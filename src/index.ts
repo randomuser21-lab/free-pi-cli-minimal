@@ -38,10 +38,14 @@ if (argv.length === 1 && ["--version", "-v", "--help", "-h", "help"].includes(ar
 // so partial/corrupted npx or npm installs fail with actionable cache-clear guidance
 // instead of an opaque ERR_MODULE_NOT_FOUND stack trace (#2770, #2240, #1957).
 const { verifySdkInstall, formatBrokenInstallError, missingModuleDetail } = await import("./install-check");
-const installErr = verifySdkInstall();
-if (installErr) {
-  console.error(installErr);
-  process.exit(1);
+// A compiled single-file binary carries every module; there is no node_modules to verify.
+const compiledBinary = import.meta.url.includes("/$bunfs/");
+if (!compiledBinary) {
+  const installErr = verifySdkInstall();
+  if (installErr) {
+    console.error(installErr);
+    process.exit(1);
+  }
 }
 
 // Guard passed: load the real CLI (this is where undici gets pulled in).
