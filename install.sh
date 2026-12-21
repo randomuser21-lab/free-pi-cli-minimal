@@ -57,7 +57,7 @@ else
 fi
 
 echo "Installing build dependencies..."
-(cd "$SRC_DIR" && bun install --frozen-lockfile >/dev/null)
+(cd "$SRC_DIR" && bun install >/dev/null)
 
 target="$dir/free-pi-cli"
 tmp="$dir/.free-pi-cli.$$.tmp"
