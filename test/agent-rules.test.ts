@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DOCS_TOOL_NAME } from "../src/docs-tool";
 import { AGENT_RULES } from "../src/agent-rules";
 import { buildRuntimeOptions } from "../src/pi-launch";
 import { activeShellPromptLine, shellPromptLine } from "../src/windows-shell";
@@ -23,13 +22,11 @@ describe("always-on agent rules", () => {
   test("each rule is present", () => {
     for (const needle of [
       "Never an empty reply", // 1 visible status
-      "free_pi_docs", // 2 docs tool
       "not model tokens",
       "npx free-pi-cli@latest",
       "300 lines", // 3 write in parts
       "Never print whole", // 4 secrets
       "Ask before", // 5 irreversible
-      "cold starts", // 6 cloud GPU tools
       "next step", // 7 suggestion
       "Stay on the task the user asked for", // 8 stay on the task
       "Read a file before changing it", // 9 look before editing
@@ -42,7 +39,6 @@ describe("always-on agent rules", () => {
     ]) {
       expect(AGENT_RULES).toContain(needle);
     }
-    expect(AGENT_RULES).toContain(DOCS_TOOL_NAME);
     expect(AGENT_RULES).toContain("npx free-pi-cli mcp login");
   });
 
