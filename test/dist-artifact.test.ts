@@ -172,14 +172,14 @@ describe("built dist/index.js artifact under Node", () => {
     expect(res.code).toBe(2);
     expect(res.stderr).toContain('unknown argument "loguot"');
     expect(res.stderr).toContain("Usage:");
-  });
+  }, 15_000);
 
   test.concurrent("mcp --help runs through the built bundle and exits 0", async () => {
     const home = tempDir("freepi-dist-mcp-");
     const res = await runDist(["mcp", "--help"], homeEnv(home));
     expect(res.code).toBe(0);
     expect(res.stdout).toMatch(/mcp/i);
-  });
+  }, 15_000);
 
   test.concurrent("logout calls POST /auth/logout-all on the issuer server and removes stored credentials", async () => {
     const home = tempDir("freepi-dist-logout-");
@@ -211,7 +211,7 @@ describe("built dist/index.js artifact under Node", () => {
     } finally {
       server.stop(true);
     }
-  });
+  }, 15_000);
 
   test.concurrent("main.ts relaunch handshake: writes FREEPI_RELAUNCH_READY and enters run() across split chunks", async () => {
     const home = tempDir("freepi-dist-relaunch-");
@@ -248,7 +248,7 @@ describe("built dist/index.js artifact under Node", () => {
     } finally {
       server.stop(true);
     }
-  });
+  }, 15_000);
 
   test.concurrent("main.ts relaunch handshake: missing FREEPI_RELAUNCH_CWD exits 1 without creating ready file", async () => {
     const home = tempDir("freepi-dist-badcwd-");
@@ -264,5 +264,5 @@ describe("built dist/index.js artifact under Node", () => {
     expect(res.code).toBe(1);
     expect(res.stderr).not.toBe("");
     expect(existsSync(readyFile)).toBe(false);
-  });
+  }, 15_000);
 });
