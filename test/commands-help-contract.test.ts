@@ -136,7 +136,6 @@ describe("slash-command registration & /help contract", () => {
       "copy-code",
       "rename",
       "jobs",
-      "agents",
       "tools",
       "todos",
       "secret-shield",
@@ -205,13 +204,6 @@ describe("slash-command registration & /help contract", () => {
     const help = helpLines(cmds).join("\n");
     expect(help).toContain("/gift");
     expect(help).toContain("/spend-bonus-credits");
-  });
-
-  test("FREEPI_HIVE=1 registers /hive and exposes it in /help", () => {
-    process.env.FREEPI_HIVE = "1";
-    const cmds = collectRegisteredCommands(baseOpts());
-    expect(cmds.map((c) => c.name)).toContain("hive");
-    expect(helpLines(cmds).join("\n")).toContain("/hive");
   });
 
 });

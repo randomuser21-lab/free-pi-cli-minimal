@@ -55,7 +55,6 @@ import { EXACT_SEMVER, npmChildEnv, resolveNpmCliPath } from "./npm-cli";
 import { withGlobalInstallLock } from "./self-update";
 import type { ExperimentVariant } from "@freepi/shared";
 import type { VerifiedEnclaveProof } from "./timp-e2ee";
-import { discoverExternalAgents, formatAgentsList, type ExternalAgentDiscovery } from "./external-agents";
 
 export interface CreateCommandsOptions {
   baseUrl: string;
@@ -109,8 +108,6 @@ export interface CreateCommandsOptions {
   gift?: boolean;
   /** /login uses the GitHub device code. Defaults to the startup --device-login flag (FREEPI_DEVICE_LOGIN is read by runLoginAuto). */
   forceDevice?: boolean;
-  /** Refresh and return detected local external coding agents for /agents. */
-  refreshExternalAgents?: () => ExternalAgentDiscovery;
   /** Whether project resources (.agents/skills/) are trusted for a working directory. */
   isProjectTrusted?: (cwd: string) => boolean;
 }
@@ -1114,13 +1111,6 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
       pi.registerCommand("rename", {
         description: "Name this session — the name shows in /resume and the launch resume offer.",
         handler: async (args, ctx) => renameSession(pi, args, ctx),
-      });
-      pi.registerCommand("agents", {
-        description: "List detected local external coding agents (dsh, opencode, claude, codex) and how to delegate.",
-        handler: async (_args, ctx) => {
-          const discovery = opts.refreshExternalAgents ? opts.refreshExternalAgents() : discoverExternalAgents({ home: opts.home });
-          ctx.ui.notify(formatAgentsList(discovery), discovery.configErrors.length > 0 ? "warning" : "info");
-        },
       });
       pi.registerCommand("dashboard", {
         description: "Open your Freepi dashboard (usage, credits, privacy) in your browser.",

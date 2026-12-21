@@ -390,31 +390,13 @@ export function registerToolView(pi: ExtensionAPI, modePath: string): { getMode(
           return frame(new Text(text, 0, 0) as unknown as Line, theme, ctx);
         }
         if (options.isPartial) {
-          if (toolName === "subagent" && base?.renderResult) {
-            const rendered = base.renderResult(result, options, theme, ctx) as unknown as { card?: Component };
-            if (rendered?.card) return rendered.card as unknown as Line;
-          }
           return empty;
         }
         // A charged call stays too: folding it away would hide what the turn cost (#2042).
-        const isMediaCardTool = toolName === "subagent" && !ctx.isError && Boolean(base?.renderResult);
-        let renderedCard: Component | undefined;
-        if (isMediaCardTool && base?.renderResult) {
-          const rendered = base.renderResult(result, options, theme, ctx) as unknown as { card?: Component };
-          renderedCard = rendered?.card;
-        }
-        if (ctx.isError || chargeLine(toolName, result.details) || renderedCard) pinned.add(ctx.toolCallId);
+        if (ctx.isError || chargeLine(toolName, result.details)) pinned.add(ctx.toolCallId);
         if (mode === "hidden" && !ctx.isError) return empty;
         const rows = toolLines({ name: toolName, args: ctx.args as Record<string, unknown>, result, isError: ctx.isError, durationMs: ctx.durationMs });
         const compactComp = component(rows, theme, ctx.outputPad);
-        if (renderedCard) {
-          const card = renderedCard;
-          return {
-            render: (w: number) => [...compactComp.render(w), "", ...card.render(w)],
-            handleMouse: (e: TuiMouseEvent): TuiMouseEventResult | undefined => card.handleMouse?.(e),
-            invalidate: () => { compactComp.invalidate(); card.invalidate(); },
-          };
-        }
         return compactComp;
       },
     };

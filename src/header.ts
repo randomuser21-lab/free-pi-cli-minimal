@@ -70,8 +70,6 @@ export function helpLines(registered: ReadonlyArray<{ name: string; description?
         { name: "/tasks", description: "watch, read, or cancel subagents (/tasks hide for less space)" },
         { name: "/jobs", description: "list, inspect, or stop background shell jobs" },
         { name: "/secret-shield", description: "toggle local secret redaction (on, off, status, clear)" },
-        { name: "/agents", description: "list local external coding agents (dsh, opencode, claude, codex)" },
-        ...(process.env.FREEPI_HIVE === "1" ? [{ name: "/hive", description: "share this session with friends" }] : []),
         { name: "/update", description: "get the latest Freepi" },
         { name: "/tos", description: "terms of service" },
         { name: "/privacy-policy", description: "privacy policy" },
@@ -83,7 +81,6 @@ export function helpLines(registered: ReadonlyArray<{ name: string; description?
   const extra: CommandRow[] = [];
   for (const c of registered) {
     const name = c.name.startsWith("/") ? c.name : `/${c.name}`;
-    if (name === "/hive" && process.env.FREEPI_HIVE !== "1") continue;
     if (!seen.has(name)) {
       seen.add(name);
       extra.push({ name, description: c.description ?? "" });

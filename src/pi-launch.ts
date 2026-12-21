@@ -14,7 +14,7 @@ import {
   UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
 import { Spacer, visibleWidth } from "@earendil-works/pi-tui";
-import { createAdsExtension, createTurnHeaderExtension, isFreePiRequest } from "@freepi/pi-ads";
+import { createAdsExtension, isFreePiRequest } from "@freepi/pi-ads";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { adOptOutHeaders, buildProviderConfig, webSearchAdHeaders, completionsBaseUrl, DEFENSE_PROVIDER_NAME, HTTP_IDLE_TIMEOUT_MS, MODEL_ID, PRIVATE_PROVIDER_NAME, PROVIDER_NAME, SAFE_TOOLS, splitCatalogModels, type CatalogModel } from "./provider";
@@ -87,7 +87,6 @@ import {
   saveDefaultThinkingLevel,
 } from "./default-model";
 import { createUltrafastExtension, ULTRAFAST_CATALOG_ID, ULTRAFAST_LEGACY_PICKER_ID, ULTRAFAST_PICKER_ID } from "./ultrafast";
-import { createHiveExtension } from "./hive";
 import { createShellSandbox, type ShellSandbox } from "./shell-sandbox";
 import { patchResumeLine } from "./resume-line";
 import { installSafeUrlOpen } from "./safe-url-open";
@@ -100,8 +99,6 @@ import { formatLowAllowanceCard, suppressCardOnAllowanceMismatch, reportRefillCa
 import { getAllowanceCache, installModelAllowanceHandler, onAllowanceChange, updateAllowanceCache, allowanceLine } from "./allowance-counter";
 import { createSecretShieldExtension } from "./secret-shield-ext";
 import type { SecretShield } from "./secret-shield";
-import { CHECKLIST_TOOL, createSubagentsExtension, SEND_MESSAGE_TOOL, SUBAGENT_TOOL, SUBMIT_PLAN_TOOL } from "./subagents";
-import { createExternalAgentsExtension, DELEGATE_EXTERNAL_AGENT_TOOL } from "./external-agents";
 import { normalizeOrigin } from "./credentials";
 import { createSessionAuth, type SessionAuth } from "./session-auth";
 import { installSessionResilience } from "./session-resilience";
@@ -372,9 +369,6 @@ export const ALLOWED_TOOL_NAMES: readonly string[] = [
   DOCS_LOOKUP_TOOL_NAME,
   SKILL_TOOL_NAME,
   TODO_TOOL_NAME,
-  SUBAGENT_TOOL,
-  SEND_MESSAGE_TOOL,
-  DELEGATE_EXTERNAL_AGENT_TOOL,
   "codemode",
   "tool_search",
 ];
@@ -384,9 +378,6 @@ export const FREE_PI_SERVER_TOOLS: readonly string[] = [
   WEB_SEARCH_TOOL_NAME,
   DOCS_LOOKUP_TOOL_NAME,
   SKILL_TOOL_NAME,
-  SUBAGENT_TOOL,
-  SEND_MESSAGE_TOOL,
-  SUBMIT_PLAN_TOOL,
   ASK_USER_TOOL_NAME,
 ];
 
@@ -759,11 +750,6 @@ export function buildRuntimeOptions(
   });
 
   let checkpointsController: CheckpointsController | undefined;
-  const externalAgentsExtension = createExternalAgentsExtension({
-    agentDir: opts.agentDir,
-    getToken: () => auth.getJwt(),
-  });
-
   // 0.2.6: free-pi's slash commands — /close-other-session, /whats-new, /update.
   // A dedicated extension rather than folding into usage-tool (which stays
   // read-only).
@@ -778,7 +764,6 @@ export function buildRuntimeOptions(
     updateLatest: opts.updateLatest,
     serverWhatsNew: opts.serverWhatsNew,
     getTimpProofs: opts.timpProxy ? () => opts.timpProxy!.getVerifiedProofs() : undefined,
-    refreshExternalAgents: externalAgentsExtension.syncTools,
     isProjectTrusted: (dir) =>
       projectTrustForCwd(dir, { cwd: process.cwd(), trusted: opts.projectTrusted === true }, opts.agentDir),
   });
@@ -819,16 +804,6 @@ export function buildRuntimeOptions(
   const codemodeExtension: InlineExtension = { name: "pi-codemode", factory: createCodemodeExtension({ models: false }) };
   const toolSearchExtension: InlineExtension = { name: "pi-tool-search", factory: createToolSearchExtension() };
 
-  // Hive mode. /hive shares the session in a web room; its
-  // tool_call gate is inert until a guest prompt has been accepted.
-  const hiveRoom = { open: false };
-  const hiveExtension: InlineExtension = createHiveExtension({
-    baseUrl: opts.baseUrl,
-    getToken: () => auth.getJwt(),
-    knownTools: allowedTools,
-    sandbox: shellSandbox,
-    roomState: hiveRoom,
-  });
   const choiceExtension: InlineExtension | undefined = choiceOn
     ? createChoiceToolExtension({
         baseUrl: opts.baseUrl,
@@ -836,55 +811,8 @@ export function buildRuntimeOptions(
         sessionId,
         arm: () => opts.choiceArm ?? null,
         headless: !(tty.stdin && tty.stdout),
-        isRoomOpen: () => hiveRoom.open,
       })
     : undefined;
-
-  // 2026-11-05: in-process subagents. A subagent session gets only the provider (with the subagent header),
-  // a tool guard limited to its own tools, and the bash/read aliases (which also keep the hive sandbox in force).
-  const subagentsExtension: InlineExtension = createSubagentsExtension({
-    sessionId,
-    agentDir: opts.agentDir,
-    hasCredit: () => {
-      const c = getAllowanceCache();
-      if ((c?.boughtCredits ?? 0) > 0 || c?.ownerUnlimited === true) return true;
-      const s = opts.startupMe;
-      if (isFreshStartupMe(s)) {
-        const me = s.me as { owner_unlimited?: unknown; premium_bought_credits?: unknown; bought_credits?: unknown; credit_usd?: unknown };
-        if (me.owner_unlimited === true) return true;
-        if (typeof me.premium_bought_credits === "number" && me.premium_bought_credits > 0) return true;
-        if (typeof me.bought_credits === "number" && me.bought_credits > 0) return true;
-        if (typeof me.credit_usd === "number" && me.credit_usd > 0) return true;
-      }
-      return false;
-    },
-    isFreeUnlimited: (modelId) => !!modelId && models.some((m) => m.id === modelId && m.access === "free_unlimited"),
-    subscribe: onAllowanceChange,
-    // The same key store, origin guard and free-pi binding as the lead, never pi's default auth.json runtime.
-    createModelRuntime: () =>
-      createFreePiModelRuntime({
-        agentDir: opts.agentDir,
-        freePi: freePiEndpoint(opts),
-        secretShield: opts.secretShield,
-      }),
-    extensionsFor: (subSessionId) => [
-      { name: "free-pi-subagent-provider", factory: (pi: ExtensionAPI) => registerProviders(pi, subSessionId, { "x-freepi-subagent": "1" }) },
-      // A subagent's requests belong to the parent's current user message: same x-turn-id.
-      createTurnHeaderExtension(),
-      createToolGuardExtension({
-        baseUrl: opts.baseUrl,
-        getToken: () => auth.getJwt(),
-        allowedTools: [...SAFE_TOOLS, SEND_MESSAGE_TOOL, SUBMIT_PLAN_TOOL, CHECKLIST_TOOL],
-        agentDir: opts.agentDir,
-      }),
-      createToolAliasesExtension({ sandbox: shellSandbox, shell, background: false }),
-      // No error-notice in a child (no UI, no offers); only the non-retryable limit rewrite, so walls pi cannot
-      // out-wait (hourly_ceiling, daily_cap, rolling_cap, cap_hit, concurrent_session) are not sent 4 times (#2100).
-      createNoRetryLimitExtension(),
-      createReasoningStallExtension({ notify: false }),
-      createLoopGuardExtension({ subagent: true, terminal: false }),
-    ],
-  });
 
   // Closed list — SB1's structural test fails if a future edit
   // adds or drops one. Settings deliberately omit pi packages (`packages: []`,
@@ -948,9 +876,6 @@ export function buildRuntimeOptions(
     mcpExtension,
     codemodeExtension,
     toolSearchExtension,
-    subagentsExtension,
-    externalAgentsExtension,
-    hiveExtension, // always loaded: it restores saved taint and gates tools; only /hive itself needs FREEPI_HIVE=1
     // Before the guest sign-in: pi awaits agent_end handlers in order, so the sign-in carries the answer.
     ...(opts.askSource ? [createSourceQuestionExtension({ agentDir: opts.agentDir, baseUrl: opts.baseUrl, getToken: () => auth.getJwt() }) as InlineExtension] : []),
     ...(guestLoginExtension ? [guestLoginExtension] : []),

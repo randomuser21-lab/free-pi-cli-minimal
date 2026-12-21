@@ -18,7 +18,6 @@ export const TIPS: readonly Tip[] = [
   { text: "/import brings over your Claude Code or Codex session.", needsImportSession: true },
   { text: "Resume your last session here with npx -y free-pi-cli@latest --continue." },
   { text: "/model switches models; premium ones use your allowance faster." },
-  { text: "Subagents (parallel helpers) are available when you have premium credits." },
   { text: "/invite gives you and a friend +5k credits a day." },
   { text: "/todos shows the task list the agent keeps." },
   { text: "/close-other-session frees a stuck session on another machine." },

@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 import { OutputRingBuffer } from "../src/bg-shell";
-import { decideToolCall, createClassifier } from "../src/hive-guard";
 import { ALLOWED_TOOL_NAMES } from "../src/pi-launch";
 import type { ShellSandbox, TakenRun } from "../src/shell-sandbox";
 import { createToolAliasesExtension } from "../src/tool-aliases";
@@ -426,28 +425,4 @@ describe("security: sandbox and tool-guard enforcement for background shell", ()
     expect(filtered.structuredContent).toBeUndefined();
   });
 
-  test("hive-guard asks host before running bg_output, bg_stop, bg_list or background bash", async () => {
-    const classify = createClassifier({
-      baseUrl: "https://api.test",
-      getToken: () => "jwt",
-      fetchImpl: (async () => Response.json({ decision: "allow", reason: "p=0.10" })) as unknown as typeof fetch,
-    });
-    const cwd = tempDir("bg-hive-cwd-");
-    mkdirSync(cwd, { recursive: true });
-
-    for (const name of ["bg_output", "bg_stop", "bg_list"]) {
-      const d = await decideToolCall({ toolName: name, input: { job_id: "bg-1" } }, { cwd, knownTools: ALLOWED_TOOL_NAMES, classify });
-      expect(d.action).toBe("ask");
-    }
-    const bashBg = await decideToolCall(
-      { toolName: "bash", input: { command: "npm run dev", background: true } },
-      { cwd, knownTools: ALLOWED_TOOL_NAMES, classify },
-    );
-    expect(bashBg.action).toBe("ask");
-    const bashDeny = await decideToolCall(
-      { toolName: "bash", input: { command: "sudo rm -rf /", background: true } },
-      { cwd, knownTools: ALLOWED_TOOL_NAMES, classify },
-    );
-    expect(bashDeny.action).toBe("deny");
-  });
 });
