@@ -148,13 +148,13 @@ describe("thinking level visibility in footer", () => {
     expect(formatThinkingLabel("medium", false, true)).toBe("think: n/a");
 
     const out = footerLines([dim("~/develop"), STATS, STATUS], 120, {
-      model: "🧨 Fusion",
+      model: "Plain Model",
       thinkingLevel: "off",
       supportsThinking: false,
     });
     expect(out).toHaveLength(1);
     const plain = strip(out[0]!);
-    expect(plain).toStartWith("🧨 Fusion · thinking: n/a  ~/develop");
+    expect(plain).toStartWith("Plain Model · thinking: n/a  ~/develop");
     expect(plain).not.toContain("thinking: off");
   });
 
@@ -205,10 +205,10 @@ describe("thinking level visibility in footer", () => {
     expect(strip(m.footer.render(120)[0]!)).toStartWith("🔥 DeepSeek V4 Flash · free · thinking: off  ~/proj");
 
     // Switching to a model that does not support reasoning updates immediately to n/a.
-    model = { name: "🧨 Fusion", free: false };
+    model = { name: "Plain Model", free: false };
     session.supportsThinking = () => false;
-    session.model = { id: "fusion", reasoning: false };
-    expect(strip(m.footer.render(120)[0]!)).toStartWith("🧨 Fusion · thinking: n/a  ~/proj");
+    session.model = { id: "plain-model", reasoning: false };
+    expect(strip(m.footer.render(120)[0]!)).toStartWith("Plain Model · thinking: n/a  ~/proj");
   });
 
   test("uses compact think: label and wraps cleanly on narrow terminals without overflowing width", () => {

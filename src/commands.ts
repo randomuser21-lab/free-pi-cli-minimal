@@ -23,7 +23,6 @@ import { withoutModelPersistence } from "./default-model";
 import { copyCode } from "./copy-code";
 import { pickerEntry } from "./model-picker";
 import { openBrowser } from "./browser";
-import { BUY_NOT_AVAILABLE_TEXT, buyPageText, resolveBuyPage } from "./buy-tool";
 import { basename } from "node:path";
 import { clearJwt, loadCredentials, saveJwt, type StoredCredentials } from "./credentials";
 import { runLogout, type LogoutResult } from "./logout";
@@ -37,8 +36,6 @@ import {
 } from "./guest-handoff";
 import { LOGIN_DENIED_LINE, LOGIN_REWARD_LINE, LOGIN_TIMEOUT_LINE, runLoginAuto, signedInLine } from "./login-ux";
 import { clearPendingLogin } from "./pending-login";
-import { fetchUsageText } from "./usage-tool";
-import { driveCommand } from "./agent-drive-tool";
 import { redeemCode } from "./redeem-tool";
 import { giftCommand } from "./gift-tool";
 import { runImportCommand, type ImportCommandEnv } from "./import-handoff";
@@ -53,19 +50,12 @@ import {
   type SavedCreditsGuard,
   type SpendMode,
 } from "./saved-credits";
-import { byoModelNotice, type ByoController } from "./byo";
-import { BYO_SUMMARY_ENTRY, privateMessageIndexes } from "@freepi/pi-ads";
 import { notifyAllowance } from "./allowance-counter";
 import { EXACT_SEMVER, npmChildEnv, resolveNpmCliPath } from "./npm-cli";
 import { withGlobalInstallLock } from "./self-update";
 import type { ExperimentVariant } from "@freepi/shared";
 import type { VerifiedEnclaveProof } from "./timp-e2ee";
-import { registerGoalMode, type GoalModeOptions } from "./goal-mode";
 import { discoverExternalAgents, formatAgentsList, type ExternalAgentDiscovery } from "./external-agents";
-import { DREAM_DESCRIPTION, runDreamCommand } from "./dream";
-import { SHIP_DESCRIPTION, runShipCommand } from "./ship";
-import { countUnreviewedSessions } from "./dream-extract";
-import { getRepoDreamState, markDreamNudged, shouldNudgeDream } from "./dream-state";
 
 export interface CreateCommandsOptions {
   baseUrl: string;
@@ -107,10 +97,6 @@ export interface CreateCommandsOptions {
   model?: string;
   /** Where /import looks for ~/.claude and ~/.codex. Injected in tests; defaults to the user's home. */
   home?: string;
-  /** Bring your own key: the switch confirmations. Absent = nothing BYO is registered. */
-  byo?: ByoController;
-  /** FREEPI_BYO=1: also register /connect and /disconnect. */
-  byoCommands?: boolean;
   /** Warns before one message on a premium model would use a large share of the premium credits (big-turn.ts). */
   bigTurn?: BigTurnGuard;
   /** Free models from the catalog, best first. Used by bigTurn to compact on a free model before sending. */
@@ -123,12 +109,8 @@ export interface CreateCommandsOptions {
   gift?: boolean;
   /** /login uses the GitHub device code. Defaults to the startup --device-login flag (FREEPI_DEVICE_LOGIN is read by runLoginAuto). */
   forceDevice?: boolean;
-  /** Options for bounded Goal Mode (/goal). */
-  goal?: GoalModeOptions;
   /** Refresh and return detected local external coding agents for /agents. */
   refreshExternalAgents?: () => ExternalAgentDiscovery;
-  /** Resolve the local pi session directory for a working directory (used by /dream). */
-  getSessionDir?: (cwd: string) => string;
   /** Whether project resources (.agents/skills/) are trusted for a working directory. */
   isProjectTrusted?: (cwd: string) => boolean;
 }
@@ -404,22 +386,6 @@ export async function runUpdate(ctx: NotifyContext, deps: UpdateDeps = {}): Prom
   } catch {
     ctx.ui.notify(`Update failed. Try manually: npm install -g ${pkgSpec}`, "error");
   }
-}
-
-// ---- /buy-credits ---------------------------------------------------------
-
-/**
- * Deliberate, discoverable "I want to buy" path: same resolver as
- * the free_pi_buy_credits tool, but a slash command needs no model turn — it
- * works even when the user is out of usage and every completion is a 429.
- * Never throws.
- */
-export async function buyCredits(opts: CreateCommandsOptions, ctx: NotifyContext): Promise<void> {
-  const page = await resolveBuyPage(opts);
-  if (page.kind === "error") return ctx.ui.notify(page.text, "error");
-  if (page.kind === "unavailable") return ctx.ui.notify(BUY_NOT_AVAILABLE_TEXT, "info");
-  (opts.openBrowserImpl ?? openBrowser)(page.url);
-  ctx.ui.notify(buyPageText(page.url), "info");
 }
 
 // ---- /tos / /privacy-policy -------------------------------------------------
@@ -736,14 +702,6 @@ export function installLogoutHandler(
       // shutdown failure after a successful sign-out: nothing useful left to report.
     }
   };
-}
-
-// ---- /usage ---------------------------------------------------------------
-
-/** Same output as the free_pi_usage tool, with no model turn — works at the wall. Never throws. */
-export async function showUsage(opts: CreateCommandsOptions, ctx: NotifyContext): Promise<void> {
-  const r = await fetchUsageText({ ...opts, includeAccount: true });
-  ctx.ui.notify(r.text, r.ok ? "info" : "error");
 }
 
 // ---- /invite and /referrals -------------------------------------------------
@@ -1067,7 +1025,6 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
     factory(pi: ExtensionAPI) {
       // 0.3.0: keep /bug listed with a free-pi description (the handler itself is installed in pi-launch.ts).
       registerBugAutocomplete(pi);
-      registerGoalMode(pi, opts.goal);
       // /quit is a pi built-in; /exit runs the same graceful shutdown (session_shutdown, saved session).
       pi.registerCommand("exit", {
         description: "Quit Freepi (same as /quit).",
@@ -1092,30 +1049,12 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
       });
       // /login is a pi built-in, so pi would skip an extension command of that name (and warn at startup).
       // pi-launch.ts installs the handler with installLoginHandler; registerBugAutocomplete lists it.
-      pi.registerCommand("usage", {
-        description: "Show credits left today, refill time, and purchased credit.",
-        handler: (_args, ctx) => showUsage(opts, ctx),
-      });
       // /model is a pi built-in (the picker). We cannot replace it; model_select
       // fires after a pick so treatment users still see remaining credits there.
       pi.on("model_select", (event, ctx) => {
-        // A model on the user's key: the BYO controller rewrites pi's own "Model:" status line (byo.ts wrap), which a notice sent here
-        // would be replaced by. No allowance notice either: the user's key does not use it.
         const ev = event as { model?: { provider?: string; id?: string; name?: string }; previousModel?: { provider?: string; id?: string } };
-        if (byoModelNotice(ev.model ?? {})) return;
         switchContextNotice(ev, ctx);
         notifyAllowance(ctx);
-      });
-      pi.registerCommand("status", {
-        description: "Show whether Freepi's services are up, with recent uptime.",
-        handler: async (_args, ctx) => {
-          const r = await fetchStatusText(opts.baseUrl, opts.fetchImpl);
-          ctx.ui.notify(r.text, r.ok ? "info" : "error");
-        },
-      });
-      pi.registerCommand("buy-credits", {
-        description: "Buy more usage ($5–$250 packs, card or USDC) — opens the buy page.",
-        handler: (_args, ctx) => buyCredits(opts, ctx),
       });
       pi.registerCommand("feedback", {
         description: FEEDBACK_DESCRIPTION,
@@ -1183,16 +1122,6 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
           ctx.ui.notify(formatAgentsList(discovery), discovery.configErrors.length > 0 ? "warning" : "info");
         },
       });
-      const agentDir = opts.agentDir;
-      if (agentDir) {
-        pi.registerCommand("drive", {
-          description: "Your free encrypted Agent Drive: /drive (status), /drive ls, /drive backup <file>, /drive import <file>, /drive setup, /drive delete, /drive help.",
-          handler: async (args, ctx) => {
-            const r = await driveCommand({ baseUrl: opts.baseUrl, getToken: opts.getToken, agentDir, fetchImpl: opts.fetchImpl }, args ?? "");
-            ctx.ui.notify(r.text, r.type);
-          },
-        });
-      }
       pi.registerCommand("dashboard", {
         description: "Open your Freepi dashboard (usage, credits, privacy) in your browser.",
         handler: (_args, ctx) => openDashboard(opts, ctx),
@@ -1205,57 +1134,6 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
         description: "Open the Freepi Privacy Policy in your browser.",
         handler: (_args, ctx) => openPrivacyPolicy(opts, ctx),
       });
-      if (opts.byo) {
-        const byo = opts.byo;
-        pi.on("session_start", () => byo.wrap());
-        // A conversation with turns on the user's own key, about to be sent on a free-pi model (for example resumed after that key or
-        // model went away, so pi fell back to free-pi's default): ask first, the same as a switch.
-        const branchOf = (ctx: { sessionManager: { getBranch(): unknown[] } }): unknown[] => {
-          try {
-            return ctx.sessionManager.getBranch();
-          } catch {
-            return [];
-          }
-        };
-        pi.on("input", async (event, ctx) => {
-          const e = event as { source?: string; text?: string };
-          if (e.source === "extension") {
-            // A prompt injected by Remote (Telegram) or Hive: nobody may be at this screen to answer, so it is refused rather than sent.
-            // Remote and Hive recover a prompt pi did not start.
-            if (!byo.needsConfirm(ctx.model, branchOf(ctx))) return { action: "continue" as const };
-            ctx.ui.notify("A Remote or Hive prompt was not sent: this conversation has turns on your own key, and sending them to Freepi needs your OK. Send a message here and answer Yes, or pick your own model with /model.", "warning");
-            return { action: "handled" as const };
-          }
-          if (await byo.confirmSend(ctx.model, branchOf(ctx))) return { action: "continue" as const };
-          if (e.text) ctx.ui.setEditorText(e.text);
-          ctx.ui.notify("Not sent. This conversation has turns on your own key. Pick that model again with /model, or send again and answer Yes to continue on Freepi.", "info");
-          return { action: "handled" as const };
-        });
-        // /compact and /tree summaries go to the current model through pi's SDK, not through a message: the same question first.
-        pi.on("session_before_compact", async (_event, ctx) => {
-          if (await byo.confirmSend(ctx.model, branchOf(ctx))) return undefined;
-          ctx.ui.notify("Not compacted. This conversation has turns on your own key; compacting on a Freepi model would send them to Freepi.", "info");
-          return { cancel: true };
-        });
-        // A /tree branch summary made from private turns carries their text: mark it private once pi has written it (session_tree).
-        let summaryFromPrivate = false;
-        pi.on("session_before_tree", async (event, ctx) => {
-          const prep = (event as { preparation?: { userWantsSummary?: boolean; entriesToSummarize?: Array<{ id?: string }> } }).preparation;
-          if (!prep?.userWantsSummary) return undefined;
-          const old = branchOf(ctx) as Array<{ id?: string }>;
-          const privateIds = new Set([...privateMessageIndexes(old as never)].map((i) => old[i]?.id).filter(Boolean));
-          summaryFromPrivate = (prep.entriesToSummarize ?? []).some((e) => e.id !== undefined && privateIds.has(e.id));
-          if (await byo.confirmSend(ctx.model, branchOf(ctx))) return undefined;
-          summaryFromPrivate = false;
-          ctx.ui.notify("Not summarized. This conversation has turns on your own key; a summary on a Freepi model would send them to Freepi.", "info");
-          return { cancel: true };
-        });
-        pi.on("session_tree", (event) => {
-          const summary = (event as { summaryEntry?: { id?: string } }).summaryEntry;
-          if (summaryFromPrivate && summary?.id) pi.appendEntry(BYO_SUMMARY_ENTRY, { summaryId: summary.id });
-          summaryFromPrivate = false;
-        });
-      }
       if (opts.savedCredits) {
         const guard = opts.savedCredits;
         // Registered before the big-turn input handler (pi runs handlers in registration order, and "handled"
@@ -1306,86 +1184,10 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
           return { action: handled ? "handled" as const : "continue" as const };
         });
       }
-      if (opts.byo && opts.byoCommands) {
-        const byo = opts.byo;
-        pi.registerCommand("connect", {
-          description: "Use your own API key. No ads on turns that run only on it.",
-          handler: () => byo.connect(),
-        });
-        pi.registerCommand("disconnect", {
-          description: "Remove an API key added with /connect.",
-          handler: () => byo.disconnect(),
-        });
-      }
       pi.registerCommand("reverse-engineer-anything", {
         description: "Load reverse-engineering tools (REA: binaries, apps, APKs, websites) for this session.",
         handler: async (_args, ctx) => loadRea(pi, opts, ctx),
       });
-      pi.registerCommand("ship", {
-        description: SHIP_DESCRIPTION,
-        handler: async (args, ctx) => {
-          await runShipCommand(pi, args, ctx);
-        },
-      });
-      pi.registerCommand("dream", {
-        description: DREAM_DESCRIPTION,
-        handler: async (args, ctx) => {
-          if (!opts.agentDir || !opts.getSessionDir) {
-            ctx.ui.notify("Couldn't find local session storage for /dream.", "error");
-            return;
-          }
-          await runDreamCommand(args, ctx, {
-            baseUrl: opts.baseUrl,
-            getToken: opts.getToken,
-            agentDir: opts.agentDir,
-            sessionDir: opts.getSessionDir(ctx.cwd),
-            model: opts.model,
-            fetchImpl: opts.fetchImpl,
-            isProjectTrusted: opts.isProjectTrusted?.(ctx.cwd),
-            background: true,
-          });
-        },
-      });
-      if (opts.agentDir && opts.getSessionDir) {
-        const agentDir = opts.agentDir;
-        const resolveSessionDir = opts.getSessionDir;
-
-        // Subtle post-friction nudge (at most once per session): if this session hit
-        // repeated tool errors or a compaction and the folder has unreviewed sessions
-        // eligible for /dream, suggest running /dream once the turn finishes.
-        let frictionErrors = 0;
-        let dreamFrictionNudged = false;
-        pi.on("session_start", () => {
-          frictionErrors = 0;
-          dreamFrictionNudged = false;
-        });
-        const maybeFrictionNudge = (cwd: string, sessionId: string, notify: (m: string, t?: "info" | "warning" | "error") => void) => {
-          if (dreamFrictionNudged) return;
-          if (process.env.FREEPI_NO_TIPS && process.env.FREEPI_NO_TIPS !== "0") return;
-          try {
-            const state = getRepoDreamState(agentDir, cwd);
-            const unreviewed = countUnreviewedSessions(resolveSessionDir(cwd), state.lastDreamAt, sessionId);
-            if (shouldNudgeDream({ unreviewedSessions: unreviewed, state, friction: true })) {
-              dreamFrictionNudged = true;
-              markDreamNudged(agentDir, cwd);
-              notify("Tip: Repeated friction here — run /dream when you're done to capture fixes for future sessions.", "info");
-            }
-          } catch {
-            // Best-effort hint; never disturb a turn.
-          }
-        };
-        pi.on("tool_execution_end", (event, ctx) => {
-          if (event.isError) {
-            frictionErrors += 1;
-            if (frictionErrors === 3) {
-              maybeFrictionNudge(ctx.cwd, ctx.sessionManager.getSessionId(), (m, t) => ctx.ui.notify(m, t));
-            }
-          }
-        });
-        pi.on("session_compact", (_event, ctx) => {
-          maybeFrictionNudge(ctx.cwd, ctx.sessionManager.getSessionId(), (m, t) => ctx.ui.notify(m, t));
-        });
-      }
       if (opts.getTimpProofs) {
         const getProofs = opts.getTimpProofs;
         pi.registerCommand("proof", {

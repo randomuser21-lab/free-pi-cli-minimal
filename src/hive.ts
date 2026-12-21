@@ -74,8 +74,6 @@ export interface CreateHiveOptions {
   execGit?: typeof execFileSync;
   /** Shared flag: `open` is true while a room is connected. ask_user reads it (off in Hive rooms). */
   roomState?: { open: boolean };
-  /** True while the Telegram remote is attached; a room is not opened then (the two approval paths would conflict). */
-  isRemoteAttached?: () => boolean;
 }
 
 const RUN_IN_SANDBOX = "Run in sandbox";
@@ -278,10 +276,6 @@ export function createHiveExtension(opts: CreateHiveOptions): InlineExtension {
       // ---- /hive ----------------------------------------------------------
 
       async function start(ctx: ExtensionContext): Promise<void> {
-        if (opts.isRemoteAttached?.()) {
-          notify("Hive: turn the Telegram remote off first (/remote off).");
-          return;
-        }
         if (ws || starting) {
           notify(roomUrl ? `Hive room: ${roomUrl}` : "Hive: still connecting...");
           return;

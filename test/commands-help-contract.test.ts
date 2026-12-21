@@ -122,9 +122,6 @@ describe("slash-command registration & /help contract", () => {
     for (const expected of [
       "help",
       "exit",
-      "usage",
-      "status",
-      "buy-credits",
       "redeem",
       "dashboard",
       "tos",
@@ -138,12 +135,10 @@ describe("slash-command registration & /help contract", () => {
       "update",
       "copy-code",
       "rename",
-      "drive",
       "jobs",
       "agents",
       "tools",
       "todos",
-      "remote",
       "secret-shield",
       "reverse-engineer-anything",
       "d",
@@ -219,25 +214,4 @@ describe("slash-command registration & /help contract", () => {
     expect(helpLines(cmds).join("\n")).toContain("/hive");
   });
 
-  test("byoCommands registers /connect and /disconnect and exposes both in /help", () => {
-    process.env.FREEPI_BYO = "1";
-    const fakeByo = {
-      attach() {},
-      connect: async () => {},
-      disconnect: async () => {},
-      noticeFor: () => undefined,
-    };
-    const cmds = collectRegisteredCommands(
-      baseOpts({
-        byoCommands: true,
-        byo: fakeByo as unknown as LaunchOptions["byo"],
-      }),
-    );
-    const names = cmds.map((c) => c.name);
-    expect(names).toContain("connect");
-    expect(names).toContain("disconnect");
-    const help = helpLines(cmds).join("\n");
-    expect(help).toContain("/connect");
-    expect(help).toContain("/disconnect");
-  });
 });

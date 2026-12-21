@@ -17,8 +17,6 @@ export interface ClientVersionCheck {
   models?: Array<{ id: string; name: string; section?: string; display_name?: string; access?: "free_unlimited" | "free" | "premium_only"; usage_x?: string | null; unavailable?: boolean; healthy?: boolean; vision?: boolean; checkpoint?: string; tier?: "regular" | "premium"; input_credits_per_mtok?: number; output_credits_per_mtok?: number }>;
   /** Optional one-line startup notice (e.g. a trial data-handling disclosure). */
   notice?: string;
-  /** Server-chosen Fusion planner/executor catalog ids. */
-  fusion?: { planner: string; executor: string };
   /** Sticky A/B assignments from /client-version (absent on old servers). */
   experiments?: Record<string, { variant: "control" | "treatment"; recent_hours?: number }>;
   /** Cost A/B arm for this user (absent on old servers, signed out, or experiment off). */
@@ -46,14 +44,13 @@ export async function checkClientVersion(
     if (!res.ok) return { action: "ok", failed: true };
     const parsed = ClientVersionResponseSchema.safeParse(await res.json());
     if (!parsed.success) return { action: "ok", failed: true };
-    const { min, latest, model, models, notice, fusion, experiments, cost_experiment, whats_new } = parsed.data;
+    const { min, latest, model, models, notice, experiments, cost_experiment, whats_new } = parsed.data;
     // Only attach model/models/notice when present, so a plain {min,latest}
     // response still returns exactly {action,...} (keeps the shape minimal).
     const extra: {
       model?: string;
       models?: Array<{ id: string; name: string; section?: string; display_name?: string; access?: "free_unlimited" | "free" | "premium_only"; usage_x?: string | null; unavailable?: boolean; healthy?: boolean; vision?: boolean; checkpoint?: string; tier?: "regular" | "premium"; input_credits_per_mtok?: number; output_credits_per_mtok?: number }>;
       notice?: string;
-      fusion?: { planner: string; executor: string };
       experiments?: Record<string, { variant: "control" | "treatment"; recent_hours?: number }>;
       costArm?: CostArm;
       whatsNew?: ChangelogEntry[];
@@ -61,7 +58,6 @@ export async function checkClientVersion(
     if (model !== undefined) extra.model = model;
     if (models !== undefined) extra.models = models;
     if (notice !== undefined) extra.notice = notice;
-    if (fusion !== undefined) extra.fusion = fusion;
     if (cost_experiment !== undefined) extra.costArm = cost_experiment.arm;
     if (experiments !== undefined) extra.experiments = experiments as ClientVersionCheck["experiments"];
     if (whats_new !== undefined && whats_new.length > 0) extra.whatsNew = whats_new;

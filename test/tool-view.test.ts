@@ -118,43 +118,6 @@ describe("renderer by mode", () => {
     expect(["search", "docs", "free"].map(s.view.isPinned)).toEqual([true, true, false]);
   });
 
-  test("compact mode appends inline image card only when base renderer returns card", () => {
-    const s = setup();
-    const multilineText = "Description of shot.png (prompt preamble):\nA clean login page";
-    const noCardBase = {
-      renderResult: () => ({ card: undefined, render: () => multilineText.split("\n"), invalidate() {} }),
-    };
-    const rNoCard = s.resolver("look_at_image", () => noCardBase);
-    const linesNoCard = render(
-      rNoCard.renderResult(
-        { content: [{ type: "text", text: multilineText }], details: { ok: true } },
-        { isPartial: false, expanded: false },
-        theme,
-        rctx({ toolCallId: "vis-no-card", args: { path: "shot.png" }, invalidate() {} }),
-      ),
-    );
-    expect(linesNoCard.length).toBe(1);
-    expect(linesNoCard.join("\n")).not.toContain("prompt preamble");
-    expect(s.view.isPinned("vis-no-card")).toBe(false);
-
-    const cardComp = { render: () => ["╭─ shot.png ─╮", "│ [Image]    │", "╰────────────╯"], invalidate() {} };
-    const withCardBase = {
-      renderResult: () => ({ card: cardComp, render: () => ["text", "", ...cardComp.render()], invalidate() {} }),
-    };
-    const rWithCard = s.resolver("look_at_image", () => withCardBase);
-    const linesWithCard = render(
-      rWithCard.renderResult(
-        { content: [{ type: "text", text: multilineText }], details: { ok: true } },
-        { isPartial: false, expanded: false },
-        theme,
-        rctx({ toolCallId: "vis-card", args: { path: "shot.png" }, invalidate() {} }),
-      ),
-    );
-    expect(linesWithCard.join("\n")).toContain("╭─ shot.png ─╮");
-    expect(linesWithCard.join("\n")).not.toContain("prompt preamble");
-    expect(s.view.isPinned("vis-card")).toBe(true);
-  });
-
   test("compact is the default; the call row is empty once the result row carries the line", () => {
     const s = setup();
     expect(s.view.getMode()).toBe("compact");
@@ -201,23 +164,6 @@ describe("renderer by mode", () => {
     const res = out("Open this link to pay:\nhttps://freepi.ai/buy/abc");
     const text = render(r.renderResult(res, { expanded: true, isPartial: false }, { ...theme, bg: (_c: string, t: string) => t }, rctx({ expanded: true })));
     expect(text.join("\n")).toContain("https://freepi.ai/buy/abc");
-  });
-
-  test("hidden mode still shows a result that carries a link", async () => {
-    const s = setup("hidden");
-    const r = s.resolver("free_pi_buy_credits", () => undefined);
-    expect(render(r.renderResult(out("pay:\nhttps://freepi.ai/buy/abc"), { expanded: false, isPartial: false }, theme, rctx())).join("\n")).toContain("https://freepi.ai/buy/abc");
-  });
-
-  test("a result carrying a URL is never compacted away: the URL line is shown whole", () => {
-    const url = "https://freepi.ai/buy/" + "x".repeat(120);
-    const rows = toolLines({ name: "free_pi_buy_credits", args: {}, result: out(`Open this link to pay:\n${url}`) });
-    expect(rows.map((r) => r.text)).toContain(`  ${url}`);
-    const s = setup();
-    const r = s.resolver("free_pi_buy_credits", () => undefined);
-    const drawn = render(r.renderResult(out(`pay:\n${url}`), { expanded: false, isPartial: false }, theme, rctx()));
-    expect(drawn.every((l) => l.length <= 80)).toBe(true); // a line wider than the terminal crashes pi's renderer
-    expect(drawn.map((l) => l.trim()).join("")).toContain(url);
   });
 
   test("hidden draws nothing for a success, one error row for a failure, and counts calls per turn", async () => {

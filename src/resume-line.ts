@@ -1,5 +1,3 @@
-import { spawn } from "node:child_process";
-
 // pi prints its own resume hint immediately before process.exit(0) when an
 // interactive session ends:
 //
@@ -45,8 +43,8 @@ export function rewriteResumeLine(chunk: string): string {
 
 /**
  * pi titles the terminal `\x1b]0;π - <cwd>\x07` (APP_TITLE is "π" unless a
- * rebranded package.json sets piConfig.name). Terminal multiplexers such as
- * herdr label the pane from that title, so rewrite the leading name.
+ * rebranded package.json sets piConfig.name). Terminal multiplexers label
+ * the pane from that title, so rewrite the leading name.
  */
 export function rewriteTerminalTitle(chunk: string): string {
   return chunk.includes("\u001b]0;π - ") ? chunk.replaceAll("\u001b]0;π - ", "\u001b]0;Freepi - ") : chunk;
@@ -60,28 +58,6 @@ export function rewriteResumeCommand(text: string): string {
 /** Names this process "free-pi" for `ps`, `top` and tools that read the process title. */
 export function brandProcessTitle(proc: { title: string } = process): void {
   proc.title = "free-pi";
-}
-
-/**
- * herdr names a pane's agent from the foreground process, not from anything pi
- * prints (it ignores OSC 7501 `app=`; checked against herdr 0.8.2 in a real
- * pane), so a free-pi session shows as "pi". herdr's documented way to change
- * the visible name is display-only pane metadata, which does not touch the
- * pane's state or restore behaviour. No-op outside herdr; failures are ignored.
- */
-export function reportHerdrDisplayName(
-  env: Record<string, string | undefined> = process.env,
-  run: (bin: string, args: string[]) => void = (bin, args) => {
-    const child = spawn(bin, args, { stdio: "ignore", detached: true });
-    child.on("error", () => {});
-    child.unref();
-  },
-): void {
-  const { HERDR_ENV, HERDR_PANE_ID, HERDR_BIN_PATH } = env;
-  if (HERDR_ENV !== "1" || !HERDR_PANE_ID || !HERDR_BIN_PATH) return;
-  try {
-    run(HERDR_BIN_PATH, ["pane", "report-metadata", HERDR_PANE_ID, "--source", "free-pi", "--display-agent", "Freepi"]);
-  } catch {}
 }
 
 /** Minimal structural slice of the stream this patches — keeps it testable without a real TTY. */

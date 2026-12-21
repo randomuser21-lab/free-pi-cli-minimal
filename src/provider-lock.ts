@@ -1,5 +1,4 @@
 import type { ScopedModel } from "@earendil-works/pi-coding-agent";
-import { FUSION_PICKER_ID } from "./fusion";
 import { ULTRAFAST_CATALOG_ID, ULTRAFAST_PICKER_ID } from "./ultrafast";
 
 // Model-picker lock. pi shows every provider whose auth is configured — and it
@@ -25,7 +24,7 @@ interface ModelFinder {
 
 /**
  * The `scopedModels` to hand `createAgentSessionFromServices`: only the free-pi
- * catalog models and Fusion (listed first), so the picker shows nothing the
+ * catalog models, so the picker shows nothing the
  * user's env leaks. Empty (no scope → every provider shows) when
  * FREEPI_KEEP_ENV_PROVIDERS is set, or if none of the ids are registered yet
  * (fail open rather than a picker with zero models).
@@ -42,7 +41,7 @@ export function resolveFreePiScope(
   if (keep !== undefined && keep !== "" && keep !== "0" && keep !== "false" && keep !== "no" && keep !== "off") return [];
   const scoped: ScopedModel[] = [];
   const pickerModelIds = modelIds.map((id) => id === ULTRAFAST_CATALOG_ID ? ULTRAFAST_PICKER_ID : id);
-  for (const id of new Set([FUSION_PICKER_ID, ...pickerModelIds])) {
+  for (const id of new Set(pickerModelIds)) {
     const model = modelRuntime.getModel(providerName, id);
     if (model) scoped.push({ model });
   }

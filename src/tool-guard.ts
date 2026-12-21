@@ -36,11 +36,11 @@ export interface GuardPlace {
 const pathsFor = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
 const hereNow = (cwd: string = process.cwd()): GuardPlace => ({ cwd, home: homedir(), platform: process.platform });
 
-/** The files that hold free-pi credentials: the free-pi JWT, pi's auth.json, the Agent Drive key and token (agent-drive.json), and the BYO key file used where there is no Keychain. */
+/** The files that hold free-pi credentials: the free-pi JWT and pi's auth.json. */
 export function credentialFiles(agentDir: string, platform: NodeJS.Platform = process.platform): string[] {
   const P = pathsFor(platform);
   const dir = P.resolve(agentDir);
-  return [P.join(dir, "credentials.json"), P.join(dir, "auth.json"), P.join(dir, "agent-drive.json"), P.join(P.dirname(dir), "byo-credentials.json")];
+  return [P.join(dir, "credentials.json"), P.join(dir, "auth.json")];
 }
 
 /** pi's normalizeWindowsShellPath (dist/utils/paths.js): Git Bash, MSYS, Cygwin and WSL drive paths become C:\... paths. */
@@ -100,46 +100,10 @@ function covers(a: string, b: string, platform: NodeJS.Platform): boolean {
   return rel === "" || (!rel.startsWith("..") && !P.isAbsolute(rel));
 }
 
-const AGENT_DRIVE_STATE_RE = /^agent-drive(?:-[0-9a-f]{16})?\.json$/i;
-
-/** Every Agent Drive key file in `agentDir`: the default `agent-drive.json` plus any existing per-account `agent-drive-<hash>.json` files. */
-function agentDriveFiles(agentDir: string, platform: NodeJS.Platform = process.platform): string[] {
-  const P = pathsFor(platform);
-  const dir = P.resolve(agentDir);
-  const files = new Set<string>([P.join(dir, "agent-drive.json")]);
-  if (platform === process.platform) {
-    try {
-      for (const name of readdirSync(dir)) {
-        if (AGENT_DRIVE_STATE_RE.test(name)) files.add(P.join(dir, name));
-      }
-    } catch {
-      // agentDir may not exist yet
-    }
-  }
-  return [...files];
-}
-
 /** Both spellings (as given, and with symlinks resolved) of every credential file. */
 function credentialTargets(agentDir: string, platform: NodeJS.Platform): string[] {
-  const all = [...credentialFiles(agentDir, platform), ...agentDriveFiles(agentDir, platform)];
+  const all = credentialFiles(agentDir, platform);
   return [...new Set(all.flatMap((f) => [f, realish(f, platform)]))];
-}
-
-/** Both spellings of every Agent Drive key file (agent-drive.json and per-account agent-drive-<hash>.json), which no tool may overwrite. */
-function agentDriveKeyTargets(agentDir: string, platform: NodeJS.Platform): string[] {
-  return [...new Set(agentDriveFiles(agentDir, platform).flatMap((f) => [f, realish(f, platform)]))];
-}
-const KEY_FILE_REASON = "agent-drive.json holds the only copy of the user's Agent Drive key; tools may not overwrite it";
-
-/** True when `target` is a per-account `agent-drive-<hash>.json` inside `agentDir` (even if not created yet). */
-function isAgentDriveKeyInDir(target: string, agentDir: string, platform: NodeJS.Platform): boolean {
-  const P = pathsFor(platform);
-  const fold = foldFor(platform);
-  const dir = P.resolve(agentDir);
-  const dirs = new Set([fold(dir), fold(realish(dir, platform))]);
-  return [...new Set([target, realish(target, platform)])].some(
-    (t) => AGENT_DRIVE_STATE_RE.test(P.basename(t)) && dirs.has(fold(P.dirname(t))),
-  );
 }
 
 /** `target` names a credential file, or (`asRoot`: a search, listing or archive root) a folder that contains one. */
@@ -148,49 +112,7 @@ function touchesCredential(target: string, creds: readonly string[], asRoot: boo
   return [...new Set([target, realish(target, platform)])].some((t) => creds.some((c) => (asRoot ? covers(t, c, platform) : fold(t) === fold(c))));
 }
 
-// An Agent Drive recovery file (/drive backup writes one; the drive key and the Agent Drive API key, base64url in an adcred1 bundle),
-// bare or as an AGENT_DRIVE_CREDENTIALS= line (a .env file), or a copy of agent-drive.json (a key set aside after a lost claim, a
-// temp file, a user's copy). The user chooses where these go, so they are recognised by what they hold.
-const RECOVERY_LINE = /^\uFEFF?[ \t]*(?:export[ \t]+)?(?:AGENT_DRIVE_CREDENTIALS[ \t]*=[ \t]*)?["']?adcred1\.|"drive_key"\s*:/m;
-
-/** `abs` is an existing regular file (through symlinks) whose first 4 KB hold a recovery bundle line or a drive key. Never throws. */
-function isRecoveryFile(abs: string, platform: NodeJS.Platform): boolean {
-  if (platform !== process.platform || isNetworkPath(abs, platform)) return false;
-  let fd: number | undefined;
-  try {
-    if (!statSync(abs).isFile()) return false;
-    fd = openSync(abs, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    const buf = Buffer.alloc(4096);
-    return RECOVERY_LINE.test(buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString("utf8"));
-  } catch {
-    return false;
-  } finally {
-    if (fd !== undefined) {
-      try {
-        closeSync(fd);
-      } catch {
-        // already closed
-      }
-    }
-  }
-}
-
-// What a recovery bundle holds, in any tool's output: the bundle itself, the JSON inside it (base64 -d; also escaped inside another
-// JSON string), and agent-drive.json's drive_key. Only shapes that are Agent Drive's: a driveKeys object holding a 43-character key,
-// and an apiKey or api_key only next to one. Raw key values from this computer's agent-drive.json are redacted too, by credentialOutputFilter.
-const Q = '\\\\?"'; // a quote, or an escaped quote
-const DRIVE_KEYS = new RegExp(`(${Q}driveKeys${Q}\\s*:\\s*)\\{[^}]*${Q}[A-Za-z0-9_-]{43}${Q}[^}]*\\}`, "g");
-const API_KEY = new RegExp(`(${Q}(?:apiKey|api_key)${Q}\\s*:\\s*${Q})(?:[^"\\\\]|\\\\[^"])*(?=${Q})`, "g");
-const DRIVE_KEY = new RegExp(`(${Q}drive_key${Q}\\s*:\\s*${Q})[A-Za-z0-9_-]{43}`, "g");
-/** `nearDriveKey`: the same tool result holds a drive key elsewhere (another text block), so API key fields are redacted too. */
-export function redactRecoveryBundles(text: string, nearDriveKey = false): string {
-  const out = text.replace(/adcred1\.[A-Za-z0-9_-]+/g, "[redacted]");
-  const keys = out.replace(DRIVE_KEYS, "$1[redacted]").replace(DRIVE_KEY, "$1[redacted]");
-  // The API key is redacted only next to a drive key (a decoded bundle or an agent-drive.json copy), so other JSON keeps its values.
-  return keys === out && !nearDriveKey ? out : keys.replace(API_KEY, "$1[redacted]");
-}
-
-// Path arguments of pi's built-in tools and free-pi's own (look_at_image's `path`).
+// Path arguments of pi's built-in tools.
 const PATH_KEYS = ["path", "file_path", "file", "filePath"];
 
 // bash: the plain spellings. Reading the Keychain item, naming free-pi's folder or the key file, any word that resolves (relative to
@@ -262,8 +184,6 @@ function wordTargetsCredential(raw: string, agentDir: string, place: GuardPlace,
     const P = pathsFor(platform);
     const fold = foldFor(platform);
     if (isNetworkPath(abs, platform)) return false;
-    if (isAgentDriveKeyInDir(abs, agentDir, platform)) return true;
-    if (isRecoveryFile(abs, platform)) return true;
     if (!creds.some((c) => fold(P.basename(c)) === fold(P.basename(abs)))) {
       if (platform !== process.platform) return false;
       try {
@@ -282,9 +202,9 @@ function wordTargetsCredential(raw: string, agentDir: string, place: GuardPlace,
 // `> f`, `>> f`, `2> f`, `&> f`, `>| f`: the target is written, not read.
 const REDIRECT = /(?:\d*|&)>[>|]?\s*(\S+)/g;
 
-function segmentReason(segment: string, agentDir: string, place: GuardPlace, creds: readonly string[], keyFile: readonly string[]): boolean {
+function segmentReason(segment: string, agentDir: string, place: GuardPlace, creds: readonly string[]): boolean {
   if (KEYCHAIN_READ.test(segment)) return true;
-  // Writes are allowed except over the Agent Drive key file (a redirect target, or a cp/mv/... destination).
+  // Write destinations are checked against credential files too.
   const dests = [...segment.matchAll(REDIRECT)].map((m) => m[1]!.replace(/^['"]|['"]$/g, ""));
   // `> file` and `>> file` write; they are not reads.
   const reads = segment.replace(/\d*>>?\s*\S+/g, " ");
@@ -296,7 +216,7 @@ function segmentReason(segment: string, agentDir: string, place: GuardPlace, cre
     const dest = tokens.splice(-1)[0]!;
     dests.push(dest, ...tokens.slice(1).map((src) => `${dest.replace(/[\\/]+$/, "")}/${src.split(/[\\/]/).filter(Boolean).pop() ?? ""}`));
   }
-  if (dests.some((t) => wordTargetsCredential(t, agentDir, place, keyFile))) return true;
+  if (dests.some((t) => wordTargetsCredential(t, agentDir, place, creds))) return true;
   // A quoted path with spaces ("my backup.txt") is a word too (a quoted destination is then checked as well: refusing more is safe).
   tokens.push(...[...reads.matchAll(/"([^"]+)"|'([^']+)'/g)].map((m) => m[1] ?? m[2]!));
   return [...new Set(tokens)].some((t) => wordTargetsCredential(t, agentDir, place, creds));
@@ -304,11 +224,11 @@ function segmentReason(segment: string, agentDir: string, place: GuardPlace, cre
 
 /**
  * bash: refused only when it targets a credential: a word that resolves (session folder, ~, $HOME, $PI_CODING_AGENT_DIR, symlinks) to a
- * credential file, a glob that matches one, a Keychain read by the `security` tool, or a write over agent-drive.json. Text that merely mentions
+ * credential file, a glob that matches one, or a Keychain read by the `security` tool. Text that merely mentions
  * a path or name, other write destinations, and searches of a folder that happens to contain the credentials are allowed: their output goes through
  * credentialOutputFilter.
  */
-function bashReason(cmd: string, agentDir: string, place: GuardPlace, creds: readonly string[], keyFile: readonly string[]): boolean {
+function bashReason(cmd: string, agentDir: string, place: GuardPlace, creds: readonly string[]): boolean {
   let at = place;
   for (const segment of cmd.split(/\n|;|&&|\|\||\||&/)) {
     // `cd ~ && rg x`: later segments run in the new folder.
@@ -318,14 +238,13 @@ function bashReason(cmd: string, agentDir: string, place: GuardPlace, creds: rea
       at = { ...at, cwd: resolveLikePi(dir, at.cwd, at.home, at.platform) };
       continue;
     }
-    if (segmentReason(segment, agentDir, at, creds, keyFile)) return true;
+    if (segmentReason(segment, agentDir, at, creds)) return true;
   }
   return false;
 }
 
 /**
- * Why a tool call may not touch free-pi's stored credentials, or undefined. DEFENCE IN DEPTH, not the protection: on macOS the BYO
- * key is in the Keychain, not a file. A call is refused only when it explicitly targets a credential file: a path argument that pi's
+ * Why a tool call may not touch free-pi's stored credentials, or undefined. DEFENCE IN DEPTH, not the protection. A call is refused only when it explicitly targets a credential file: a path argument that pi's
  * tools would resolve to one (session cwd, @, ~, file://, Windows shell drive paths, symlinks, case), or a bash word or glob that does
  * (see bashReason). Searches of folders that contain the credentials run, and their output is filtered (credentialOutputFilter). Never
  * throws: an input this guard cannot parse is not a credential path. Accepted limit: a same-user shell command built to hide what it
@@ -335,17 +254,15 @@ export function credentialAccessReason(agentDir: string, toolName: string, input
   try {
     const at: GuardPlace = { ...hereNow(), ...place };
     const args = (input ?? {}) as Record<string, unknown>;
-    const reason = "Freepi's stored credentials (and Agent Drive recovery files) are off limits to tools";
+    const reason = "Freepi's stored credentials are off limits to tools";
     const creds = credentialTargets(agentDir, at.platform);
-    const keyFile = agentDriveKeyTargets(agentDir, at.platform);
     if (toolName === "bash") {
       const cmd = typeof args.command === "string" ? args.command : "";
-      return bashReason(cmd, agentDir, at, creds, keyFile) ? reason : undefined;
+      return bashReason(cmd, agentDir, at, creds) ? reason : undefined;
     }
     // The write tool only writes; overwriting a credential file is not a read (pi's edit reads the file, so it stays refused).
-    // The one exception is agent-drive.json: it holds the only copy of the drive key, so replacing it loses the user's files.
-    const checked = toolName === "write" ? keyFile : creds;
-    const why = toolName === "write" ? KEY_FILE_REASON : reason;
+    const checked = toolName === "write" ? [] : creds;
+    const why = reason;
     const paths = PATH_KEYS.map((k) => args[k]).filter((v): v is string => typeof v === "string" && v.length > 0);
     for (const v of paths) {
       let abs: string;
@@ -354,8 +271,7 @@ export function credentialAccessReason(agentDir: string, toolName: string, input
       } catch {
         continue; // file://host/x and the like: pi cannot open it either, and it is not a credential path
       }
-      if (touchesCredential(abs, checked, false, at.platform) || isAgentDriveKeyInDir(abs, agentDir, at.platform)) return why;
-      if (toolName !== "write" && isRecoveryFile(abs, at.platform)) return reason;
+      if (touchesCredential(abs, checked, false, at.platform)) return why;
     }
     return undefined;
   } catch {
@@ -368,8 +284,7 @@ export function credentialAccessReason(agentDir: string, toolName: string, input
 const SECRET_FIELD = /^(?:token|key|api_?key|drive_?key|secret|client_?secret|password|access|refresh|access_?token|refresh_?token|id_?token)$/i;
 
 /**
- * The secret values in free-pi's credential files, read fresh each time: credentials.json, auth.json and agent-drive.json secret fields (SECRET_FIELD, at
- * any depth), and every value of the BYO key file (it maps a provider to its key).
+ * The secret values in free-pi's credential files (credentials.json, auth.json), read fresh each time: secret fields (SECRET_FIELD, at any depth).
  */
 function secretValues(agentDir: string): string[] {
   const out: string[] = [];
@@ -383,26 +298,20 @@ function secretValues(agentDir: string): string[] {
       else if (x && typeof x === "object") collect(x);
     }
   };
-  const [credentials, auth, _agentDrive, byoFile] = credentialFiles(agentDir);
-  for (const f of [credentials!, auth!, ...agentDriveFiles(agentDir)]) {
+  const [credentials, auth] = credentialFiles(agentDir);
+  for (const f of [credentials!, auth!]) {
     try {
       collect(JSON.parse(readFileSync(f, "utf8")));
     } catch {
       // missing or unreadable: nothing to redact from it
     }
   }
-  try {
-    const keys = JSON.parse(readFileSync(byoFile!, "utf8")) as unknown;
-    if (keys && typeof keys === "object") for (const v of Object.values(keys)) add(v);
-  } catch {
-    // missing or unreadable
-  }
   return out;
 }
 
 /**
  * For the output of grep, find and bash: drop lines that name a credential file (its last two path parts, for example
- * "agent/credentials.json" or ".free-pi/byo-credentials.json", in any absolute or relative form) and replace any secret value from
+ * "agent/credentials.json", in any absolute or relative form) and replace any secret value from
  * those files with "[redacted]". This is what keeps a search of $HOME, / or ~/.free-pi from showing credentials.
  */
 export function credentialOutputFilter(agentDir: string): (text: string) => string {
@@ -416,8 +325,7 @@ export function credentialOutputFilter(agentDir: string): (text: string) => stri
     const kept = text.split("\n").filter((line) => !tailRe.test(line));
     let out = kept.join("\n");
     for (const v of secrets) out = out.split(v).join("[redacted]");
-    // An Agent Drive recovery bundle (/drive backup) holds the API key and drive key, base64url-encoded.
-    return redactRecoveryBundles(out);
+    return out;
   };
 }
 
@@ -470,8 +378,7 @@ export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineEx
   return {
     name: "free-pi-tool-guard",
     factory(pi: ExtensionAPI) {
-      // Every tool's output: Agent Drive recovery bundles redacted. Search and shell output also: credential lines dropped, secret
-      // values redacted (see credentialOutputFilter).
+      // Search and shell output: credential lines dropped, secret values redacted (see credentialOutputFilter).
       if (opts.agentDir) {
         const filter = credentialOutputFilter(opts.agentDir);
         pi.on("tool_result", (event) => {
@@ -479,9 +386,7 @@ export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineEx
             const e = event as { toolName: string; content?: Array<{ type: string; text?: string }>; structuredContent?: unknown };
             if (!Array.isArray(e.content)) return undefined;
             const searchOrShell = ["grep", "find", "bash", "read", "bg_output", "bg_list", "bg_stop", "delegate_external_agent"].includes(e.toolName);
-            const texts = e.content.map((part) => (part.type === "text" && typeof part.text === "string" ? part.text : "")).join("\n");
-            const nearDriveKey = redactRecoveryBundles(texts) !== texts;
-            const clean = (t: string) => (searchOrShell ? filter(redactRecoveryBundles(t, nearDriveKey)) : redactRecoveryBundles(t, nearDriveKey));
+            const clean = (t: string) => (searchOrShell ? filter(t) : t);
             let changed = false;
             const content = e.content.map((part) => {
               if (part.type !== "text" || typeof part.text !== "string") return part;

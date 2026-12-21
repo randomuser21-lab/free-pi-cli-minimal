@@ -68,7 +68,6 @@ const TOOL_WORDS: Record<string, string> = {
   subagent: "a Freepi subagent",
   send_message: "a Freepi subagent",
   submit_plan: "a Freepi subagent",
-  fusion_plan: "Freepi Fusion",
 };
 const toolDescription = (name: string): string => TOOL_WORDS[name] ?? "a Freepi tool";
 
@@ -141,7 +140,7 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
 
       // Every free-pi model request of this session carries the current turn's id. isFreePiRequest() is true only for a request that
       // goes to free-pi's own API (set per request by the CLI's model-runtime wrapper), never from the selected model: a BYO run that
-      // sends any request to free-pi (a model switch, Fusion, a retry) becomes an ad run, and our turn id never goes elsewhere.
+      // sends any request to free-pi (a model switch, a retry) becomes an ad run, and our turn id never goes elsewhere.
       pi.on("before_provider_headers", (event, ctx) => {
         if (!isFreePiRequest()) return;
         escalate(ctx, "a Freepi model");

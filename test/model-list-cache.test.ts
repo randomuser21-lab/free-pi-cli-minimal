@@ -6,7 +6,7 @@ import type { ClientVersionCheck } from "../src/update-check";
 import { NO_LIST_NOTE, STALE_LIST_NOTE, withModelListFallback } from "../src/model-list-cache";
 
 const FULL = [{ id: "a", name: "A" }, { id: "b", name: "B" }];
-const good = (extra: Partial<ClientVersionCheck> = {}): ClientVersionCheck => ({ action: "ok", models: FULL, fusion: { planner: "a", executor: "b" }, ...extra });
+const good = (extra: Partial<ClientVersionCheck> = {}): ClientVersionCheck => ({ action: "ok", models: FULL, ...extra });
 const bad: ClientVersionCheck = { action: "ok", failed: true };
 
 let dir: string;
@@ -44,7 +44,6 @@ describe("withModelListFallback", () => {
     const s = setup([bad]);
     const r = await s.check("tok");
     expect(r.models).toEqual(FULL);
-    expect(r.fusion).toEqual({ planner: "a", executor: "b" });
     expect(r.failed).toBe(true);
     expect(s.notes).toEqual([STALE_LIST_NOTE]);
     expect(s.calls()).toBe(1);

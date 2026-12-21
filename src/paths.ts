@@ -43,7 +43,3 @@ export function getSecretVaultPath(agentDir: string = getFreePiAgentDir()): stri
   return join(agentDir, "secret-vault.json");
 }
 
-/** Per-repo /dream consolidation watermarks and nudge timestamps. */
-export function getDreamStatePath(agentDir: string = getFreePiAgentDir()): string {
-  return join(agentDir, "dream-state.json");
-}

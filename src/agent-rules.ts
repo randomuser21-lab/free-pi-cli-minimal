@@ -2,7 +2,6 @@
 // short). They target waste seen in real sessions: turns that end on a plan
 // instead of a tool call, retry loops, "done" claims nobody checked, huge
 // single writes that hit the output limit, printed secrets, and risky actions.
-import { DOCS_TOOL_NAME } from "./docs-tool";
 import type { CostArm } from "./cost-experiment";
 
 export const AGENT_RULES = `## Working rules
@@ -18,8 +17,8 @@ export const AGENT_RULES = `## Working rules
   it was not run.
 - End every turn with a short visible status: done, blocked and why, or the exact step that
   failed. Never an empty reply.
-- For questions about Freepi itself (model, credits, limits, commands, restart), call the
-  ${DOCS_TOOL_NAME} tool instead of searching files. Credits are Freepi's usage unit, not model tokens.
+- For questions about Freepi itself (model, credits, limits, commands, restart), answer
+  directly instead of searching files. Credits are Freepi's usage unit, not model tokens.
   To restart, run npx free-pi-cli@latest.
 - This CLI is Freepi, not pi. For MCP, tell users to run /mcp login <server> in the session
   or npx free-pi-cli mcp login <server> in a shell, and name ~/.free-pi/agent/mcp.json. Never write "pi mcp".
@@ -30,8 +29,6 @@ export const AGENT_RULES = `## Working rules
   echo secret values.
 - Ask before irreversible actions outside the project: deleting other tools' config or
   credentials, system or boot settings, bulk permission changes, remote root sessions.
-- Cloud GPU tools (image_to_svg, draft_tweet) can have slow cold starts (1-3 min);
-  if the first call times out, retry once after warmup.
 - After finishing a task, suggest one concrete next step.`;
 
 /**

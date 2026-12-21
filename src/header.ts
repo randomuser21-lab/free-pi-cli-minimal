@@ -4,7 +4,6 @@
 // no @earendil-works/pi-tui dependency — same structural-typing approach as
 // packages/pi-ads/src/style.ts.
 import { THINKING_LABEL } from "./thinking-fold";
-import { isByoModel } from "@freepi/pi-ads";
 import type { ExtensionAPI, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { matchesKey, Text, visibleWidth } from "@earendil-works/pi-tui";
 import { readFileSync, statSync } from "node:fs";
@@ -40,15 +39,12 @@ export function helpLines(registered: ReadonlyArray<{ name: string; description?
       title: "Core",
       rows: [
         { name: "/model", description: "switch models (\ud83d\udd25 = free, no credits)" },
-        // Bring your own key is hidden unless FREEPI_BYO=1 (read at call time, like /hive).
-        ...(process.env.FREEPI_BYO === "1" ? [{ name: "/connect", description: "use your own API key (no ads)" }] : []),
         { name: "/tools", description: "tool calls: compact (default), full, or hidden" },
         { name: "/copy-code", description: "copy a code block cleanly (Alt+C latest, Shift+Ctrl+X pick)" },
         { name: "/new", description: "start a new session" },
         { name: "/clear", description: "clear the conversation and start a new session" },
         { name: "/resume", description: "resume a different session" },
         { name: "/compact", description: "summarize the conversation to free up room" },
-        { name: "/goal", description: "run a bounded autonomous goal: /goal <objective> [--steps N] [--minutes M]" },
         { name: "/import", description: "continue a Claude Code, Codex or OpenCode session" },
         { name: "/help", description: "show this list" },
         { name: "/quit", description: "quit Freepi" },
@@ -59,8 +55,6 @@ export function helpLines(registered: ReadonlyArray<{ name: string; description?
       rows: [
         { name: "/login", description: "sign in on freepi.ai for a free daily allowance" },
         { name: "/logout", description: "sign out" },
-        { name: "/usage", description: "credits left today and refill time" },
-        { name: "/buy-credits", description: "get more usage" },
         { name: "/redeem", description: "redeem a credit code" },
         { name: "/dashboard", description: "open your dashboard in the browser" },
         { name: "/invite", description: "invite a friend, you both get +5k credits/day" },
@@ -424,7 +418,7 @@ export function createHeaderExtension(opts: CreateHeaderExtensionOptions): Inlin
             const active = ctx.model?.id;
             // A model on the user's own key has its own title; it must not fall back to the startup (free) model's name.
             const titled = active ? opts.modelNameFor?.(active, ctx.model?.provider) : undefined;
-            const name = titled || (isByoModel(ctx.model) ? active! : opts.modelName);
+            const name = titled || opts.modelName;
             return headerLines(theme, name, width, CLI_VERSION, opts.updateLatest, place);
           },
           invalidate(): void {},

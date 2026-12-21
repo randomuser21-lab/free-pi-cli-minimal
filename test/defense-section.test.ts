@@ -73,7 +73,7 @@ describe("launch wiring", () => {
     expect(all).not.toContain("defense-flash-2");
   });
 
-  test("default model stays the first normal model, and the scope lists Defense directly under Fusion", async () => {
+  test("default model stays the first normal model, and the scope lists Defense first", async () => {
     const { opts } = await registered(MODELS);
     expect(opts.settingsManager.getDefaultModel()).toBe("deepseek-v4-flash");
     expect(opts.settingsManager.getDefaultProvider()).toBe(PROVIDER_NAME);
@@ -87,9 +87,8 @@ describe("launch wiring", () => {
     expect(scope.map((s) => (s.model as { id: string }).id)).toEqual(["abliterated-large-flash", "deepseek-v4-flash"]);
   });
 
-  test("scope order: Fusion, then Defense, then the other models; unchanged without Defense", async () => {
+  test("scope order: Defense first, then the other models; unchanged without Defense", async () => {
     const { pickerScopeFor } = await import("../src/pi-launch");
-    const { FUSION_PICKER_ID } = await import("../src/fusion");
     const models = [
       { id: "deepseek-v4-flash", name: "A" },
       { id: "other", name: "B" },
@@ -100,25 +99,22 @@ describe("launch wiring", () => {
     });
     const order = (rt: ReturnType<typeof mk>, m: typeof models) =>
       pickerScopeFor(rt, { baseUrl: "x", jwt: "t", agentDir: "x", models: m }).map((s) => (s.model as { id: string }).id);
-    const withFusion = mk({
-      [PROVIDER_NAME]: [FUSION_PICKER_ID, "deepseek-v4-flash", "other"],
+    const rt = mk({
+      [PROVIDER_NAME]: ["deepseek-v4-flash", "other"],
       [DEFENSE_PROVIDER_NAME]: ["abliterated-large-flash"],
     });
-    expect(order(withFusion, models)).toEqual([FUSION_PICKER_ID, "abliterated-large-flash", "deepseek-v4-flash", "other"]);
-    const noFusion = mk({ [PROVIDER_NAME]: ["deepseek-v4-flash", "other"], [DEFENSE_PROVIDER_NAME]: ["abliterated-large-flash"] });
-    expect(order(noFusion, models)).toEqual(["abliterated-large-flash", "deepseek-v4-flash", "other"]);
-    expect(order(withFusion, models.slice(0, 2))).toEqual([FUSION_PICKER_ID, "deepseek-v4-flash", "other"]);
+    expect(order(rt, models)).toEqual(["abliterated-large-flash", "deepseek-v4-flash", "other"]);
+    expect(order(rt, models.slice(0, 2))).toEqual(["deepseek-v4-flash", "other"]);
   });
 });
 
 describe("credit tiers picker order", () => {
   test("tiers do not reorder the picker: all alphabetical by id, with or without tiers", async () => {
     const { pickerScopeFor } = await import("../src/pi-launch");
-    const { FUSION_PICKER_ID } = await import("../src/fusion");
     const mk = (ids: Record<string, string[]>) => ({
       getModel: (p: string, id: string) => (ids[p]?.includes(id) ? ({ provider: p, id } as never) : undefined),
     });
-    const rt = mk({ [PROVIDER_NAME]: [FUSION_PICKER_ID, "default", "kimi", "haiku", "mid"], [DEFENSE_PROVIDER_NAME]: ["lf"] });
+    const rt = mk({ [PROVIDER_NAME]: ["default", "kimi", "haiku", "mid"], [DEFENSE_PROVIDER_NAME]: ["lf"] });
     const tiered = [
       { id: "default", name: "D", tier: "regular" as const },
       { id: "kimi", name: "K", tier: "premium" as const },
@@ -128,7 +124,7 @@ describe("credit tiers picker order", () => {
     ];
     const order = (models: Array<{ id: string; name: string; section?: string; tier?: "regular" | "premium" }>) =>
       pickerScopeFor(rt, { baseUrl: "x", jwt: "t", agentDir: "x", models }).map((s) => (s.model as { id: string }).id);
-    expect(order(tiered)).toEqual([FUSION_PICKER_ID, "default", "haiku", "kimi", "lf", "mid"]);
-    expect(order(tiered.map(({ tier: _t, ...m }) => m))).toEqual([FUSION_PICKER_ID, "default", "haiku", "kimi", "lf", "mid"]);
+    expect(order(tiered)).toEqual(["default", "haiku", "kimi", "lf", "mid"]);
+    expect(order(tiered.map(({ tier: _t, ...m }) => m))).toEqual(["default", "haiku", "kimi", "lf", "mid"]);
   });
 });

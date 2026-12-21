@@ -138,8 +138,6 @@ describe("free-model offer on a refused prompt", () => {
     ["no free model in the catalog", { free: [] }],
     ["already on the free model", { model: FREE }],
     ["already on another free model", { free: [FREE, { provider: "free-pi", id: "glm-5.3-flash" }], model: { provider: "free-pi", id: "glm-5.3-flash" } }],
-    ["Fusion selected", { model: { provider: "free-pi", id: "🧨 fusion" } }],
-    ["legacy Fusion id selected", { model: { provider: "free-pi", id: "fusion" } }],
   ])("no offer in %s; the notice still shows", async (_label, o) => {
     const h = harness(o);
     await h.handlers["turn_end"]!(errTurn("daily_cap", "err-1", 429), h.ctx);

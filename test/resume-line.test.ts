@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { brandProcessTitle, patchResumeLine, reportHerdrDisplayName, rewriteResumeLine, rewriteTerminalTitle, type WritableLike } from "../src/resume-line";
+import { brandProcessTitle, patchResumeLine, rewriteResumeLine, rewriteTerminalTitle, type WritableLike } from "../src/resume-line";
 
 describe("rewriteResumeLine", () => {
   test("rebrands pi's plain resume line", () => {
@@ -109,29 +109,3 @@ test("rewriteTerminalTitle only rewrites pi's own title prefix", () => {
   expect(rewriteTerminalTitle("\u001b]0;π - proj\u0007")).toBe("\u001b]0;Freepi - proj\u0007");
 });
 
-describe("reportHerdrDisplayName", () => {
-  const inHerdr = { HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HERDR_BIN_PATH: "/bin/herdr" };
-
-  test("reports Freepi as the pane's display name inside herdr", () => {
-    const calls: [string, string[]][] = [];
-    reportHerdrDisplayName(inHerdr, (b, a) => calls.push([b, a]));
-    expect(calls).toEqual([["/bin/herdr", ["pane", "report-metadata", "w1:p1", "--source", "free-pi", "--display-agent", "Freepi"]]]);
-  });
-
-  test("does nothing outside herdr or with missing variables", () => {
-    const run = () => {
-      throw new Error("must not run");
-    };
-    reportHerdrDisplayName({}, run);
-    reportHerdrDisplayName({ ...inHerdr, HERDR_ENV: "0" }, run);
-    reportHerdrDisplayName({ ...inHerdr, HERDR_BIN_PATH: "" }, run);
-  });
-
-  test("swallows a failing spawn", () => {
-    expect(() =>
-      reportHerdrDisplayName(inHerdr, () => {
-        throw new Error("ENOENT");
-      }),
-    ).not.toThrow();
-  });
-});

@@ -18,7 +18,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { Type } from "typebox";
 import { killProcessGroup, OutputRingBuffer } from "./bg-shell";
-import { credentialAccessReason, credentialOutputFilter, redactRecoveryBundles } from "./tool-guard";
+import { credentialAccessReason, credentialOutputFilter } from "./tool-guard";
 
 export const DELEGATE_EXTERNAL_AGENT_TOOL = "delegate_external_agent";
 export const EXTERNAL_AGENTS_EXTENSION_NAME = "free-pi-external-agents";
@@ -693,7 +693,7 @@ export async function runExternalAgent(opts: RunExternalAgentOptions): Promise<R
     });
   });
 
-  const filterOutput = opts.agentDir ? credentialOutputFilter(opts.agentDir) : (t: string) => redactRecoveryBundles(t);
+  const filterOutput = opts.agentDir ? credentialOutputFilter(opts.agentDir) : (t: string) => t;
   const secretsToRedact = (opts.extraSecrets ?? []).filter((s): s is string => typeof s === "string" && s.length >= 8);
   const sanitize = (raw: string): string => {
     let out = filterOutput(raw);

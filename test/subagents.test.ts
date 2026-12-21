@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { FUSION_ID, FUSION_PICKER_ID } from "../src/fusion";
 import { ULTRAFAST_CATALOG_ID, ULTRAFAST_PICKER_ID } from "../src/ultrafast";
 import {
   capSubagentResult,
@@ -12,28 +11,22 @@ import {
   substitutePrevious,
 } from "../src/subagents";
 
-const IDS = { planner: "deepseek-v4-pro", executor: "deepseek-v4-flash" };
-
 describe("subagentModelId: planning model selection", () => {
-  test("a paying user's planner runs on the planning model", () => {
-    expect(subagentModelId("planner", "deepseek-v4-flash", IDS)).toBe("deepseek-v4-pro");
+  test("a planner inherits the parent model", () => {
+    expect(subagentModelId("planner", "deepseek-v4-flash")).toBe("deepseek-v4-flash");
   });
   test("a free Particle user's planner stays on Particle (never silently moved to a paid model)", () => {
-    expect(subagentModelId("planner", "particle", IDS)).toBe("particle");
+    expect(subagentModelId("planner", "particle")).toBe("particle");
   });
   test("other agents use the parent's current model", () => {
     for (const agent of ["scout", "worker", "reviewer"]) {
-      expect(subagentModelId(agent, "claude-haiku-5", IDS)).toBe("claude-haiku-5");
-      expect(subagentModelId(agent, "particle", IDS)).toBe("particle");
+      expect(subagentModelId(agent, "claude-haiku-5")).toBe("claude-haiku-5");
+      expect(subagentModelId(agent, "particle")).toBe("particle");
     }
   });
-  test("when the parent is on Fusion (a virtual model), non-planner agents use the Fusion executor", () => {
-    expect(subagentModelId("worker", FUSION_PICKER_ID, IDS)).toBe("deepseek-v4-flash");
-    expect(subagentModelId("scout", FUSION_ID, IDS)).toBe("deepseek-v4-flash");
-  });
   test("when the parent is on Ultrafast, non-planner agents use its physical catalog id", () => {
-    expect(subagentModelId("worker", ULTRAFAST_PICKER_ID, IDS)).toBe(ULTRAFAST_CATALOG_ID);
-    expect(subagentModelId("planner", ULTRAFAST_PICKER_ID, IDS)).toBe(IDS.planner);
+    expect(subagentModelId("worker", ULTRAFAST_PICKER_ID)).toBe(ULTRAFAST_CATALOG_ID);
+    expect(subagentModelId("planner", ULTRAFAST_PICKER_ID)).toBe(ULTRAFAST_CATALOG_ID);
   });
 });
 

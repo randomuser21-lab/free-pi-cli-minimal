@@ -638,8 +638,6 @@ export const ClientVersionResponseSchema = z.object({
       }),
     )
     .optional(),
-  // Server-chosen Fusion models (catalog ids). Optional: old servers omit it.
-  fusion: z.object({ planner: z.string(), executor: z.string() }).optional(),
   // Sticky A/B assignments (optional: old servers omit it). Values are
   // passthrough so each experiment can carry extra knobs; recent_hours (resume_on_launch only) is declared.
   experiments: z

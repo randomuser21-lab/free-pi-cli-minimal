@@ -61,7 +61,7 @@ describe("Ultrafast virtual model", () => {
 describe("per-model context window", () => {
   test("850k for known 1M-window models, the model's own window for smaller ones, 262,144 for unknown models", () => {
     expect(CONTEXT_WINDOW).toBe(850_000);
-    for (const id of ["deepseek-v4.1-flash", "deepseek-v4-pro", "particle", "fusion", "🧨 fusion"]) expect(contextWindowFor(id)).toBe(850_000);
+    for (const id of ["deepseek-v4.1-flash", "deepseek-v4-pro", "particle"]) expect(contextWindowFor(id)).toBe(850_000);
     expect(contextWindowFor("deepseek-v4.1-flash-1017-ultrafast")).toBe(200_000);
     expect(contextWindowFor("abliterated-large-v2")).toBe(200_000);
     expect(contextWindowFor("deepseek-v4.1-flash-600tps")).toBe(200_000);

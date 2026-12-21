@@ -180,14 +180,13 @@ describe("efficiency", () => {
 });
 
 describe("compact100 reserve follows each model's window", () => {
-  test("every model, including Fusion (planner DeepSeek Pro, executor Flash), compacts at 100k", () => {
+  test("every model compacts at 100k", () => {
     const sm = buildSettingsManager({ costArm: "compact100" } as never, [{ id: "deepseek-v4-pro" }, { id: "ling-3.0-flash" }, { id: "union-alpha" }, { id: "deepseek-v4-flash" }] as never, false);
-    for (const id of ["deepseek-v4-pro", "ling-3.0-flash", "union-alpha", "🧨 fusion", "deepseek-v4-flash"]) {
+    for (const id of ["deepseek-v4-pro", "ling-3.0-flash", "union-alpha", "deepseek-v4-flash"]) {
       const settings = sm.getCompactionSettings({ provider: "free-pi", id } as never);
       expect(shouldCompact(100_001, contextWindowFor(id), settings)).toBe(true);
       expect(shouldCompact(99_999, contextWindowFor(id), settings)).toBe(false);
     }
-    // Fusion's routed models share one window, so the single Fusion reserve is right on both.
     expect(contextWindowFor("deepseek-v4-pro")).toBe(contextWindowFor("deepseek-v4-flash"));
   });
 });

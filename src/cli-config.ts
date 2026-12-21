@@ -29,15 +29,6 @@ export function readChoicePrompts(configPath: string): boolean {
   }
 }
 
-/** Off-switch for Herdr pane reports: only `{"herdr":false}` turns it off. Fails open (true). */
-export function readHerdrEnabled(configPath: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(configPath, "utf8"));
-    return (parsed as { herdr?: unknown } | null)?.herdr !== false;
-  } catch {
-    return true;
-  }
-}
 
 /** Saved-credits gate: strict `true` = auto (never ask); absent, false, or an unreadable file = ask. */
 export function readSpendBonusCredits(configPath: string): boolean {

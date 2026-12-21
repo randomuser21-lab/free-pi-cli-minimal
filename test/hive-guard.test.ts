@@ -87,17 +87,17 @@ describe("hive guard precedence", () => {
     expect((await h.decide("free_pi_buy_credits", {})).action).toBe("deny");
   });
 
-  test("codemode, tool_search and fusion_plan always ask", async () => {
+  test("codemode and tool_search always ask", async () => {
     const h = harness("allow");
-    for (const tool of ["codemode", "tool_search", "fusion_plan"]) {
+    for (const tool of ["codemode", "tool_search"]) {
       expect((await h.decide(tool, { script: "1" })).action).toBe("ask");
     }
     expect(h.calls).toHaveLength(0);
   });
 
-  test("todo, free_pi_usage and free_pi_docs are allowed with no classifier call", async () => {
+  test("todo is allowed with no classifier call", async () => {
     const h = harness();
-    for (const tool of ["todo", "free_pi_usage", "free_pi_docs"]) {
+    for (const tool of ["todo"]) {
       expect((await h.decide(tool, {})).action).toBe("allow");
     }
     expect(h.calls).toHaveLength(0);

@@ -1,4 +1,4 @@
-// Hive mode against a REAL pi runtime (same technique as fusion-session.test.ts):
+// Hive mode against a REAL pi runtime (same technique as subagents-session.test.ts):
 // the production extension list from buildRuntimeOptions, a scripted
 // OpenAI-compatible SSE provider, and a fake WebSocket standing in for the relay.
 // The model never leaves this process.

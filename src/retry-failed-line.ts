@@ -1,4 +1,3 @@
-import { isByoModel } from "@freepi/pi-ads";
 import { createLineClamp } from "./footer-align";
 import { rewordPiText } from "./pi-wording";
 // pi prints "Error: Retry failed after N attempts: <cause>" when automatic retries run out, directly under the
@@ -33,8 +32,6 @@ export function installRetryFailedLine(mode: object): void {
     const orig = m[name]?.bind(m);
     if (!orig) continue;
     m[name] = () => {
-      // An error from the user's own provider (their key, their account) is not a free-pi bug: no "/bug" hint.
-      if (name === "suggestBugReport" && isByoModel(m.session?.model)) return;
       const before = m.chatContainer?.children?.length ?? 0;
       orig();
       for (const child of m.chatContainer?.children?.slice(before) ?? []) {

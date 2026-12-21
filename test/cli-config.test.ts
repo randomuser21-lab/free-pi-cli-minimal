@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readAutoUpdate, readHerdrEnabled, readSpendBonusCredits, writeSpendBonusCredits } from "../src/cli-config";
+import { readAutoUpdate, readSpendBonusCredits, writeSpendBonusCredits } from "../src/cli-config";
 
 function tempConfigPath(contents?: string): string {
   const dir = mkdtempSync(join(tmpdir(), "free-pi-cli-config-test-"));
@@ -41,24 +41,6 @@ describe("readAutoUpdate — fail-open to true, never throws", () => {
     const missing = join(tmpdir(), "free-pi-cli-config-test-does-not-exist", "config.json");
     expect(() => readAutoUpdate(missing)).not.toThrow();
     expect(readAutoUpdate(missing)).toBe(true);
-  });
-});
-
-describe("readHerdrEnabled — fail-open to true, never throws", () => {
-  test("absent file -> true", () => {
-    expect(readHerdrEnabled(tempConfigPath())).toBe(true);
-  });
-
-  test('{"herdr":false} -> false', () => {
-    expect(readHerdrEnabled(tempConfigPath(JSON.stringify({ herdr: false })))).toBe(false);
-  });
-
-  test("malformed JSON -> true", () => {
-    expect(readHerdrEnabled(tempConfigPath("not json{{{"))).toBe(true);
-  });
-
-  test("missing key -> true", () => {
-    expect(readHerdrEnabled(tempConfigPath(JSON.stringify({ autoUpdate: false })))).toBe(true);
   });
 });
 

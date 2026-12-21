@@ -18,9 +18,6 @@ import { runFreePiMcp } from "./mcp-command";
 import { getConfigPath, getCredentialsPath, getFreePiAgentDir } from "./paths";
 import { startGravityPixel } from "./gravity-pixel";
 import { getSessionDir, launchPi } from "./pi-launch";
-import { countUnreviewedSessions } from "./dream-extract";
-import { getRepoDreamState, markDreamNudged, shouldNudgeDream } from "./dream-state";
-import { fetchVideoCatalog } from "./video-tool";
 import { promptConsentInteractive } from "./prompt";
 import { promptSecretShieldInteractive } from "./secret-shield-prompt";
 import { createRealSpawn } from "./real-spawn";
@@ -109,23 +106,7 @@ async function main(): Promise<void> {
       }),
     startupTip: ({ importAvailable }) => {
       if (process.env.FREEPI_NO_TIPS && process.env.FREEPI_NO_TIPS !== "0") return undefined;
-      const cwd = process.cwd();
-      let dreamSessionsDue = 0;
-      try {
-        const state = getRepoDreamState(agentDir, cwd);
-        const unreviewed = countUnreviewedSessions(getSessionDir(cwd, agentDir), state.lastDreamAt);
-        if (shouldNudgeDream({ unreviewedSessions: unreviewed, state })) {
-          dreamSessionsDue = unreviewed;
-        }
-      } catch {
-        // Best-effort tip check; never block launch.
-      }
-      return maybeTip({
-        agentDir,
-        importAvailable,
-        dreamSessionsDue,
-        onDreamNudgeShown: () => markDreamNudged(agentDir, cwd),
-      });
+      return maybeTip({ agentDir, importAvailable });
     },
     hasImportableSession: async () => (await listFolderSessions({ cwd: process.cwd(), home: homedir(), limit: 1 })).length > 0,
     importHint: (latestFreePi) => startupImportHint({ cwd: process.cwd(), home: homedir(), now: new Date(), latestFreePi }),
@@ -152,7 +133,6 @@ async function main(): Promise<void> {
     openBrowser,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     launchPi,
-    fetchVideoCatalog: (baseUrl, jwt) => fetchVideoCatalog({ baseUrl, getToken: () => jwt }),
     log: (message) => console.log(message),
     checkClientVersion: (baseUrl, cliVersion, jwt) => checkClientVersion(baseUrl, cliVersion, fetch, jwt),
     startGravityPixel: (jwt) => startGravityPixel(jwt, join(dirname(agentDir), "gravity")),

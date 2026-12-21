@@ -24,7 +24,6 @@ import {
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "typebox";
-import { FUSION_ID, FUSION_PICKER_ID, type FusionIds } from "./fusion";
 import { PROVIDER_NAME } from "./provider";
 import {
   createSubagentCardComponent,
@@ -62,12 +61,11 @@ export const REFUSAL_FALLBACK = "Subagents need credits. Run /buy-credits.";
 // Pure helpers
 // ---------------------------------------------------------------------------
 
-/** Planner -> planning model for paying users; Particle stays on Particle; Fusion (virtual) -> its executor. */
-export function subagentModelId(agent: string, parentModelId: string, ids: FusionIds): string {
+/** Subagents inherit the parent model; Particle stays on Particle, Ultrafast maps to its catalog id. */
+export function subagentModelId(_agent: string, parentModelId: string): string {
   if (parentModelId === PARTICLE_ID) return PARTICLE_ID;
-  if (agent === "planner") return ids.planner;
   if (parentModelId === ULTRAFAST_PICKER_ID) return ULTRAFAST_CATALOG_ID;
-  return parentModelId === FUSION_ID || parentModelId === FUSION_PICKER_ID ? ids.executor : parentModelId;
+  return parentModelId;
 }
 
 /** Credit only: the CLI cannot know whether Particle is free right now, and a free-Particle server also accepts a credit holder. */
@@ -75,9 +73,8 @@ export function subagentModelId(agent: string, parentModelId: string, ids: Fusio
 export function canResumeOn(
   target: { agent: string; modelId: string; provider: string },
   current: { id: string; provider?: string },
-  ids: FusionIds,
 ): boolean {
-  const nextId = subagentModelId(target.agent, current.id, ids);
+  const nextId = subagentModelId(target.agent, current.id);
   const nextProvider = nextId === current.id ? current.provider : PROVIDER_NAME;
   return nextId === target.modelId && (nextProvider === undefined || nextProvider === target.provider);
 }
@@ -189,8 +186,6 @@ export interface SubagentsOptions {
   /** The parent's session id; subagent n sends x-session-id `<sessionId>~sub-<n>`. */
   sessionId: string;
   agentDir: string;
-  /** Server-resolved planner/executor ids (resolveFusionIds). */
-  fusionIds: FusionIds;
   /** True when the cached /me shows purchased credit. */
   hasCredit: () => boolean;
   /** True when the model is currently marked access === "free_unlimited" by /client-version (server admits subagents via particleFree). */
@@ -475,7 +470,7 @@ export function createSubagentsExtension(opts: SubagentsOptions): InlineExtensio
         return true;
       };
 
-      // ---- gating (fusion's syncPlanTool pattern) ----
+      // ---- gating ----
       let latestModel: { id: string; provider?: string } | undefined;
       const syncTools = (model: { id: string; provider?: string } | undefined) => {
         latestModel = model;
@@ -538,7 +533,7 @@ export function createSubagentsExtension(opts: SubagentsOptions): InlineExtensio
         const def = AGENTS[agent];
         const subSessionId = `${opts.sessionId}~sub-${alloced.n}`;
         const freeUnlimitedParent = !opts.hasCredit() && (opts.isFreeUnlimited?.(env.model.id) ?? false);
-        const modelId = freeUnlimitedParent ? env.model.id : subagentModelId(agent, env.model.id, opts.fusionIds);
+        const modelId = freeUnlimitedParent ? env.model.id : subagentModelId(agent, env.model.id);
         const provider = modelId === env.model.id ? env.model.provider : PROVIDER_NAME;
         const settingsManager = SettingsManager.inMemory(
           {
@@ -717,7 +712,7 @@ export function createSubagentsExtension(opts: SubagentsOptions): InlineExtensio
         }
         // Children keep the model they were created on; never resume one under a different parent model.
         const current = ctx.modelId ?? parentModelId;
-        if (current && !canResumeOn(target, { id: current, provider: ctx.modelProvider ?? parentProvider }, opts.fusionIds)) {
+        if (current && !canResumeOn(target, { id: current, provider: ctx.modelProvider ?? parentProvider })) {
           return `${to} ran on ${target.modelId}; start a new subagent on the current model.`;
         }
         // A resumed agent waits for a slot like any other, and an earlier cancel does not stop the new run.

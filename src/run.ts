@@ -46,7 +46,6 @@ import {
   STARTER_EXPERIMENT,
 } from "./starter";
 import { SWITCH_IN_EXPERIMENT } from "./switch-in";
-import type { ToolVideoModel } from "@freepi/shared";
 import type { LaunchOptions } from "./pi-launch";
 import {
   argvWithSession,
@@ -171,8 +170,6 @@ export interface RunDeps {
   startupTip?: (o: { importAvailable: boolean }) => string | undefined;
   /** Whether a Claude Code, Codex or OpenCode session exists for this folder (lets the tip mention /import). */
   hasImportableSession?: () => Promise<boolean>;
-  /** Optional video catalog prefetch (started in parallel with resume/trust prompts to avoid a post-prompt RTT). */
-  fetchVideoCatalog?: (baseUrl: string, jwt: string) => Promise<ToolVideoModel[]>;
   /** First-launch interactive Secret Shield prompt. Injected by main.ts when stdin/stdout are TTY; absent in tests. */
   promptSecretShield?: () => Promise<"enable" | "disable" | "aborted">;
   /** Optional path override for ~/.free-pi/config.json (used in tests). */
@@ -902,7 +899,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       return {
         ...next,
         models: prev.models,
-        ...(prev.fusion ? { fusion: prev.fusion } : {}),
         ...(next.model === undefined && prev.model !== undefined ? { model: prev.model } : {}),
       };
     }
@@ -1065,11 +1061,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
   }
 
   const importFlag = parseImportFlag(argv);
-  // Start the video-catalog probe in parallel with session lookup and the resume prompt (0ms wait after keypress).
-  const prefetchVideoModels =
-    !me?.guest && jwt && deps.fetchVideoCatalog
-      ? deps.fetchVideoCatalog(deps.baseUrl, jwt).catch(() => [] as ToolVideoModel[])
-      : undefined;
   let session = resumeFlags.session;
   const lookupLatest = deps.findLatestSession ?? defaultFindLatestSession;
   if (!session && resumeFlags.continueLast && !resumeFlags.startNew) {
@@ -1315,7 +1306,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       model: versionCheck.model,
       models: versionCheck.models,
       listIsSaved: () => checkVersion.fromSavedList() || preservedPreviousList,
-      fusion: versionCheck.fusion,
       costArm: versionCheck.costArm,
       updateLatest,
       serverWhatsNew: versionCheck.whatsNew,
@@ -1349,8 +1339,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       updateResume,
       noServingRecovery: versionCheck.experiments?.no_serving_recovery?.variant === "treatment",
       secretShield,
-      ...(autoCompactOnPromptCap ? { autoCompactOnPromptCap } : {}),
-      ...(prefetchVideoModels ? { videoModelsPromise: prefetchVideoModels } : {}),
       ...(askSource ? { askSource } : {}),
       ...(canPrompt && !introSkipped() ? { showSecondTaskHint: true } : {}),
     }).then(

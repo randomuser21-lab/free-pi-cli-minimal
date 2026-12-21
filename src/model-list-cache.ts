@@ -1,5 +1,5 @@
 // Resilience for the startup GET /client-version (#2436). When that check fails the model picker would silently
-// shrink to one model. This keeps the last good model list (only `models` and `fusion`) in the agent dir, keyed by
+// shrink to one model. This keeps the last good model list (only `models`) in the agent dir, keyed by
 // server origin and a SHA-256 of the token (stored credentials have no account id; the token itself is never saved),
 // and wraps the check so every call site gets the same fallback, retry and one-line notice.
 import { createHash } from "node:crypto";
@@ -9,8 +9,8 @@ import { ClientVersionResponseSchema } from "@freepi/shared";
 import { atomicRenameSync } from "./atomic-rename";
 import type { ClientVersionCheck } from "./update-check";
 
-const ListSchema = ClientVersionResponseSchema.pick({ models: true, fusion: true });
-type SavedList = { models: NonNullable<ClientVersionCheck["models"]>; fusion?: ClientVersionCheck["fusion"] };
+const ListSchema = ClientVersionResponseSchema.pick({ models: true });
+type SavedList = { models: NonNullable<ClientVersionCheck["models"]> };
 
 export const STALE_LIST_NOTE = "Could not refresh the model list, so this is the last saved one. Prices may have changed.";
 export const NO_LIST_NOTE = "Could not load the full model list. Restart Freepi to try again.";
@@ -42,7 +42,7 @@ function load(agentDir: string, key: string): SavedList | undefined {
     const age = Date.now() - f.saved_at;
     if (age < 0 || age > MAX_AGE_MS) return undefined;
     const parsed = ListSchema.safeParse(f);
-    return parsed.success && parsed.data.models?.length ? { models: parsed.data.models, fusion: parsed.data.fusion } : undefined;
+    return parsed.success && parsed.data.models?.length ? { models: parsed.data.models } : undefined;
   } catch {
     return undefined;
   }
@@ -85,7 +85,7 @@ export function withModelListFallback(opts: {
     if (!r.failed) {
       setNote(undefined);
       if (r.models?.length) {
-        good = { key, list: { models: r.models, fusion: r.fusion } };
+        good = { key, list: { models: r.models } };
         save(opts.agentDir, key, good.list);
       }
       return r;
@@ -93,7 +93,7 @@ export function withModelListFallback(opts: {
     if (saved) {
       usingSaved = true;
       setNote(STALE_LIST_NOTE);
-      return { ...r, models: saved.models, ...(saved.fusion ? { fusion: saved.fusion } : {}) };
+      return { ...r, models: saved.models };
     }
     setNote(NO_LIST_NOTE);
     return r;

@@ -394,7 +394,7 @@ describe("bring your own key: no ads on a turn that runs only on the user's key"
     t.setModel("free-pi");
     await t.userMessage();
     expect(t.completionTurn(true)).toBe(t.adRequests.at(-1)!.turn!);
-    // a BYO model selected, but the request is the free-pi one (Fusion, a retry): it gets the id
+    // a BYO model selected, but the request is the free-pi one (a retry): it gets the id
     t.setModel("openai");
     await t.userMessage();
     expect(t.completionTurn(false)).toBeUndefined();
@@ -418,7 +418,7 @@ describe("bring your own key: no ads on a turn that runs only on the user's key"
     t.shutdown();
   });
 
-  test("a mid-turn request to free-pi (model switch, Fusion, retry) turns a BYO turn into an ad turn", async () => {
+  test("a mid-turn request to free-pi (model switch, retry) turns a BYO turn into an ad turn", async () => {
     const t = await setup();
     t.setModel("openai");
     await t.userMessage("secret byo prompt");

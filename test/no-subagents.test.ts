@@ -30,26 +30,11 @@ import {
 import { ALLOWED_TOOL_NAMES, buildRuntimeOptions, resolveModelName, type LaunchOptions } from "../src/pi-launch";
 import { MODEL_ID, SAFE_TOOLS } from "../src/provider";
 import { BG_TOOL_NAMES } from "../src/bg-shell";
-import { USAGE_TOOL_NAME } from "../src/usage-tool";
 import { DOCS_LOOKUP_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from "../src/web-tools";
-import { IMAGE_TOOL_NAME } from "../src/image-tool";
-import { ARTIFACT_TOOL_NAME } from "../src/artifact-tool";
-import { CREATE_WEBSITE_TOOL_NAME, MANAGE_WEBSITES_TOOL_NAME } from "../src/sites-tool";
-import { VISION_TOOL_NAME } from "../src/vision-tool";
-import { SCREENSHOT_TOOL_NAME } from "../src/screenshot-tool";
-import { PREVIEW_3D_TOOL_NAME } from "../src/render-3d";
-import { CHECK_3D_TOOL_NAME } from "../src/model3d-tool";
-import { MOBILE_DEVICE_EXT_NAME, MOBILE_DEVICE_TOOL_NAME } from "../src/mobile-tool";
-import { SVG_TOOL_NAME } from "../src/svg-tool";
-import { TWEET_TOOL_NAME } from "../src/tweet-tool";
-import { BUY_TOOL_NAME } from "../src/buy-tool";
 import { DOCS_TOOL_NAME } from "../src/docs-tool";
 import { TODO_TOOL_NAME } from "../src/todo-tool";
-import { FUSION_PLAN_TOOL } from "../src/fusion";
 import { SEND_MESSAGE_TOOL, SUBAGENT_TOOL } from "../src/subagents";
 import { DELEGATE_EXTERNAL_AGENT_TOOL, EXTERNAL_AGENTS_EXTENSION_NAME } from "../src/external-agents";
-import { STACK_TOOL_NAME } from "../src/stack-tool";
-import { AGENT_DRIVE_TOOL_NAMES } from "../src/agent-drive-tool";
 import { resetAllowanceCache } from "../src/allowance-counter";
 
 function tempDir(prefix: string): string {
@@ -98,7 +83,6 @@ describe("closed extension list", () => {
         "free-pi-ads",
         "free-pi-ads-tool-gate",
         "free-pi-cost-experiment",
-        "free-pi-buy-tool",
         "free-pi-checkpoints",
         "free-pi-commands",
         "free-pi-compact-fallback",
@@ -106,29 +90,14 @@ describe("closed extension list", () => {
         "free-pi-docs-tool",
         "free-pi-error-notice",
         "free-pi-upgrade-notice",
-        "free-pi-fusion",
         "free-pi-header",
         "free-pi-year-recap",
-        "free-pi-herdr",
         "free-pi-hive",
         "free-pi-loop-guard",
-        "free-pi-remote",
-        "free-pi-screenshot-tool",
         "free-pi-second-task-hint",
         "free-pi-secret-shield",
-        "free-pi-preview-3d",
-        "free-pi-model3d-tool",
-        MOBILE_DEVICE_EXT_NAME,
-        "free-pi-image-tool",
-        "free-pi-artifact-tool",
-        "free-pi-sites-tool",
-        "free-pi-share",
-        "free-pi-agent-drive-tool",
-        "free-pi-stack-tool",
         "free-pi-subagents",
         EXTERNAL_AGENTS_EXTENSION_NAME,
-        "free-pi-svg-tool",
-        "free-pi-tweet-tool",
         "free-pi-output-limit",
         "free-pi-reasoning-stall",
         "free-pi-tool-outcomes",
@@ -136,8 +105,6 @@ describe("closed extension list", () => {
         "free-pi-tool-aliases",
         "free-pi-todo",
         "free-pi-tool-guard",
-        "free-pi-usage-tool",
-        "free-pi-vision-tool",
         "free-pi-web-tools",
         "free-pi-skill-tool",
         "pi-codemode",
@@ -166,27 +133,11 @@ describe("closed extension list", () => {
       [
         ...SAFE_TOOLS,
         ...BG_TOOL_NAMES,
-        USAGE_TOOL_NAME,
-        BUY_TOOL_NAME,
         DOCS_TOOL_NAME,
-        STACK_TOOL_NAME,
         WEB_SEARCH_TOOL_NAME,
         DOCS_LOOKUP_TOOL_NAME,
         "find_skill",
-        IMAGE_TOOL_NAME,
-        VISION_TOOL_NAME,
-        SCREENSHOT_TOOL_NAME,
-        PREVIEW_3D_TOOL_NAME,
-        CHECK_3D_TOOL_NAME,
-        MOBILE_DEVICE_TOOL_NAME,
-        SVG_TOOL_NAME,
-        TWEET_TOOL_NAME,
-        ARTIFACT_TOOL_NAME,
-        CREATE_WEBSITE_TOOL_NAME,
-        MANAGE_WEBSITES_TOOL_NAME,
-        ...AGENT_DRIVE_TOOL_NAMES,
-        TODO_TOOL_NAME,
-        FUSION_PLAN_TOOL,
+                TODO_TOOL_NAME,
         SUBAGENT_TOOL,
         SEND_MESSAGE_TOOL,
         DELEGATE_EXTERNAL_AGENT_TOOL,
@@ -240,7 +191,7 @@ describe("closed extension list", () => {
   });
 
   test("codemode and tool_search are the only new non-MCP names beyond the 2026-10-13 todo tool", () => {
-    const known = [...SAFE_TOOLS, ...BG_TOOL_NAMES, USAGE_TOOL_NAME, BUY_TOOL_NAME, DOCS_TOOL_NAME, STACK_TOOL_NAME, WEB_SEARCH_TOOL_NAME, DOCS_LOOKUP_TOOL_NAME, "find_skill", IMAGE_TOOL_NAME, VISION_TOOL_NAME, SCREENSHOT_TOOL_NAME, PREVIEW_3D_TOOL_NAME, CHECK_3D_TOOL_NAME, MOBILE_DEVICE_TOOL_NAME, SVG_TOOL_NAME, TWEET_TOOL_NAME, ARTIFACT_TOOL_NAME, CREATE_WEBSITE_TOOL_NAME, MANAGE_WEBSITES_TOOL_NAME, ...AGENT_DRIVE_TOOL_NAMES, TODO_TOOL_NAME, FUSION_PLAN_TOOL, SUBAGENT_TOOL, SEND_MESSAGE_TOOL, DELEGATE_EXTERNAL_AGENT_TOOL];
+    const known = [...SAFE_TOOLS, ...BG_TOOL_NAMES, DOCS_TOOL_NAME, WEB_SEARCH_TOOL_NAME, DOCS_LOOKUP_TOOL_NAME, "find_skill", TODO_TOOL_NAME, SUBAGENT_TOOL, SEND_MESSAGE_TOOL, DELEGATE_EXTERNAL_AGENT_TOOL];
     expect(ALLOWED_TOOL_NAMES.filter((n) => !known.includes(n)).sort()).toEqual(["codemode", "tool_search"]);
     expect(ALLOWED_TOOL_NAMES.some((n) => n.startsWith("mcp__"))).toBe(false);
   });

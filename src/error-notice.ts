@@ -17,10 +17,7 @@ import { withoutModelPersistence } from "./default-model";
 import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
 import { formatLimitNotice } from "@freepi/shared";
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
-import { FUSION_ID, FUSION_PICKER_ID } from "./fusion";
 import { DEFENSE_PROVIDER_NAME, PRIVATE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
-import { isByoProvider } from "@freepi/pi-ads";
-import { byoProviderLabel } from "./byo";
 import { createFreeFallbackPromptComponent, type FreeFallbackChoice } from "./free-fallback-prompt";
 
 export interface FreeModelCandidate {
@@ -412,7 +409,6 @@ export function selectFreeFallbackTarget(
   modelRegistry: { find(provider: string, id: string): unknown } | undefined,
   opts: Pick<CreateErrorNoticeOptions, "freeModels" | "allowanceFreeModels">,
 ): SelectedFreeFallback | undefined {
-  if (isFusion(currentModel)) return undefined;
   const isCurrent = (m: FreeModelCandidate) => m.provider === currentModel?.provider && m.id === currentModel?.id;
   const pickFrom = (list: FreeModelCandidate[]) => {
     if (list.length === 0 || list.some(isCurrent)) return undefined;
@@ -431,6 +427,7 @@ export function selectFreeFallbackTarget(
   return undefined;
 }
 
+<<<<<<< HEAD
 /**
  * Recovery target for no_serving_step. Uses the server's suggested_model only
  * when it is a listed free model. Never returns a paid/credit-only id.
@@ -452,9 +449,6 @@ export function selectNoServingTarget(
   const unlimited = (opts.freeModels?.() ?? []).some((m) => m.id === match.id);
   return { target: match, isUnlimited: unlimited };
 }
-
-const isFusion = (model: { provider: string; id: string } | undefined): boolean =>
-  model?.provider === PROVIDER_NAME && (model.id === FUSION_ID || model.id === FUSION_PICKER_ID);
 
 /** Id of the newest user message on the branch: the prompt this refusal belongs to (pi's retries of it share the id). */
 function lastUserEntryId(ctx: ExtensionContext): string {
@@ -510,23 +504,6 @@ export function friendlyError(raw: string | undefined, timeZone?: string): strin
   return env ? friendlyText(env, timeZone) : friendlyRawText(raw);
 }
 
-/**
- * One line for an error from a provider on the user's own key: which provider, what it means, and the next step. Undefined for any
- * other provider or an error shape not recognised here (pi's own text is then shown unchanged).
- */
-export function byoErrorText(provider: unknown, raw: string): string | undefined {
-  if (typeof provider !== "string" || !isByoProvider(provider)) return undefined;
-  const name = byoProviderLabel(provider);
-  const text = raw.trim();
-  const status = /^(\d{3})\b/.exec(text)?.[1] ?? /\b(?:status code|HTTP)\s*(\d{3})\b/i.exec(text)?.[1];
-  const switchBack = "/model to switch to a Freepi model.";
-  if (status === "401" || status === "403") return `${name} did not accept your API key (HTTP ${status}). Run /connect to replace it, or ${switchBack}`;
-  if (status === "402") return `${name} says your account is out of credit (HTTP 402). Add credit at ${name}, or ${switchBack}`;
-  if (status === "429") return `${name} is rate-limiting your key (HTTP 429). Wait a minute, or ${switchBack}`;
-  if (status?.startsWith("5")) return `${name} is not responding (HTTP ${status}). Try again, or ${switchBack}`;
-  if (!status && /^(?:connection error\.?|request timed out\.?|terminated|fetch failed)$/i.test(text)) return `${name} is not responding. Try again, or ${switchBack}`;
-  return undefined;
-}
 
 /**
  * The replacement text for a NON_RETRYABLE_LIMIT_CODES wall (#1959): the friendly line, or a fixed
@@ -711,7 +688,7 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
   /** Mirror of offerFreeModel: the free models are overloaded and the user holds premium credit, so ask before moving to a paid model. Nothing is billed without a yes. */
   async function offerPaidModel(pi: ExtensionAPI, env: ParsedEnvelope, entryId: string | undefined, ctx: ExtensionContext): Promise<void> {
     const atCapacity = env.code === "model_at_capacity" || (env.code === "upstream_error" && env.limit === "free_overloaded");
-    if (!atCapacity || !opts.freeModels || !opts.paidModels || !opts.premiumCredits || opts.terminal !== true || ctx.mode !== "tui" || !ctx.hasUI || isFusion(ctx.model)) return;
+    if (!atCapacity || !opts.freeModels || !opts.paidModels || !opts.premiumCredits || opts.terminal !== true || ctx.mode !== "tui" || !ctx.hasUI) return;
     if (limitTracker.isAccountLimitActive(now())) return;
     if (!opts.freeModels().some((m) => m.provider === ctx.model?.provider && m.id === ctx.model?.id)) return;
     const prompt = lastUserEntryId(ctx);
@@ -738,19 +715,6 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
       pi.on("message_end", (event, ctx) => {
         const msg = event.message as { role?: string; provider?: unknown; stopReason?: string; errorMessage?: unknown };
         if (msg.role !== "assistant" || msg.stopReason !== "error" || typeof msg.errorMessage !== "string") return;
-        if (isByoProvider(msg.provider as string)) {
-          // The user's own provider: name it and the next step, never raw JSON. pi's retry and overflow decisions must not change;
-          // when the short text would change them, the provider's own text rides along in brackets.
-          const friendly = byoErrorText(msg.provider, msg.errorMessage);
-          if (!friendly) return;
-          const keeps = (text: string) => {
-            const next = { ...msg, errorMessage: text } as never;
-            return isRetryableAssistantError(next) === isRetryableAssistantError(msg as never) && isContextOverflow(next, 0) === isContextOverflow(msg as never, 0);
-          };
-          const text = keeps(friendly) ? friendly : `${friendly} (${msg.errorMessage.split("\n")[0]!.slice(0, 160)})`;
-          if (!keeps(text)) return;
-          return { message: { ...msg, errorMessage: text, [RAW_ERROR_FIELD]: msg.errorMessage } as unknown as typeof event.message };
-        }
         if (!isFreePiProvider(msg.provider)) return;
         const env = envelopeOf(msg.errorMessage);
         if (env && treatment && env.reason) {
@@ -813,29 +777,7 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
           return;
         }
         pendingRetry = false;
-        // The user's own provider: its error is already shown inline (message_end); no second notice, no free-pi offer.
-        if (isByoProvider(msg.provider)) return;
-        const raw = rawErrorMessage(msg);
-        const env = envelopeOf(raw);
-        const overflow = isContextOverflow(
-          { ...(msg as object), errorMessage: typeof raw === "string" ? raw : (msg as { errorMessage?: string }).errorMessage } as never,
-          0,
-        );
-        if (
-          opts.onPromptCapOrOverflow &&
-          ((env && (env.code === "context_too_long" || env.code === "context_length_exceeded")) || overflow)
-        ) {
-          const capEnv: ParsedEnvelope = env ?? {
-            status: 400,
-            code: "context_length_exceeded",
-            message: typeof raw === "string" ? raw : "",
-          };
-          const result = await opts.onPromptCapOrOverflow(ctx, capEnv);
-          if (result === "handled") {
-            lastAt.set(capEnv.code, now());
-            return;
-          }
-        }
+        const env = envelopeOf(rawErrorMessage(msg));
         if (!env) return;
         const t = now();
         const isOnFree = Boolean(opts.freeModels?.().some((m) => m.provider === ctx.model?.provider && m.id === ctx.model?.id));

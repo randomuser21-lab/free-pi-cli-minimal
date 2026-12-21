@@ -118,8 +118,8 @@ afterEach(() => {
   resetAllowanceCache();
 });
 
-async function parentSession(baseUrl: string, models: CatalogModel[], sessionId: string, fusion?: LaunchOptions["fusion"], sessionManager?: SessionManager) {
-  const opts: LaunchOptions = { baseUrl, jwt: "test-jwt", agentDir: tmp("fp-sub-agentdir-"), models, fusion };
+async function parentSession(baseUrl: string, models: CatalogModel[], sessionId: string) {
+  const opts: LaunchOptions = { baseUrl, jwt: "test-jwt", agentDir: tmp("fp-sub-agentdir-"), models };
   const cwd = tmp("fp-sub-cwd-");
   const { settingsManager, resourceLoaderOptions, tools } = buildRuntimeOptions(opts, sessionId);
   const services = await createAgentSessionServices({ cwd, agentDir: opts.agentDir, settingsManager, resourceLoaderOptions });
@@ -370,7 +370,6 @@ describe("subagent tool: non-retryable 429s are not auto-retried (#2100)", () =>
     const subExt = createSubagentsExtension({
       sessionId: "sess-direct",
       agentDir,
-      fusionIds: { planner: "particle", executor: "particle" },
       hasCredit: () => true,
       // Caller intentionally supplies ONLY the provider extension (omits no-retry).
       extensionsFor: (subSessionId) => [
@@ -500,7 +499,7 @@ describe("subagent sessions: isolation and messaging edge cases", () => {
     for (const t of [scout, worker]) {
       expect(t.toolNames).toContain("send_message");
       expect(t.toolNames).toContain("read");
-      for (const banned of ["subagent", "submit_plan", "free_pi_buy_credits", "free_pi_usage", "codemode", "fusion_plan"]) expect(t.toolNames).not.toContain(banned);
+      for (const banned of ["subagent", "submit_plan", "free_pi_buy_credits", "free_pi_usage", "codemode"]) expect(t.toolNames).not.toContain(banned);
     }
     expect(scout.toolNames).not.toContain("edit");
     expect(scout.toolNames).not.toContain("write");

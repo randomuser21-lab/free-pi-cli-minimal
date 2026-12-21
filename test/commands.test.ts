@@ -9,7 +9,6 @@ import { resetAllowanceCache, updateAllowanceCache } from "../src/allowance-coun
 import { CHANGELOG_HIGHLIGHTS } from "../src/changelog";
 import { setPickerEntries } from "../src/model-picker";
 import {
-  buyCredits,
   closeOtherSession,
   createFreePiCommandsExtension,
   installLoginHandler,
@@ -35,7 +34,6 @@ import {
   spendBonusCredits,
   showInvite,
   showReferrals,
-  showUsage,
   showWhatsNew,
   TERMS_URL,
 } from "../src/commands";
@@ -323,58 +321,6 @@ describe("/update (runUpdate)", () => {
   });
 });
 
-describe("/buy-credits (buyCredits)", () => {
-  const BUY_URL = "https://api.test/buy/tok123";
-  function ctx(): { ctx: { ui: { notify(m: string, t?: string): void } }; notes: Array<{ m: string; t?: string }> } {
-    const notes: Array<{ m: string; t?: string }> = [];
-    return { ctx: { ui: { notify: (m: string, t?: string) => void notes.push({ m, t }) } }, notes };
-  }
-  function opts(body: unknown, status = 200) {
-    const requests: Array<{ url: string; method?: string }> = [];
-    const opened: string[] = [];
-    const fetchImpl = (async (input: URL | string, init?: RequestInit) => {
-      requests.push({ url: String(input), method: init?.method });
-      return status === 200 ? Response.json(body) : new Response("nope", { status });
-    }) as unknown as typeof fetch;
-    return {
-      o: { baseUrl: "https://api.test", getToken: () => "jwt", fetchImpl, openBrowserImpl: (u: string) => void opened.push(u) },
-      requests,
-      opened,
-    };
-  }
-
-  test("buy_url present → opens it and notifies with the URL; only a GET /me was made", async () => {
-    const { o, requests, opened } = opts({ buy_url: BUY_URL });
-    const c = ctx();
-    await buyCredits(o, c.ctx);
-    expect(opened).toEqual([BUY_URL]);
-    expect(c.notes).toHaveLength(1);
-    expect(c.notes[0]!.m).toContain(BUY_URL);
-    expect(c.notes[0]!.t).toBe("info");
-    expect(requests).toEqual([{ url: "https://api.test/me", method: undefined }]);
-  });
-
-  test("buy_url absent (old server) → 'not available' notice, nothing opened", async () => {
-    const { o, opened } = opts({ user_id: "u1" });
-    const c = ctx();
-    await buyCredits(o, c.ctx);
-    expect(opened).toEqual([]);
-    expect(c.notes[0]!.m).toBe("Buying credits is not available on this server yet.");
-  });
-
-  test("HTTP 500 and a thrown fetch → friendly error, never throws", async () => {
-    const { o } = opts({}, 500);
-    const c = ctx();
-    await buyCredits(o, c.ctx);
-    expect(c.notes[0]!.t).toBe("error");
-    expect(c.notes[0]!.m).toBe("Freepi is having trouble right now (HTTP 500). Try again in a minute.");
-    const throwing = { baseUrl: "https://api.test", getToken: () => "jwt", fetchImpl: (async () => { throw new Error("offline"); }) as unknown as typeof fetch, openBrowserImpl: () => {} };
-    const c2 = ctx();
-    await buyCredits(throwing, c2.ctx);
-    expect(c2.notes[0]!.m).toBe("Couldn't reach Freepi — check your connection.");
-  });
-});
-
 describe("/tos (openTos)", () => {
   test("opens the terms URL and notifies with it; no fetch made", async () => {
     const requests: string[] = [];
@@ -410,42 +356,6 @@ describe("/privacy-policy (openPrivacyPolicy)", () => {
     expect(notes[0]?.msg).toBe(`Opening the Privacy Policy in your browser: ${PRIVACY_URL}`);
     expect(notes[0]?.type).toBe("info");
     expect(requests).toEqual([]);
-  });
-});
-
-describe("/usage (showUsage)", () => {
-  const STATS = {
-    user_id: "u1", handle: "octocat", tier: "young", cap_usd_today: 1.125, spent_usd_today: 0.195, remaining_usd_today: 0.93,
-    credit_usd: 3.75, credit_credits: 50000, allowance_credits: 15000, remaining_credits_today: 12400,
-    refill_at: "2026-10-15T00:00:00.000Z", lane: "standard", bonus_credits: 50000,
-    request_count_today: 3, prompt_tokens_today: 120, completion_tokens_today: 60,
-    lifetime: { spent_usd: 4.2, prompt_tokens: 900, completion_tokens: 400, request_count: 12 },
-  };
-  test("notifies credits left + refill, never dollars, from GET /me/stats", async () => {
-    const urls: string[] = [];
-    const fetchImpl = fakeFetch((url) => { urls.push(url); return Response.json(STATS); });
-    const { ctx, notes } = notifyCtx();
-    await showUsage({ baseUrl: "https://api.test", getToken: () => "jwt", fetchImpl }, ctx);
-    expect(urls).toEqual(["https://api.test/me/stats"]);
-    expect(notes).toHaveLength(1);
-    expect(notes[0]!.type).toBe("info");
-    expect(notes[0]!.msg.split("\n")).toEqual([
-      "account: @octocat",
-      "tier: young",
-      "12,400 / 15,000 credits left today · refills 8:00 PM ET",
-      "credit: 50,000 credits remaining",
-      "today tokens: 120 prompt / 60 completion",
-      "lifetime: 900 prompt / 400 completion tokens",
-      "buy more credits: /buy-credits",
-      "see details at freepi.ai/dashboard",
-    ]);
-    expect(notes[0]!.msg).not.toMatch(/\$/);
-  });
-  test("server error → one error notice, never throws", async () => {
-    const { ctx, notes } = notifyCtx();
-    await showUsage({ baseUrl: "https://api.test", getToken: () => "jwt", fetchImpl: fakeFetch(() => new Response("x", { status: 503 })) }, ctx);
-    expect(notes[0]!.type).toBe("error");
-    expect(notes[0]!.msg).toContain("503");
   });
 });
 

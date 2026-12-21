@@ -14,15 +14,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { fileURLToPath } from "node:url";
 import { HiveClassifyResponseSchema } from "@freepi/shared";
 import { BG_TOOL_NAMES } from "./bg-shell";
-import { BUY_TOOL_NAME } from "./buy-tool";
 import { SEND_MESSAGE_TOOL, SUBAGENT_TOOL } from "./subagents";
 import { DELEGATE_EXTERNAL_AGENT_TOOL } from "./external-agents";
 import { DOCS_TOOL_NAME } from "./docs-tool";
-import { FUSION_PLAN_TOOL } from "./fusion";
 import { TODO_TOOL_NAME } from "./todo-tool";
-import { USAGE_TOOL_NAME } from "./usage-tool";
 import { DOCS_LOOKUP_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from "./web-tools";
-import { STACK_TOOL_NAME } from "./stack-tool";
 import { SECRET_NAME_PATTERNS } from "./shell-sandbox";
 
 export type GuardDecision =
@@ -63,11 +59,10 @@ const SCAN_LIMIT = 20_000;
 const MCP_RESOURCE_TOOLS = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"];
 const PATH_TOOLS = ["read", "write", "edit", "grep", "find", "ls"];
 // ask_user never opens a dialog in a room: the tool itself returns the no-answer line there.
-const SAFE_TOOLS = [TODO_TOOL_NAME, USAGE_TOOL_NAME, DOCS_TOOL_NAME, ASK_USER_TOOL_NAME];
+const SAFE_TOOLS = [TODO_TOOL_NAME, DOCS_TOOL_NAME, ASK_USER_TOOL_NAME];
 const SAFE_READ_TOOLS = ["read", "grep", "find", "ls"];
 // web tools are not SAFE: a guest could spend the host's allowance and send session text out in a query.
-// freepi_stack is not SAFE either: report calls spend the host's premium credits ($0.10 each).
-const ALWAYS_ASK = ["codemode", "tool_search", "find_skill", FUSION_PLAN_TOOL, WEB_SEARCH_TOOL_NAME, DOCS_LOOKUP_TOOL_NAME, STACK_TOOL_NAME, ...BG_TOOL_NAMES];
+const ALWAYS_ASK = ["codemode", "tool_search", "find_skill", WEB_SEARCH_TOOL_NAME, DOCS_LOOKUP_TOOL_NAME, ...BG_TOOL_NAMES];
 const CLASSIFIED = ["bash", "write", "edit"] as const;
 
 // The same names the shell sandbox masks, case-insensitive: macOS and Windows volumes are.
@@ -363,7 +358,6 @@ export async function decideToolCall(event: GuardEvent, opts: GuardOptions): Pro
   if (!mcp && !opts.knownTools.includes(tool)) return deny("tool not permitted");
 
   // 3. Hard deny and containment.
-  if (tool === BUY_TOOL_NAME) return deny("purchases are never run for a guest");
   // A subagent runs its own tool calls outside this gate, so a guest prompt never starts one.
   if (tool === SUBAGENT_TOOL || tool === SEND_MESSAGE_TOOL || tool === DELEGATE_EXTERNAL_AGENT_TOOL) return deny("subagents are never started for a guest");
   const path = pathVerdict(tool, input, opts, home);

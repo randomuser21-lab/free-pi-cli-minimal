@@ -14,33 +14,15 @@ import {
   UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
 import { Spacer, visibleWidth } from "@earendil-works/pi-tui";
-import { BYO_PROVIDER_IDS, createAdsExtension, createTurnHeaderExtension, isByoProvider, isFreePiRequest } from "@freepi/pi-ads";
+import { createAdsExtension, createTurnHeaderExtension, isFreePiRequest } from "@freepi/pi-ads";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { adOptOutHeaders, buildProviderConfig, webSearchAdHeaders, completionsBaseUrl, DEFENSE_PROVIDER_NAME, HTTP_IDLE_TIMEOUT_MS, MODEL_ID, PRIVATE_PROVIDER_NAME, PROVIDER_NAME, SAFE_TOOLS, splitCatalogModels, type CatalogModel } from "./provider";
 import { startTimpE2eeProxy, type TimpE2eeProxyHandle, type TimpModelTarget } from "./timp-e2ee";
 import { TIMP_MAINNET_DEFAULTS } from "./timp-mainnet-defaults";
-import { createUsageToolExtension, USAGE_TOOL_NAME } from "./usage-tool";
-import { createStackToolExtension, STACK_TOOL_NAME } from "./stack-tool";
-import { createImageToolExtension, IMAGE_TOOL_NAME } from "./image-tool";
-import { CREATE_WEBSITE_TOOL_NAME, createSitesToolExtension, MANAGE_WEBSITES_TOOL_NAME } from "./sites-tool";
-import { createShareExtension, installShareHandler } from "./share";
-import { ARTIFACT_TOOL_NAME, createArtifactToolExtension } from "./artifact-tool";
 import { CHOICE_RULES, ASK_USER_TOOL_NAME, choiceEnabled, createChoiceToolExtension, type ChoiceArm } from "./choice-tool";
 import { getConfigPath } from "./paths";
-import { createVisionToolExtension, VISION_TOOL_NAME } from "./vision-tool";
-import { createScreenshotToolExtension, SCREENSHOT_TOOL_NAME } from "./screenshot-tool";
-import { createPreview3dToolExtension, PREVIEW_3D_TOOL_NAME } from "./render-3d";
-import { CHECK_3D_TOOL_NAME, createModel3dExtension } from "./model3d-tool";
-import { createMobileDeviceToolExtension, MOBILE_DEVICE_TOOL_NAME } from "./mobile-tool";
-import { defaultPasteCacheDir } from "./image-paste";
-import { createSvgToolExtension, SVG_TOOL_NAME } from "./svg-tool";
-import { createTweetToolExtension, TWEET_TOOL_NAME } from "./tweet-tool";
-import { createVideoToolExtension, fetchVideoCatalog, RESUME_VIDEO_TOOL_NAME, VIDEO_TOOL_NAME } from "./video-tool";
 import { createWebToolsExtension, DOCS_LOOKUP_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from "./web-tools";
-import { createBuyToolExtension, BUY_TOOL_NAME } from "./buy-tool";
-import { AGENT_DRIVE_TOOL_NAMES, createAgentDriveToolExtension } from "./agent-drive-tool";
-import { createDocsSectionExtension, createDocsToolExtension, DOCS_TOOL_NAME } from "./docs-tool";
 import { createTodoToolExtension, TODO_TOOL_NAME } from "./todo-tool";
 import { BG_TOOL_NAMES } from "./bg-shell";
 import { createToolAliasesExtension } from "./tool-aliases";
@@ -83,7 +65,6 @@ import { createSourceQuestionExtension } from "./source-question";
 import { createSecondTaskHintExtension } from "./second-task-hint";
 import { checkBigTurnInput, createFreePiCommandsExtension, createGuestLoginExtension, installImportHandler, installLoginHandler, installLogoutHandler } from "./commands";
 import { createCheckpointsExtension, type CheckpointsController } from "./checkpoints";
-import { createGoalModeBridge } from "./goal-mode";
 import { getToolModePath } from "./paths";
 import { installModelPicker, orderPicker, setPickerEntries } from "./model-picker";
 import { createHeaderExtension, FREE_LABEL, freeModelBase } from "./header";
@@ -95,8 +76,7 @@ import { resolveFreePiScope } from "./provider-lock";
 import { createBigTurnGuard, fetchPremiumBalance, type BigTurnGuard } from "./big-turn";
 import { createSavedCreditsGuard, fetchSavedCreditBalances, type SavedCreditsGuard } from "./saved-credits";
 import { readSpendBonusCredits, writeSpendBonusCredits } from "./cli-config";
-import { byoProviderLabel, byoScopedModels, byoSetup, createGuardedModelRuntime, noKeyBackend, postByoTurn, type ByoController, type KeyBackend } from "./byo";
-import { createFusionExtension, fetchHasPremium, premiumFromMe, FUSION_PICKER_ID, FUSION_PLAN_TOOL, resolveFusionIds } from "./fusion";
+import { createFreePiModelRuntime } from "./model-runtime";
 import {
   clearSavedDefaultModel,
   resetSavedGlmDefault,
@@ -108,11 +88,8 @@ import {
 } from "./default-model";
 import { createUltrafastExtension, ULTRAFAST_CATALOG_ID, ULTRAFAST_LEGACY_PICKER_ID, ULTRAFAST_PICKER_ID } from "./ultrafast";
 import { createHiveExtension } from "./hive";
-import { createHerdrExtension } from "./herdr";
-import { createRemoteExtension } from "./remote";
 import { createShellSandbox, type ShellSandbox } from "./shell-sandbox";
-import { installPiWording } from "./pi-wording";
-import { patchResumeLine, reportHerdrDisplayName } from "./resume-line";
+import { patchResumeLine } from "./resume-line";
 import { installSafeUrlOpen } from "./safe-url-open";
 import { installRetryErrorCollapse, installRetryFailedLine } from "./retry-failed-line";
 import { installTuiPerfGuards } from "./tui-perf";
@@ -129,7 +106,7 @@ import { normalizeOrigin } from "./credentials";
 import { createSessionAuth, type SessionAuth } from "./session-auth";
 import { installSessionResilience } from "./session-resilience";
 import { CLI_VERSION } from "./version";
-import type { ExperimentVariant, MeResponse, ToolVideoModel } from "@freepi/shared";
+import type { ExperimentVariant, MeResponse } from "@freepi/shared";
 
 export interface LaunchOptions {
   baseUrl: string;
@@ -145,8 +122,6 @@ export interface LaunchOptions {
   models?: CatalogModel[];
   /** Cost A/B arm from /client-version; absent = control. */
   costArm?: CostArm;
-  /** Server-chosen Fusion planner/executor ids (from /client-version). */
-  fusion?: { planner: string; executor: string };
   /** A newer free-pi-cli version, when /client-version reported one and the
    * self-update fell back to notifying. Renders the header's update banner —
    * free-pi's replacement for pi's own (suppressed) `pi update` banner. */
@@ -175,8 +150,8 @@ export interface LaunchOptions {
   /** True when this process is on a guest-trial JWT. */
   guest?: boolean;
   /**
-   * The GET /me body startup already fetched, for `jwt`, at `at` (ms). The TUI's first meter render and first Fusion premium
-   * check reuse it once, while it is fresh and the account is unchanged, instead of asking /me again (#1912).
+   * The GET /me body startup already fetched, for `jwt`, at `at` (ms). The TUI's first meter render
+   * reuses it once, while it is fresh and the account is unchanged, instead of asking /me again (#1912).
    */
   startupMe?: { me: object; jwt: string; at: number };
   credentialsPath?: string;
@@ -203,20 +178,12 @@ export interface LaunchOptions {
   sessionAuth?: SessionAuth;
   /** Sticky guest-handoff variant. Missing = control. */
   guestHandoffVariant?: ExperimentVariant;
-  /** /connect and /disconnect. launchPi creates it; it is attached to the TUI once that exists. */
-  byo?: ByoController;
   /** Premium big-turn warning (big-turn.ts). */
   bigTurn?: BigTurnGuard;
   /** Ask-before-spending-saved-credits gate (saved-credits.ts). */
   savedCredits?: SavedCreditsGuard;
   /** True while the model list is the saved one (startup check failed); read on every check. */
   listIsSaved?: () => boolean;
-  /** FREEPI_BYO=1: register /connect and /disconnect. */
-  byoCommands?: boolean;
-  /** Where BYO keys live (launchPi picks it). Subagent sessions read keys from the same place. */
-  keyBackend?: KeyBackend;
-  /** BYO providers with a key stored by /connect at launch. A saved default on one of them is kept. */
-  byoConnected?: readonly string[];
   /** `--import`: the handoff from another agent's session, sent as the first message of the new session. */
   initialMessage?: string;
   /** Server's choice-prompts A/B arm (from /me). Absent = control. */
@@ -225,11 +192,6 @@ export interface LaunchOptions {
   tty?: { stdin: boolean; stdout: boolean };
   /** Test seam: the CLI config file read for the `choicePrompts:false` off-switch. */
   choiceConfigPath?: string;
-  /** The video model catalog from launchPi's startup probes of GET /tools/video/enabled + /models:
-   *  a non-empty list registers create_video, empty/undefined means the tools stay unregistered. */
-  videoModels?: ToolVideoModel[];
-  /** Optional prefetched video catalog promise started by run.ts before the resume prompt. */
-  videoModelsPromise?: Promise<ToolVideoModel[]>;
   /** First run with no source yet: ask "How did you find free-pi?" once, after the first answer. */
   askSource?: boolean;
   showSecondTaskHint?: boolean;
@@ -262,10 +224,10 @@ function catalogModelsFor(opts: LaunchOptions): CatalogModel[] {
   return [{ id, name: id }];
 }
 
-/** The opt-in Defense group: registered under a second provider; pickerScopeFor lists it right under Fusion. */
+/** The opt-in Defense group: registered under a second provider; pickerScopeFor lists it right under the main models. */
 /**
  * Picker name for a model id, from the same two catalogs the picker lists (main and Defense). With `provider`, only free-pi's own
- * providers have a picker name: the same id on another provider (a BYO OpenRouter model) is not the free-pi model and is never "free".
+ * providers have a picker name: the same id on another provider (e.g. an OpenRouter model) is not the free-pi model and is never "free".
  */
 export function pickerModelName(opts: LaunchOptions, id: string | undefined, provider?: string): string | undefined {
   if (provider !== undefined && provider !== PROVIDER_NAME && provider !== DEFENSE_PROVIDER_NAME && provider !== PRIVATE_PROVIDER_NAME) return undefined;
@@ -275,17 +237,15 @@ export function pickerModelName(opts: LaunchOptions, id: string | undefined, pro
   return [...catalogModelsFor(opts), ...defenseModelsFor(opts), ...privateModelsFor(opts)].find((m) => m.id === id)?.name;
 }
 
-/** Header title for the active model: its picker name, or for a model on the user's key `<id> · your <Provider> key`. */
+/** Header title for the active model: its picker name. */
 export function headerModelName(opts: LaunchOptions, model: { provider?: string; id?: string } | undefined): string | undefined {
   if (!model?.id) return undefined;
-  if (isByoProvider(model.provider)) return `${model.id} · your ${byoProviderLabel(model.provider)} key`;
   return pickerModelName(opts, model.id, model.provider);
 }
 
-/** Footer tag for the active model: "🔥 <name> · free" on a free free-pi model, "🔒 <name> · private TEE" on TIMP-E2EE-v1, "your <Provider> key" on a BYO model. */
+/** Footer tag for the active model: "🔥 <name> · free" on a free free-pi model, "🔒 <name> · private TEE" on TIMP-E2EE-v1. */
 export function footerTag(opts: LaunchOptions, model: { provider?: string; id?: string } | undefined): string | undefined {
   // Not "no ads": a turn that also uses a free-pi tool shows an ad.
-  if (isByoProvider(model?.provider)) return `your ${byoProviderLabel(model!.provider)} key`;
   if (model?.provider === PRIVATE_PROVIDER_NAME) {
     const label = pickerModelName(opts, model.id, model.provider) ?? model.id ?? "private";
     return `🔒 ${label.replace(/^🔒\s*/, "")} · private TEE`;
@@ -408,27 +368,10 @@ export function compactFreeModels(opts: LaunchOptions): Array<{ provider: string
 export const ALLOWED_TOOL_NAMES: readonly string[] = [
   ...SAFE_TOOLS,
   ...BG_TOOL_NAMES,
-  USAGE_TOOL_NAME,
-  BUY_TOOL_NAME,
-  DOCS_TOOL_NAME,
-  STACK_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME,
   DOCS_LOOKUP_TOOL_NAME,
   SKILL_TOOL_NAME,
-  IMAGE_TOOL_NAME,
-  VISION_TOOL_NAME,
-  SCREENSHOT_TOOL_NAME,
-  PREVIEW_3D_TOOL_NAME,
-  CHECK_3D_TOOL_NAME,
-  MOBILE_DEVICE_TOOL_NAME,
-  SVG_TOOL_NAME,
-  TWEET_TOOL_NAME,
-  ARTIFACT_TOOL_NAME,
-  CREATE_WEBSITE_TOOL_NAME,
-  MANAGE_WEBSITES_TOOL_NAME,
-  ...AGENT_DRIVE_TOOL_NAMES,
   TODO_TOOL_NAME,
-  FUSION_PLAN_TOOL,
   SUBAGENT_TOOL,
   SEND_MESSAGE_TOOL,
   DELEGATE_EXTERNAL_AGENT_TOOL,
@@ -441,29 +384,10 @@ export const FREE_PI_SERVER_TOOLS: readonly string[] = [
   WEB_SEARCH_TOOL_NAME,
   DOCS_LOOKUP_TOOL_NAME,
   SKILL_TOOL_NAME,
-  IMAGE_TOOL_NAME,
-  VISION_TOOL_NAME,
-  SCREENSHOT_TOOL_NAME,
-  PREVIEW_3D_TOOL_NAME,
-  MOBILE_DEVICE_TOOL_NAME,
-  SVG_TOOL_NAME,
-  // create_artifact is local-only since 2026-11-24, but stays: by owner rule (2026-11-17) our tools mean ads on a BYO turn.
-  ARTIFACT_TOOL_NAME,
-  CREATE_WEBSITE_TOOL_NAME,
-  MANAGE_WEBSITES_TOOL_NAME,
-  FUSION_PLAN_TOOL,
   SUBAGENT_TOOL,
   SEND_MESSAGE_TOOL,
   SUBMIT_PLAN_TOOL,
-  // These call free-pi's own API too.
-  ...AGENT_DRIVE_TOOL_NAMES,
-  USAGE_TOOL_NAME,
-  BUY_TOOL_NAME,
-  STACK_TOOL_NAME,
   ASK_USER_TOOL_NAME,
-  VIDEO_TOOL_NAME,
-  RESUME_VIDEO_TOOL_NAME,
-  TWEET_TOOL_NAME,
 ];
 
 /**
@@ -531,7 +455,7 @@ export function buildSettingsManager(
   const defense = defenseModelsFor(opts);
   const priv = privateModelsFor(opts);
   const known = new Map<string, Set<string>>([
-    [PROVIDER_NAME, new Set([...models.map((m) => m.id), FUSION_PICKER_ID, ...(models.some((m) => m.id === ULTRAFAST_CATALOG_ID) ? [ULTRAFAST_PICKER_ID] : [])])],
+    [PROVIDER_NAME, new Set([...models.map((m) => m.id), ...(models.some((m) => m.id === ULTRAFAST_CATALOG_ID) ? [ULTRAFAST_PICKER_ID] : [])])],
     [DEFENSE_PROVIDER_NAME, new Set(defense.map((m) => m.id))],
     [PRIVATE_PROVIDER_NAME, new Set(priv.map((m) => m.id))],
   ]);
@@ -540,13 +464,11 @@ export function buildSettingsManager(
     [DEFENSE_PROVIDER_NAME, new Set(defense.filter((m) => m.unavailable).map((m) => m.id))],
     [PRIVATE_PROVIDER_NAME, new Set(priv.filter((m) => m.unavailable).map((m) => m.id))],
   ]);
-  // A saved default on the user's own key is kept while that key is connected (pi checks the model itself when it starts).
-  const byoDefault = saved && isByoProvider(saved.provider) && opts.byoConnected?.includes(saved.provider);
   const isUnavailable = saved ? unavailable.get(saved.provider)?.has(saved.model) === true : false;
-  const start = saved && !isUnavailable && (known.get(saved.provider)?.has(saved.model) || byoDefault) ? saved : undefined;
+  const start = saved && !isUnavailable && known.get(saved.provider)?.has(saved.model) ? saved : undefined;
   const fallbackModelId = (models.find((m) => !m.unavailable) ?? models[0])!.id;
   if (saved && !start) {
-    if ((opts.models && opts.models.length > 0) || isByoProvider(saved.provider)) {
+    if (opts.models && opts.models.length > 0) {
       clearSavedDefaultModel(opts.agentDir);
     }
     onUnavailableSavedModel?.(saved, fallbackModelId);
@@ -650,7 +572,7 @@ export function buildRuntimeOptions(
     }
     pi.on("before_provider_headers", (event) => {
       // The JWT goes only to free-pi's own API: true only for a request whose provider is free-pi's AND whose endpoint is free-pi's
-      // API base (guardModelRuntime in byo.ts, per request). Any other provider keeps the credentials pi gave it.
+      // API base (model-runtime.ts guard, per request). Any other provider keeps the credentials pi gave it.
       if (!isFreePiRequest()) return;
       event.headers.Authorization = `Bearer ${auth.getJwt()}`;
     });
@@ -691,35 +613,10 @@ export function buildRuntimeOptions(
     adContext: opts.adContext,
     // A turn on the user's own key shows no ads, unless it also uses something free-pi serves (subagents, server tools).
     freePiTools: FREE_PI_SERVER_TOOLS,
-    onByoTurn: (provider) => void postByoTurn({ baseUrl: opts.baseUrl, getToken: () => auth.getJwt(), provider }),
     onMe: (me) => {
       updateAllowanceCache(me);
     },
   });
-
-  // Read-only "what's my usage" tool. Outside packages/pi-ads on
-  // purpose — see usage-tool.ts's header comment.
-  const usageToolExtension: InlineExtension = createUsageToolExtension({
-    baseUrl: opts.baseUrl,
-    getToken: () => auth.getJwt(),
-  });
-
-  // Opens the server's buy-credits page. Outside packages/pi-ads on
-  // the same grounds as the usage tool — see buy-tool.ts's header
-  // comment.
-  const buyToolExtension: InlineExtension = createBuyToolExtension({
-    baseUrl: opts.baseUrl,
-    getToken: () => auth.getJwt(),
-  });
-
-  // U2 (2026-09-03): read-only "about free-pi" docs tool. Outside
-  // packages/pi-ads on the same grounds as the usage/buy tools —
-  // see docs-tool.ts's header comment.
-  const docsToolExtension: InlineExtension = createDocsToolExtension();
-
-  // #1928: swaps pi's <docs> prompt section (its docs/mcp.md teaches `pi mcp
-  // login`) for the free-pi one above.
-  const docsSectionExtension: InlineExtension = createDocsSectionExtension();
 
   // web_search + docs_lookup: server-executed, metered against the daily allowance.
   const webToolsExtension: InlineExtension = createWebToolsExtension({
@@ -727,65 +624,6 @@ export function buildRuntimeOptions(
     getToken: () => auth.getJwt(),
     webSearchHeaders: webSearchAdHeaders(opts.adContext),
   });
-
-  // generate_image: server-generated, saved under <cwd>/images/, metered like web tools.
-  const imageToolExtension: InlineExtension = createImageToolExtension({
-    baseUrl: opts.baseUrl,
-    getToken: () => auth.getJwt(),
-  });
-
-  // create_artifact: saves a self-contained HTML page into artifacts/ in the project folder and rebuilds
-  // artifacts/index.html. Purely local — nothing is uploaded, no free-pi server involved.
-  const artifactToolExtension: InlineExtension = createArtifactToolExtension();
-
-  // create_website + manage_websites: publish and manage the user's FreePi Sites through the server's
-  // /sites routes. One extension registers both tools.
-  const sitesToolExtension: InlineExtension = createSitesToolExtension({
-    baseUrl: opts.baseUrl,
-    getToken: () => auth.getJwt(),
-  });
-
-  // agent_drive_save/_get/_list: the user's free encrypted Agent Drive. The account is made on first use through
-  // POST /me/agent-drive; the drive key is generated and kept on this computer only. Signed-in users are asked once at
-  // startup; a tool never creates the drive without a yes.
-  const agentDriveToolExtension: InlineExtension = createAgentDriveToolExtension({
-    isGuest: () => auth.isGuest(),
-    baseUrl: opts.baseUrl,
-    getToken: () => auth.getJwt(),
-    agentDir: opts.agentDir,
-  });
-
-  // look_at_image: sends one project image (or pasted clipboard image) to a server-side vision model; the answer comes back as text.
-  const visionToolExtension: InlineExtension = createVisionToolExtension({
-    baseUrl: opts.baseUrl,
-    getToken: () => auth.getJwt(),
-    allowedRoots: [defaultPasteCacheDir(opts.agentDir)],
-  });
-
-  // image_to_svg: deferred tool (behind tool_search) that vectorizes a project image via POST /tools/svg.
-  const svgToolExtension: InlineExtension = createSvgToolExtension({
-    baseUrl: opts.baseUrl,
-    getToken: () => auth.getJwt(),
-  });
-
-  // draft_tweet: deferred tool (behind tool_search) that drafts & ranks human-voice tweets via POST /tools/tweet.
-  const tweetToolExtension: InlineExtension = createTweetToolExtension({
-    baseUrl: opts.baseUrl,
-    getToken: () => auth.getJwt(),
-  });
-
-  // freepi_stack: the six GEO tools through POST /tools/stack; reports cost $0.10 of premium credits, tracking is free.
-  const stackToolExtension: InlineExtension = createStackToolExtension({
-    baseUrl: opts.baseUrl,
-    getToken: () => auth.getJwt(),
-  });
-
-  // create_video + resume_video: premium-credit video render and its re-attach. Registered only when
-  // launchPi's startup probes returned a usable model catalog — no tool, no prompt text otherwise.
-  const videoToolExtension: InlineExtension | undefined =
-    opts.videoModels !== undefined && opts.videoModels.length > 0
-      ? createVideoToolExtension({ baseUrl: opts.baseUrl, getToken: () => auth.getJwt(), models: opts.videoModels, background: true })
-      : undefined;
 
   // 2026-09-01: one readable, server-owned line when a turn is rejected
   // (read from turn_end's error envelope). See error-notice.ts.
@@ -909,7 +747,6 @@ export function buildRuntimeOptions(
   const allowedTools: readonly string[] = [
     ...ALLOWED_TOOL_NAMES,
     ...(choiceOn ? [ASK_USER_TOOL_NAME] : []),
-    ...(videoToolExtension ? [VIDEO_TOOL_NAME, RESUME_VIDEO_TOOL_NAME] : []),
   ];
 
   // Defense-in-depth block + report for any tool outside
@@ -922,8 +759,6 @@ export function buildRuntimeOptions(
   });
 
   let checkpointsController: CheckpointsController | undefined;
-  const goalBridge = createGoalModeBridge();
-
   const externalAgentsExtension = createExternalAgentsExtension({
     agentDir: opts.agentDir,
     getToken: () => auth.getJwt(),
@@ -936,8 +771,6 @@ export function buildRuntimeOptions(
     ...loginOptions(opts, auth, onLogin),
     // /gift exists only when the server's /me called this account an owner account at startup (the server still checks every call).
     gift: (opts.startupMe?.me as MeResponse | undefined)?.owner_unlimited === true,
-    byo: opts.byo,
-    byoCommands: opts.byoCommands,
     bigTurn: opts.bigTurn,
     deferSkillBigTurn: true,
     freeModels: () => freeCatalogModels(opts).filter((m) => !m.unavailable),
@@ -945,14 +778,7 @@ export function buildRuntimeOptions(
     updateLatest: opts.updateLatest,
     serverWhatsNew: opts.serverWhatsNew,
     getTimpProofs: opts.timpProxy ? () => opts.timpProxy!.getVerifiedProofs() : undefined,
-    goal: {
-      bridge: goalBridge,
-      captureCheckpoint: (cwd, sid) =>
-        checkpointsController ? checkpointsController.captureNow(cwd, sid) : Promise.resolve({ ok: false, reason: "unavailable" }),
-      getCheckpoints: () => checkpointsController?.list() ?? [],
-    },
     refreshExternalAgents: externalAgentsExtension.syncTools,
-    getSessionDir: (dir) => getSessionDir(dir, opts.agentDir),
     isProjectTrusted: (dir) =>
       projectTrustForCwd(dir, { cwd: process.cwd(), trusted: opts.projectTrusted === true }, opts.agentDir),
   });
@@ -996,22 +822,12 @@ export function buildRuntimeOptions(
   // Hive mode. /hive shares the session in a web room; its
   // tool_call gate is inert until a guest prompt has been accepted.
   const hiveRoom = { open: false };
-  const remoteState = { remoteTurn: false, attached: false };
   const hiveExtension: InlineExtension = createHiveExtension({
     baseUrl: opts.baseUrl,
     getToken: () => auth.getJwt(),
     knownTools: allowedTools,
     sandbox: shellSandbox,
     roomState: hiveRoom,
-    isRemoteAttached: () => remoteState.attached,
-  });
-  const remoteExtension: InlineExtension = createRemoteExtension({
-    baseUrl: opts.baseUrl,
-    getToken: async () => auth.getJwt(),
-    sessionId,
-    state: remoteState,
-    isHiveOpen: () => hiveRoom.open,
-    isGuest: () => auth.isGuest(),
   });
   const choiceExtension: InlineExtension | undefined = choiceOn
     ? createChoiceToolExtension({
@@ -1020,7 +836,7 @@ export function buildRuntimeOptions(
         sessionId,
         arm: () => opts.choiceArm ?? null,
         headless: !(tty.stdin && tty.stdout),
-        isRoomOpen: () => hiveRoom.open || remoteState.remoteTurn,
+        isRoomOpen: () => hiveRoom.open,
       })
     : undefined;
 
@@ -1029,7 +845,6 @@ export function buildRuntimeOptions(
   const subagentsExtension: InlineExtension = createSubagentsExtension({
     sessionId,
     agentDir: opts.agentDir,
-    fusionIds: resolveFusionIds(models.map((m) => m.id), opts.fusion),
     hasCredit: () => {
       const c = getAllowanceCache();
       if ((c?.boughtCredits ?? 0) > 0 || c?.ownerUnlimited === true) return true;
@@ -1047,9 +862,8 @@ export function buildRuntimeOptions(
     subscribe: onAllowanceChange,
     // The same key store, origin guard and free-pi binding as the lead, never pi's default auth.json runtime.
     createModelRuntime: () =>
-      createGuardedModelRuntime({
+      createFreePiModelRuntime({
         agentDir: opts.agentDir,
-        backend: opts.keyBackend ?? noKeyBackend(),
         freePi: freePiEndpoint(opts),
         secretShield: opts.secretShield,
       }),
@@ -1084,34 +898,9 @@ export function buildRuntimeOptions(
     ...(models.some((m) => m.id === ULTRAFAST_CATALOG_ID)
       ? [createUltrafastExtension(models.find((m) => m.id === ULTRAFAST_CATALOG_ID))]
       : []),
-    createFusionExtension(models[0]!.id, resolveFusionIds(models.map((m) => m.id), opts.fusion), (() => {
-      const startupMe = startupMeOnce();
-      return () => {
-        const me = startupMe();
-        return me ? Promise.resolve(premiumFromMe(me)) : fetchHasPremium({ baseUrl: opts.baseUrl, getToken: () => auth.getJwt() });
-      };
-    })()),
     adsExtension,
-    usageToolExtension,
-    buyToolExtension,
-    docsToolExtension,
-    docsSectionExtension,
     webToolsExtension,
-    imageToolExtension,
-    artifactToolExtension,
-    sitesToolExtension,
-    createShareExtension({ apiBase: opts.baseUrl, getToken: () => auth.getJwt(), agentDir: opts.agentDir }),
-    agentDriveToolExtension,
-    visionToolExtension,
-    createScreenshotToolExtension(),
-    createPreview3dToolExtension(),
-    createModel3dExtension(),
-    createMobileDeviceToolExtension(),
-    svgToolExtension,
-    tweetToolExtension,
-    stackToolExtension,
     ...(choiceExtension ? [choiceExtension] : []),
-    ...(videoToolExtension ? [videoToolExtension] : []),
     errorNoticeExtension,
     createReasoningStallExtension(),
     createUpgradeNoticeExtension({ baseUrl: opts.baseUrl }),
@@ -1146,8 +935,6 @@ export function buildRuntimeOptions(
     ...(opts.autoCompactOnPromptCap ? [createAutoCompactOnPromptCapExtension({ state: opts.autoCompactOnPromptCap })] : []),
     createLoopGuardExtension({
       terminal: tty.stdin && tty.stdout,
-      shouldResetOnInput: (event) => !goalBridge.consumeAutonomousInput(event),
-      onTrip: (trip) => goalBridge.onLoopGuardTrip(trip),
     }),
     headerExtension,
     createYearRecapExtension({
@@ -1164,15 +951,13 @@ export function buildRuntimeOptions(
     subagentsExtension,
     externalAgentsExtension,
     hiveExtension, // always loaded: it restores saved taint and gates tools; only /hive itself needs FREEPI_HIVE=1
-    createHerdrExtension(), // no-op outside a Herdr pane; FREEPI_HERDR=0 or {"herdr":false} turns it off
-    remoteExtension,
     // Before the guest sign-in: pi awaits agent_end handlers in order, so the sign-in carries the answer.
     ...(opts.askSource ? [createSourceQuestionExtension({ agentDir: opts.agentDir, baseUrl: opts.baseUrl, getToken: () => auth.getJwt() }) as InlineExtension] : []),
     ...(guestLoginExtension ? [guestLoginExtension] : []),
     createSecondTaskHintExtension({ agentDir: opts.agentDir, enabled: Boolean(opts.showSecondTaskHint) }) as InlineExtension,
     ...(opts.guest ? [createGuestNotesExtension({ isGuest: () => auth.isGuest() }) as InlineExtension] : []),
     createSecretShieldExtension(opts.secretShield),
-    // Last: its tool_call handler runs only for calls no guard above refused (a BYO run becomes an ad run there).
+    // Last: its tool_call handler runs only for calls no guard above refused (a run using a free-pi tool becomes an ad run there).
     adsExtension.toolGate,
   ];
 
@@ -1201,7 +986,7 @@ export function buildRuntimeOptions(
       appendSystemPromptOverride: (base) => [...base, choiceOn ? `${agentRulesFor(opts.costArm)}\n${CHOICE_RULES}` : agentRulesFor(opts.costArm), ...(shellLine ? [shellLine] : [])],
     },
     extensionNames: extensionFactories.map((e) => (e as { name: string }).name),
-    tools: [...SDK_TOOLS, ...(choiceOn ? [ASK_USER_TOOL_NAME] : []), ...(videoToolExtension ? [VIDEO_TOOL_NAME, RESUME_VIDEO_TOOL_NAME] : [])],
+    tools: [...SDK_TOOLS, ...(choiceOn ? [ASK_USER_TOOL_NAME] : [])],
   };
 }
 
@@ -1286,11 +1071,9 @@ process.env.PI_TELEMETRY = "0";
 // prints "To resume this session: pi --session <id>" straight to stdout and
 // then exits the process. See resume-line.ts.
 patchResumeLine(process.stdout);
-patchResumeLine(process.stderr);
-reportHerdrDisplayName();
 
 /**
- * The picker scope: the free models first, then every other model (Fusion and Defense included) alphabetical by id.
+ * The picker scope: the free models first, then every other model (Defense included) alphabetical by id.
  * In scoped mode pi's model selector shows the scope in the order given (it only sorts the
  * unscoped "all" list), so order here is the displayed order.
  */
@@ -1312,7 +1095,7 @@ export function pickerRows(opts: LaunchOptions) {
   }));
 }
 
-export function pickerScopeFor(modelRuntime: Parameters<typeof resolveFreePiScope>[0], opts: LaunchOptions, byoModels: ReturnType<typeof resolveFreePiScope> = []) {
+export function pickerScopeFor(modelRuntime: Parameters<typeof resolveFreePiScope>[0], opts: LaunchOptions) {
   const main = resolveFreePiScope(modelRuntime, PROVIDER_NAME, catalogModelsFor(opts).map((m) => m.id));
   const defense = resolveFreePiScope(modelRuntime, DEFENSE_PROVIDER_NAME, defenseModelsFor(opts).map((m) => m.id));
   const priv = resolveFreePiScope(modelRuntime, PRIVATE_PROVIDER_NAME, privateModelsFor(opts).map((m) => m.id));
@@ -1327,13 +1110,13 @@ export function pickerScopeFor(modelRuntime: Parameters<typeof resolveFreePiScop
   if (rows.some((r) => r.access)) {
     const entry = new Map(rows.map((r) => [`${r.provider}\0${r.id}`, r]));
     const own = orderPicker(all, (s) => entry.get(`${(s.model as { provider: string }).provider}\0${idOf(s)}`) ?? { id: idOf(s), display_name: nameOf(s) }, opts.model);
-    return [...own, ...(all.length > 0 ? byoModels : [])];
+    return [...own];
   }
   const free = all.filter((s) => nameOf(s).includes(FREE_LABEL)).sort((a, b) => (serverOrder.get(idOf(a)) ?? 0) - (serverOrder.get(idOf(b)) ?? 0));
   const others = all.filter((s) => !free.includes(s)).sort((a, b) => idOf(a).localeCompare(idOf(b)));
   // Credit tiers do not reorder the picker: a premium model keeps its marker in the label but sorts alphabetically with the rest.
-  // Models on the user's own key (/connect) come last; with no free-pi scope (FREEPI_KEEP_ENV_PROVIDERS) pi shows everything anyway.
-  return [...free, ...others, ...(all.length > 0 ? byoModels : [])];
+  // With no free-pi scope (FREEPI_KEEP_ENV_PROVIDERS) pi shows everything anyway.
+  return [...free, ...others];
 }
 
 /** pi sends `initialMessage` as the first user prompt (a normal turn) once the TUI is up. */
@@ -1357,7 +1140,6 @@ export interface InstallPiPatchesOptions {
   };
   onLogin: (token: string) => void;
   getCredentialIssuer: () => string | undefined;
-  byo?: ByoController;
   bigTurn?: BigTurnGuard;
   openUrl?: (url: string) => unknown;
   bottomPin?: boolean;
@@ -1503,7 +1285,6 @@ export function installModelAndThinkingPersistence(
 
 export function installPiPatches(mode: object, p: InstallPiPatchesOptions): { modelAllowanceInstalled: boolean } {
   const { opts, auth, cwd, runtime } = p;
-  p.byo?.attach(mode as never);
   installModelAndThinkingPersistence(mode, runtime as { session?: object }, opts.agentDir);
   p.bigTurn?.attach(mode as never);
   installBugHandler(mode, { baseUrl: opts.baseUrl, getToken: () => auth.getJwt() });
@@ -1540,14 +1321,10 @@ export function installPiPatches(mode: object, p: InstallPiPatchesOptions): { mo
           ? Boolean(model.reasoning)
           : undefined;
     const thinkingLevel = session?.thinkingLevel;
-    // A model on the user's key is never "free": it shows the model id and whose key it is.
-    if (isByoProvider(model?.provider)) {
-      return { name: model?.id, tag: footerTag(opts, model), thinkingLevel, supportsThinking };
-    }
     const name = pickerModelName(opts, model?.id, model?.provider) ?? model?.name ?? model?.id;
     return { name, free: freeModelBase(name) !== undefined, thinkingLevel, supportsThinking };
   });
-  // Only free-pi's own models get the "✓ Model set to <name>" wording; a BYO pick keeps its own notice (byo.ts).
+  // Free-pi's own models get the "✓ Model set to <name>" wording.
   installModelStatus(
     mode,
     (id) => pickerModelName(opts, id, runtime.session?.model?.provider),
@@ -1577,23 +1354,7 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
   const cwd = process.cwd();
   const sessionDir = getSessionDir(cwd, opts.agentDir);
   const auth = opts.sessionAuth ?? createSessionAuth({ jwt: opts.jwt, guest: Boolean(opts.guest) });
-  // create_video and resume_video register only when the server enables video for this signed-in
-  // account (feature flag + FAL key; a guest is always off) AND the model catalog comes back.
-  // Start (or reuse run.ts's prefetch) at the very top of launchPi so it overlaps with session
-  // loading, BYO keychain checks, TIMP proxy startup, and project trust.
-  const videoModels = opts.guest
-    ? Promise.resolve([])
-    : (opts.videoModelsPromise ?? fetchVideoCatalog({ baseUrl: opts.baseUrl, getToken: () => auth.getJwt() }));
-  // Hidden unless FREEPI_BYO=1: no /connect, no key storage (see byoSetup).
-  const { enabled: byoOn, keyBackend, controller: byo } = byoSetup(opts.agentDir);
-  const [sm, byoConnected] = await Promise.all([
-    createSessionManager(cwd, sessionDir, opts.session),
-    byoOn
-      ? Promise.all(BYO_PROVIDER_IDS.map(async (id) => ((await keyBackend.has(id).catch(() => false)) ? id : undefined))).then((ids) =>
-          ids.filter((id): id is (typeof BYO_PROVIDER_IDS)[number] => id !== undefined),
-        )
-      : Promise.resolve([] as (typeof BYO_PROVIDER_IDS)[number][]),
-  ]);
+  const sm = await createSessionManager(cwd, sessionDir, opts.session);
   const bigTurn = createBigTurnGuard({
     providerName: PROVIDER_NAME,
     models: () => opts.models ?? [],
@@ -1609,7 +1370,7 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
     readMode: () => (readSpendBonusCredits(configPath) ? "auto" : "ask"),
     setAuto: (auto) => writeSpendBonusCredits(configPath, auto),
   });
-  const launchOpts: LaunchOptions = { ...opts, sessionAuth: auth, byo, byoCommands: byoOn, keyBackend, byoConnected, bigTurn, savedCredits };
+  const launchOpts: LaunchOptions = { ...opts, sessionAuth: auth, bigTurn, savedCredits };
   let credentialIssuer = opts.credentialIssuer;
   const onLogin = (token: string) => {
     credentialIssuer = normalizeOrigin(opts.baseUrl);
@@ -1634,7 +1395,7 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
       : undefined;
   launchOpts.timpProxy = timpProxy;
   const projectTrusted = await decideProjectTrustInteractive(cwd, opts.agentDir);
-  const { resourceLoaderOptions, tools } = buildRuntimeOptions({ ...launchOpts, projectTrusted, videoModels: await videoModels }, sessionId, onLogin);
+  const { resourceLoaderOptions, tools } = buildRuntimeOptions({ ...launchOpts, projectTrusted }, sessionId, onLogin);
   const launchTrust = { cwd, trusted: projectTrusted };
 
   const createRuntime: CreateAgentSessionRuntimeFactory = async ({
@@ -1642,11 +1403,9 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
     sessionManager,
     sessionStartEvent,
   }) => {
-    // BYO keys live in the OS keychain (not auth.json) and are sent only to the provider's official origin; free-pi's JWT only to
-    // free-pi's API base. See byo.ts guardModelRuntime.
-    const modelRuntime = await createGuardedModelRuntime({
+    // free-pi's JWT goes only to free-pi's API base (see model-runtime.ts guard).
+    const modelRuntime = await createFreePiModelRuntime({
       agentDir: opts.agentDir,
-      backend: keyBackend,
       freePi: freePiEndpoint(opts),
       secretShield: opts.secretShield,
     });
@@ -1664,7 +1423,7 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
     seedModelHealthCache(opts.models ?? []);
     setPickerEntries(pickerRows(opts), { usingCachedList: opts.listIsSaved });
     installModelPicker();
-    const scopedModels = pickerScopeFor(services.modelRuntime, opts, (await byoScopedModels(services.modelRuntime as never, opts.agentDir)) as never);
+    const scopedModels = pickerScopeFor(services.modelRuntime, opts);
     return {
       ...(await createAgentSessionFromServices({
         services,
@@ -1695,7 +1454,6 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
     runtime: runtime as { session?: { model?: { id?: string; name?: string; provider?: string } } },
     onLogin,
     getCredentialIssuer: () => credentialIssuer,
-    byo,
     bigTurn,
     bottomPin: pinBottom,
   });

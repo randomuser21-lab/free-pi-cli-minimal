@@ -193,10 +193,6 @@ function row(state: "running" | "done" | "error", verb: string, what: string, no
   return { text: `${glyph} ${verb}${rest}`, error: state === "error", parts: { glyph, verb, rest, state } };
 }
 
-/** Only these tools print a link the user must act on; any other tool's URLs (a curl's JSON, say) stay inside the compact row. */
-const LINK_TOOLS = new Set(["create_website", "free_pi_buy_credits"]);
-export const showsLinks = (name: string, out: string): boolean => LINK_TOOLS.has(name) && /https?:\/\//.test(out);
-
 const SPONSORED_LINK_RE = /^https:\/\/(?:index\.trygravity\.com|api\.freepi\.ai\/r\/s)\/[^\x00-\x1f\x7f-\x9f\s]+$/;
 function sponsoredDetail(details: unknown): { title: string; url: string } | null {
   const sp = (details as { sponsored?: { title?: unknown; url?: unknown } } | undefined)?.sponsored;
@@ -224,12 +220,6 @@ export function toolLines(i: ToolLineInput): ToolRow[] {
     return [row("error", verb, what, code ? `exit ${code}` : "failed"), ...(first ? [{ text: `  ${oneLine(first, 100)}`, error: true }] : [])];
   }
   const done = [row("done", verb, what, doneNote(i.name, i.args, i.result, i.durationMs))];
-  // A link or instruction the user has to act on (a checkout URL) is never compacted away; URL lines are shown whole.
-  const out = outputText(i.result);
-  if (showsLinks(i.name, out)) {
-    const urlRows = out.split("\n").filter((l) => /https?:\/\//.test(l)).slice(0, 3);
-    return [...done, ...urlRows.map((l) => ({ text: `  ${l.trim()}`, error: false, raw: true }))];
-  }
   if (i.name === "web_search" || i.name === "docs_lookup") {
     // What the call cost stays visible even collapsed; the noun matches the expanded renderResult line.
     const cost = chargeLine(i.name, i.result.details);
@@ -407,26 +397,14 @@ export function registerToolView(pi: ExtensionAPI, modePath: string): { getMode(
           return empty;
         }
         // A charged call stays too: folding it away would hide what the turn cost (#2042).
-        const isMediaCardTool =
-          (toolName === "generate_image" ||
-            toolName === "look_at_image" ||
-            toolName === "capture_screenshot" ||
-            toolName === "preview_3d_model" ||
-            toolName === "mobile_device" ||
-            toolName === "create_video" ||
-            toolName === "resume_video" ||
-            toolName === "subagent") &&
-          // A failed or cancelled swarm keeps its card: it says which agents failed. Other errors have no card data.
-          (!ctx.isError || isSubagentToolDetails(result.details)) &&
-          Boolean(base?.renderResult);
+        const isMediaCardTool = toolName === "subagent" && !ctx.isError && Boolean(base?.renderResult);
         let renderedCard: Component | undefined;
         if (isMediaCardTool && base?.renderResult) {
           const rendered = base.renderResult(result, options, theme, ctx) as unknown as { card?: Component };
           renderedCard = rendered?.card;
         }
-        if (ctx.isError || showsLinks(toolName, outputText(result as ResultLike)) || chargeLine(toolName, result.details) || renderedCard) pinned.add(ctx.toolCallId);
-        if (mode === "hidden" && !ctx.isError && !showsLinks(toolName, outputText(result as ResultLike))) return empty; // a link to act on still shows
-        if (toolName === "subagent" && renderedCard) return renderedCard as unknown as Line; // its title already says what a row would
+        if (ctx.isError || chargeLine(toolName, result.details) || renderedCard) pinned.add(ctx.toolCallId);
+        if (mode === "hidden" && !ctx.isError) return empty;
         const rows = toolLines({ name: toolName, args: ctx.args as Record<string, unknown>, result, isError: ctx.isError, durationMs: ctx.durationMs });
         const compactComp = component(rows, theme, ctx.outputPad);
         if (renderedCard) {

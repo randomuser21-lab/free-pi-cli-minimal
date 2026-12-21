@@ -159,7 +159,7 @@ describe("free-pi-loop-guard extension: consecutive turns circuit-breaker", () =
     expect(h.aborts()).toBe(0);
     expect(h.trips).toEqual([]);
 
-    // If another extension (e.g. Fusion) tries to continue past the threshold, agent_before_settle stops it.
+    // If another extension tries to continue past the threshold, agent_before_settle stops it.
     const settle = await h.handlers["agent_before_settle"]!({ type: "agent_before_settle", continue: true, outcome: "completed" }, h.ctx);
     expect(settle).toEqual({ continue: false });
     expect(h.trips).toEqual([{ kind: "turns", count: 2, action: "stop" }]);

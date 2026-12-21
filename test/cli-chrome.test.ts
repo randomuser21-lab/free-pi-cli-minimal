@@ -7,7 +7,6 @@ import {
   renderGradientBar,
   statusBullet,
 } from "../src/cli-chrome";
-import { applyRoundedCorners, drawRoundedBorder, type RgbaImage } from "../src/image-pixels";
 
 describe("cli-chrome visual primitives", () => {
   test("renderGradientBar emits 24-bit RGB purple->mint gradient and degrades cleanly", () => {
@@ -52,17 +51,4 @@ describe("cli-chrome visual primitives", () => {
     for (const l of out) expect(l).not.toContain("\x1b[48;");
   });
 
-  test("applyRoundedCorners and drawRoundedBorder alpha-mask corners cleanly", () => {
-    const img: RgbaImage = { width: 32, height: 24, rgba: new Uint8Array(32 * 24 * 4).fill(255) };
-    const rounded = applyRoundedCorners(img, 8);
-    // Extreme corner pixel (0,0) is completely transparent; center pixel stays opaque
-    expect(rounded.rgba[3]).toBe(0);
-    expect(rounded.rgba[(12 * 32 + 16) * 4 + 3]).toBe(255);
-
-    const bordered = drawRoundedBorder(img, 8, [60, 60, 80, 255]);
-    expect(bordered.rgba[3]).toBe(0);
-    // Top straight edge midpoint gets the border color
-    expect(bordered.rgba[16 * 4]).toBe(60);
-    expect(bordered.rgba[16 * 4 + 2]).toBe(80);
-  });
 });
