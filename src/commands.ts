@@ -54,7 +54,6 @@ import { notifyAllowance } from "./allowance-counter";
 import { EXACT_SEMVER, npmChildEnv, resolveNpmCliPath } from "./npm-cli";
 import { withGlobalInstallLock } from "./self-update";
 import type { ExperimentVariant } from "@freepi/shared";
-import type { VerifiedEnclaveProof } from "./timp-e2ee";
 
 export interface CreateCommandsOptions {
   baseUrl: string;
@@ -90,8 +89,6 @@ export interface CreateCommandsOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Sticky guest-handoff variant. Missing = control. */
   variant?: ExperimentVariant | (() => ExperimentVariant | undefined);
-  /** Verified TIMP-E2EE-v1 enclave proofs for /proof (when private TEE models are active). */
-  getTimpProofs?: () => VerifiedEnclaveProof[];
   /** The default model id, used for /import's summary call. */
   model?: string;
   /** Where /import looks for ~/.claude and ~/.codex. Injected in tests; defaults to the user's home. */
@@ -1178,37 +1175,6 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
         description: "Load reverse-engineering tools (REA: binaries, apps, APKs, websites) for this session.",
         handler: async (_args, ctx) => loadRea(pi, opts, ctx),
       });
-      if (opts.getTimpProofs) {
-        const getProofs = opts.getTimpProofs;
-        pi.registerCommand("proof", {
-          description: "Show verified Intel TDX / TIMP-E2EE-v1 enclave attestation for private models.",
-          handler: async (_args, ctx) => {
-            const proofs = getProofs();
-            if (proofs.length === 0) {
-              ctx.ui.notify(
-                "No private TEE enclave verified yet. Select a private model in /model and send a prompt to verify hardware attestation.",
-                "info",
-              );
-              return;
-            }
-            const lines = proofs.flatMap((p) => [
-              `🔒 Verified TIMP-E2EE-v1 Enclave (${p.modelId})`,
-              `  Enclave: ${p.enclaveUrl}`,
-              `  MRTD:    ${p.mrtd}`,
-              `  RTMR0:   ${p.rtmr0}`,
-              `  RTMR1:   ${p.rtmr1}`,
-              `  RTMR2:   ${p.rtmr2}`,
-              `  RTMR3:   ${p.rtmr3}`,
-              `  TLS:     ${p.tlsSpkiSha256}`,
-              `  E2EE PK: ${p.e2eePubkeyHex}`,
-              `  Meter:   ${p.meterAddress}`,
-              `  GPU CC:  ${p.gpuEvidenceCollected ? "evidence collected" : "not reported"}`,
-              `  Checked: ${p.verifiedAtIso}`,
-            ]);
-            ctx.ui.notify(lines.join("\n"), "info");
-          },
-        });
-      }
     },
   };
 }

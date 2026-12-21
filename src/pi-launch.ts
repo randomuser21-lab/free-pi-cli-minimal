@@ -17,9 +17,7 @@ import { Spacer, visibleWidth } from "@earendil-works/pi-tui";
 import { createAdsExtension, isFreePiRequest } from "@freepi/pi-ads";
 import { realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { adOptOutHeaders, buildProviderConfig, webSearchAdHeaders, completionsBaseUrl, DEFENSE_PROVIDER_NAME, HTTP_IDLE_TIMEOUT_MS, MODEL_ID, PRIVATE_PROVIDER_NAME, PROVIDER_NAME, SAFE_TOOLS, splitCatalogModels, type CatalogModel } from "./provider";
-import { startTimpE2eeProxy, type TimpE2eeProxyHandle, type TimpModelTarget } from "./timp-e2ee";
-import { TIMP_MAINNET_DEFAULTS } from "./timp-mainnet-defaults";
+import { adOptOutHeaders, buildProviderConfig, webSearchAdHeaders, completionsBaseUrl, DEFENSE_PROVIDER_NAME, HTTP_IDLE_TIMEOUT_MS, MODEL_ID, PROVIDER_NAME, SAFE_TOOLS, splitCatalogModels, type CatalogModel } from "./provider";
 import { CHOICE_RULES, ASK_USER_TOOL_NAME, choiceEnabled, createChoiceToolExtension, type ChoiceArm } from "./choice-tool";
 import { getConfigPath } from "./paths";
 import { createWebToolsExtension, DOCS_LOOKUP_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from "./web-tools";
@@ -201,13 +199,6 @@ export interface LaunchOptions {
   updateResume?: UpdateResumeState;
   /** Treatment of no_serving_recovery from /client-version. Missing = control. */
   noServingRecovery?: boolean;
-  /**
-   * Auto-compact once on prompt-size-cap / overflow 400. Unset = experiment off
-   * (today's path, no extra extension). Mutable report is filled in here.
-   */
-  autoCompactOnPromptCap?: AutoCompactState;
-  /** Local loopback TIMP-E2EE-v1 blind-proxy handle when private TEE models are enabled. */
-  timpProxy?: TimpE2eeProxyHandle;
   /** Client-side reversible Secret Shield instance (created by run.ts). */
   secretShield?: SecretShield;
 }
@@ -227,11 +218,11 @@ function catalogModelsFor(opts: LaunchOptions): CatalogModel[] {
  * providers have a picker name: the same id on another provider (e.g. an OpenRouter model) is not the free-pi model and is never "free".
  */
 export function pickerModelName(opts: LaunchOptions, id: string | undefined, provider?: string): string | undefined {
-  if (provider !== undefined && provider !== PROVIDER_NAME && provider !== DEFENSE_PROVIDER_NAME && provider !== PRIVATE_PROVIDER_NAME) return undefined;
+  if (provider !== undefined && provider !== PROVIDER_NAME && provider !== DEFENSE_PROVIDER_NAME) return undefined;
   if (id === ULTRAFAST_PICKER_ID) {
     return opts.models?.find((m) => m.id === ULTRAFAST_CATALOG_ID)?.name ?? ULTRAFAST_PICKER_ID;
   }
-  return [...catalogModelsFor(opts), ...defenseModelsFor(opts), ...privateModelsFor(opts)].find((m) => m.id === id)?.name;
+  return [...catalogModelsFor(opts), ...defenseModelsFor(opts)].find((m) => m.id === id)?.name;
 }
 
 /** Header title for the active model: its picker name. */
@@ -240,13 +231,9 @@ export function headerModelName(opts: LaunchOptions, model: { provider?: string;
   return pickerModelName(opts, model.id, model.provider);
 }
 
-/** Footer tag for the active model: "🔥 <name> · free" on a free free-pi model, "🔒 <name> · private TEE" on TIMP-E2EE-v1. */
+/** Footer tag for the active model: "🔥 <name> · free" on a free free-pi model. */
 export function footerTag(opts: LaunchOptions, model: { provider?: string; id?: string } | undefined): string | undefined {
   // Not "no ads": a turn that also uses a free-pi tool shows an ad.
-  if (model?.provider === PRIVATE_PROVIDER_NAME) {
-    const label = pickerModelName(opts, model.id, model.provider) ?? model.id ?? "private";
-    return `🔒 ${label.replace(/^🔒\s*/, "")} · private TEE`;
-  }
   const free = freeModelBase(pickerModelName(opts, model?.id, model?.provider));
   return free ? `🔥 ${free.toLowerCase()} · free` : undefined;
 }
@@ -255,54 +242,6 @@ function defenseModelsFor(opts: LaunchOptions): CatalogModel[] {
   return splitCatalogModels(opts.models ?? []).defense;
 }
 
-export function privateModelsFor(opts: LaunchOptions, env: Record<string, string | undefined> = process.env): CatalogModel[] {
-  const fromCatalog = splitCatalogModels(opts.models ?? []).private.filter((m) => Boolean(m.timp_enclave_url));
-  const envUrl = env.FREEPI_TIMP_ENCLAVE_URL?.trim();
-  const useMainnetDefault =
-    env.FREEPI_TIMP_MAINNET === "1" || (TIMP_MAINNET_DEFAULTS.enabled && env.FREEPI_TIMP_MAINNET !== "0");
-  let models = fromCatalog;
-  if (useMainnetDefault) {
-    // Resolved first and replacing any catalog row of the same id, so neither the catalog nor an env URL can drop it to two registers.
-    const shortName = TIMP_MAINNET_DEFAULTS.modelId.slice(TIMP_MAINNET_DEFAULTS.modelId.lastIndexOf("/") + 1);
-    models = [
-      ...fromCatalog.filter((m) => m.id !== TIMP_MAINNET_DEFAULTS.modelId),
-      {
-        id: TIMP_MAINNET_DEFAULTS.modelId,
-        name: `🔒 ${shortName}`,
-        display_name: `🔒 ${shortName}`,
-        section: "private",
-        timp_enclave_url: TIMP_MAINNET_DEFAULTS.enclaveUrl,
-        timp_expected_mrtd: TIMP_MAINNET_DEFAULTS.expectedMrtd,
-        timp_expected_rtmr0: TIMP_MAINNET_DEFAULTS.expectedRtmr0,
-        timp_expected_rtmr1: TIMP_MAINNET_DEFAULTS.expectedRtmr1,
-        timp_expected_rtmr2: TIMP_MAINNET_DEFAULTS.expectedRtmr2,
-        timp_expected_rtmr3: TIMP_MAINNET_DEFAULTS.expectedRtmr3,
-        timp_require_all_registers: true,
-        timp_stream_supported: TIMP_MAINNET_DEFAULTS.streamSupported,
-      },
-    ];
-  }
-  if (!envUrl) return models;
-  const envModelId = env.FREEPI_TIMP_MODEL?.trim() || TIMP_MAINNET_DEFAULTS.modelId;
-  if (models.some((m) => m.id === envModelId)) return models;
-  const parseList = (raw: string | undefined) => (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  return [
-    ...models,
-    {
-      id: envModelId,
-      name: `🔒 ${envModelId.slice(envModelId.lastIndexOf("/") + 1)}`,
-      display_name: `🔒 ${envModelId.slice(envModelId.lastIndexOf("/") + 1)}`,
-      section: "private",
-      timp_enclave_url: envUrl,
-      timp_expected_mrtd: parseList(env.FREEPI_TIMP_EXPECTED_MRTD),
-      timp_expected_rtmr0: parseList(env.FREEPI_TIMP_EXPECTED_RTMR0),
-      timp_expected_rtmr1: parseList(env.FREEPI_TIMP_EXPECTED_RTMR1),
-      timp_expected_rtmr2: parseList(env.FREEPI_TIMP_EXPECTED_RTMR2),
-      timp_expected_rtmr3: parseList(env.FREEPI_TIMP_EXPECTED_RTMR3),
-      timp_stream_supported: env.FREEPI_TIMP_STREAM === "1",
-    },
-  ];
-}
 
 /** Attestation policy per private model, as the local TIMP proxy enforces it. */
 export function timpTargetsFor(models: CatalogModel[]): TimpModelTarget[] {
@@ -444,16 +383,13 @@ export function buildSettingsManager(
         }
       : undefined;
   const defense = defenseModelsFor(opts);
-  const priv = privateModelsFor(opts);
   const known = new Map<string, Set<string>>([
     [PROVIDER_NAME, new Set([...models.map((m) => m.id), ...(models.some((m) => m.id === ULTRAFAST_CATALOG_ID) ? [ULTRAFAST_PICKER_ID] : [])])],
     [DEFENSE_PROVIDER_NAME, new Set(defense.map((m) => m.id))],
-    [PRIVATE_PROVIDER_NAME, new Set(priv.map((m) => m.id))],
   ]);
   const unavailable = new Map<string, Set<string>>([
     [PROVIDER_NAME, new Set(models.filter((m) => m.unavailable).map((m) => (m.id === ULTRAFAST_CATALOG_ID ? ULTRAFAST_PICKER_ID : m.id)))],
     [DEFENSE_PROVIDER_NAME, new Set(defense.filter((m) => m.unavailable).map((m) => m.id))],
-    [PRIVATE_PROVIDER_NAME, new Set(priv.filter((m) => m.unavailable).map((m) => m.id))],
   ]);
   const isUnavailable = saved ? unavailable.get(saved.provider)?.has(saved.model) === true : false;
   const start = saved && !isUnavailable && known.get(saved.provider)?.has(saved.model) ? saved : undefined;
@@ -552,13 +488,6 @@ export function buildRuntimeOptions(
       pi.registerProvider(
         DEFENSE_PROVIDER_NAME,
         buildProviderConfig(opts.baseUrl, auth.getJwt(), sid, defense, DEFENSE_PROVIDER_NAME, { ...optOutHeader, ...extraHeaders }),
-      );
-    }
-    const priv = privateModelsFor(opts);
-    if (opts.timpProxy && priv.length > 0) {
-      pi.registerProvider(
-        PRIVATE_PROVIDER_NAME,
-        buildProviderConfig(opts.timpProxy.baseUrl, opts.timpProxy.localToken, sid, priv, PRIVATE_PROVIDER_NAME, extraHeaders),
       );
     }
     pi.on("before_provider_headers", (event) => {
@@ -763,7 +692,6 @@ export function buildRuntimeOptions(
     savedCredits: opts.savedCredits,
     updateLatest: opts.updateLatest,
     serverWhatsNew: opts.serverWhatsNew,
-    getTimpProofs: opts.timpProxy ? () => opts.timpProxy!.getVerifiedProofs() : undefined,
     isProjectTrusted: (dir) =>
       projectTrustForCwd(dir, { cwd: process.cwd(), trusted: opts.projectTrusted === true }, opts.agentDir),
   });
@@ -1005,11 +933,9 @@ patchResumeLine(process.stdout);
 /** The catalog rows as the picker shows them, each with the provider name pi lists it under. */
 export function pickerRows(opts: LaunchOptions) {
   const combined = [...(opts.models ?? [])];
-  for (const pm of privateModelsFor(opts)) {
-    if (!combined.some((m) => m.id === pm.id && m.section === "private")) combined.push(pm);
-  }
+
   return combined.map((m) => ({
-    provider: m.section === "defense" ? DEFENSE_PROVIDER_NAME : m.section === "private" ? PRIVATE_PROVIDER_NAME : PROVIDER_NAME,
+    provider: m.section === "defense" ? DEFENSE_PROVIDER_NAME : PROVIDER_NAME,
     id: m.id === ULTRAFAST_CATALOG_ID ? ULTRAFAST_PICKER_ID : m.id,
     display_name: m.display_name,
     access: m.access,
@@ -1023,10 +949,9 @@ export function pickerRows(opts: LaunchOptions) {
 export function pickerScopeFor(modelRuntime: Parameters<typeof resolveFreePiScope>[0], opts: LaunchOptions) {
   const main = resolveFreePiScope(modelRuntime, PROVIDER_NAME, catalogModelsFor(opts).map((m) => m.id));
   const defense = resolveFreePiScope(modelRuntime, DEFENSE_PROVIDER_NAME, defenseModelsFor(opts).map((m) => m.id));
-  const priv = resolveFreePiScope(modelRuntime, PRIVATE_PROVIDER_NAME, privateModelsFor(opts).map((m) => m.id));
   // The completely free models (the server labels them FREE_LABEL, and only while it serves them) come first, whichever provider
   // group they sit in, in the server's order. Every other model follows, alphabetical by id.
-  const all = [...main, ...defense, ...priv];
+  const all = [...main, ...defense];
   const nameOf = (s: (typeof all)[number]) => (s.model as { name?: string }).name ?? "";
   const idOf = (s: (typeof all)[number]) => (s.model as { id: string }).id;
   const serverOrder = new Map((opts.models ?? []).map((m, i) => [m.id, i]));
@@ -1304,21 +1229,6 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
 
   // The pi logical session id is the lease key shared by the provider and ads.
   const sessionId = sm.getSessionId();
-  const privateModels = privateModelsFor(launchOpts);
-  const timpUpstreamBaseUrl = process.env.FREEPI_TIMP_UPSTREAM_BASE_URL?.trim() || completionsBaseUrl(opts.baseUrl);
-  const timpExplicitToken = process.env.FREEPI_TIMP_UPSTREAM_TOKEN?.trim();
-  // Never leak the user's Freepi JWT to a cross-origin custom TIMP gateway.
-  const timpSameOrigin = normalizeOrigin(timpUpstreamBaseUrl) === normalizeOrigin(opts.baseUrl);
-  const timpProxy =
-    privateModels.length > 0
-      ? await startTimpE2eeProxy({
-          upstreamBaseUrl: timpUpstreamBaseUrl,
-          getUpstreamToken: () => timpExplicitToken || (timpSameOrigin ? auth.getJwt() : ""),
-          upstreamHeaders: { "x-session-id": sessionId, "x-client-version": CLI_VERSION },
-          targets: timpTargetsFor(privateModels),
-        })
-      : undefined;
-  launchOpts.timpProxy = timpProxy;
   const projectTrusted = await decideProjectTrustInteractive(cwd, opts.agentDir);
   const { resourceLoaderOptions, tools } = buildRuntimeOptions({ ...launchOpts, projectTrusted }, sessionId, onLogin);
   const launchTrust = { cwd, trusted: projectTrusted };
@@ -1384,10 +1294,6 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
   });
   if (pinBottom) process.stdout.write("\x1b[2J\x1b[H");
 
-  try {
-    await mode.run();
-  } finally {
-    await timpProxy?.close();
-  }
+  await mode.run();
   return sm.getSessionId();
 }

@@ -17,7 +17,7 @@ import { redeemCode } from "./redeem-tool";
 import { applyStartModel } from "./default-model";
 import { splitCatalogModels } from "./provider";
 import type { ImportSource } from "./import-sessions";
-import { findLatestSession, getSessionDir, privateModelsFor } from "./pi-launch";
+import { findLatestSession, getSessionDir } from "./pi-launch";
 import {
   isRecentSession,
   parseResumeFlags,
@@ -1055,8 +1055,7 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
   const modelFlag = parseModelFlag(argv);
   if (modelFlag.requested) {
     const split = splitCatalogModels(versionCheck.models ?? []);
-    const priv = privateModelsFor({ models: versionCheck.models } as never);
-    const problem = applyStartModel(deps.agentDir, modelFlag.id, split.main, priv);
+    const problem = applyStartModel(deps.agentDir, modelFlag.id, split.main);
     if (problem) note(`\n${problem}\n`);
   }
 

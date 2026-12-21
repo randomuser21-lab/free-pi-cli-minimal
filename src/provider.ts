@@ -12,8 +12,6 @@ export const PROVIDER_NAME = "free-pi";
 /** Second provider for the Defense models; pi badges each picker row with its provider name.
  * Picker order comes from pickerScopeFor (pi-launch.ts), not from this name. */
 export const DEFENSE_PROVIDER_NAME = "free-pi-defense";
-/** Third provider for confidential TIMP-E2EE-v1 models routed through the local blind-proxy shim. */
-export const PRIVATE_PROVIDER_NAME = "free-pi-private";
 /**
  * Context window reported to pi, which compacts above window - reserve (default 16,384). The server refuses prompts over 1,000,000
  * estimated tokens (JSON chars / 4, spend rule prompt-size-cap) and its refusal does not trigger pi auto-compaction, so each window
@@ -113,16 +111,6 @@ export interface CatalogModel {
   /** Premium rows: billed whole credits per million input / output tokens (big-turn warning). */
   input_credits_per_mtok?: number;
   output_credits_per_mtok?: number;
-  /** Confidential TIMP-E2EE-v1 enclave metadata (present on section === "private" rows). */
-  timp_enclave_url?: string;
-  timp_expected_mrtd?: string[];
-  timp_expected_rtmr3?: string[];
-  /** Set by the CLI (env or built-in mainnet defaults); the server catalog does not send these. */
-  timp_expected_rtmr0?: string[];
-  timp_expected_rtmr1?: string[];
-  timp_expected_rtmr2?: string[];
-  timp_require_all_registers?: boolean;
-  timp_stream_supported?: boolean;
 }
 
 export function splitCatalogModels(models: CatalogModel[]): {

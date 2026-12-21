@@ -152,17 +152,6 @@ describe("find_skill", () => {
     expect(s.requests[2]!.body).toMatchObject({ id, release });
   });
 
-  test("private sessions only send known names and handles, never the search or unrecognized id", async () => {
-    const s = setup(body => body.names ? { kind: "names", names: [id] } : skill, "free-pi-private");
-    await s.run({ query: "private project description" });
-    await s.run({ id: "private-client" });
-    await s.run({ id });
-    await s.run({ resource: "private-file" });
-    expect(s.requests[0]!.body.names).toBe(true);
-    expect(s.requests.at(-1)!.body.id).toBe(id);
-    expect(JSON.stringify(s.requests.map(r => r.body))).not.toContain("private");
-  });
-
   test("preserves local skill precedence, user arguments and injected or queued commands", async () => {
     const s = setup(() => skill);
     expect((await s.run({ id, query: "x" })).isError).toBe(true);
@@ -392,23 +381,6 @@ describe("find_skill", () => {
     expect(s.requests).toHaveLength(2);
   });
 
-  test("overflow context restoration checks a pinned private id against its saved release", async () => {
-    const s = setup(body => body.names && body.release === release
-      ? { kind: "names", names: [id] }
-      : body.id === id && body.release === release ? skill : { kind: "none" }, "free-pi-private");
-    s.entries.push({ type: "custom", customType: "freepi_skill_pins", data: { pins: [{ id, release }] } });
-    await s.emit("session_start", { reason: "resume" });
-
-    const messages = await contextAfterOverflow(s, [{ role: "user", content: "Continue privately" }]);
-
-    expect(s.requests.map(request => request.body)).toEqual([
-      expect.objectContaining({ names: true, release }),
-      expect.objectContaining({ id, release }),
-    ]);
-    expect(JSON.stringify(s.requests.map(request => request.body))).not.toContain("Continue privately");
-    expect(JSON.stringify(messages)).toContain(skill.content);
-  });
-
   test("overflow context restoration omits recalled guides and respects activation and local guards", async () => {
     let recalled = false;
     const recalledSession = setup(body => body.release === release && recalled ? { kind: "none" } : skill);
@@ -584,62 +556,6 @@ describe("find_skill", () => {
     expect(s.requests[before]!.body).not.toHaveProperty("release");
   });
 
-  test("a names-only response from the previous model cannot authorize a private id lookup", async () => {
-    let completeNames: ((value: unknown) => void) | undefined;
-    const pendingNames = new Promise<unknown>(resolve => { completeNames = resolve; });
-    let notifyStart!: () => void;
-    const started = new Promise<void>(resolve => { notifyStart = resolve; });
-    let namesRequests = 0;
-    const s = setup(body => {
-      if (body.names) {
-        notifyStart();
-        namesRequests++;
-        return namesRequests === 1 ? pendingNames : { kind: "names", names: [id] };
-      }
-      return skill;
-    }, "free-pi-private");
-    const oldLookup = s.run({ id });
-    await started;
-    s.emit("model_select", { model: { provider: "free-pi-private", id: "new-private-model" } });
-    completeNames!({ kind: "names", names: [id] });
-    await oldLookup;
-    await s.run({ id });
-    expect(namesRequests).toBe(2);
-    expect(s.requests[2]!.body.id).toBe(id);
-  });
-
-  test("private request policy follows the assistant tool call across a model switch", async () => {
-    const toolCallId = "private-turn-call";
-    const s = setup(body => body.names ? { kind: "names", names: [id] } : skill, "free-pi-private");
-    const call = { type: "toolCall", id: toolCallId, name: SKILL_TOOL_NAME, arguments: { query: "private search text" } };
-    const assistant = { role: "assistant", provider: "free-pi-private", content: [call] };
-    s.entries.push({ type: "message", message: assistant });
-    s.emit("message_end", { message: assistant });
-    s.ctx.model.provider = "free-pi";
-    await s.run({ query: "private search text" }, undefined, toolCallId, false);
-    expect(s.requests[0]!.body.names).toBe(true);
-    expect(s.requests[0]!.body).not.toHaveProperty("query");
-    expect(s.requests[0]!.body.stacks).toEqual([]);
-    expect(s.requests[0]!.body).not.toHaveProperty("model");
-    expect(s.requests[0]!.body).not.toHaveProperty("profile");
-    expect(JSON.stringify(s.requests[0]!.body)).not.toContain("private search text");
-  });
-
-  test("a user turn started on a private model stays private when it switches before tool execution", async () => {
-    const toolCallId = "private-origin-call";
-    const s = setup(body => body.names ? { kind: "names", names: [id] } : skill, "free-pi-private");
-    s.emit("before_provider_request", { payload: { messages: [{ role: "user", content: "private task" }] } });
-    s.emit("model_select", { model: { provider: "free-pi", id: "public-model" } });
-    s.ctx.model.provider = "free-pi";
-    const assistant = { role: "assistant", provider: "free-pi-private", content: [{ type: "toolCall", id: toolCallId, name: SKILL_TOOL_NAME, arguments: { query: "inbound private task" } }] };
-    s.entries.push({ type: "message", message: assistant });
-    s.emit("message_end", { message: assistant });
-    await s.run({ query: "inbound private task" }, undefined, toolCallId, false);
-    expect(s.requests[0]!.body.names).toBe(true);
-    expect(s.requests[0]!.body).not.toHaveProperty("query");
-    expect(s.requests[0]!.body.stacks).toEqual([]);
-  });
-
   test("a restored placeholder never enters a skill selector, even with Shield toggled off", async () => {
     const vault = new SecretVault("unused-secret-vault", { persist: false });
     const secret = "witness-synthetic-credential-42";
@@ -732,15 +648,4 @@ describe("find_skill", () => {
     expect(withoutArgs.text.endsWith("</skill>")).toBe(true);
   });
 
-  test("private lookup verifies a saved id against its pinned release", async () => {
-    const s = setup(body => body.names && body.release === release
-      ? { kind: "names", names: [id] }
-      : body.id === id && body.release === release ? skill : { kind: "names", names: [] }, "free-pi-private");
-    s.entries.push({ type: "custom", customType: "freepi_skill_pins", data: { pins: [{ id, release }] } });
-    s.emit("session_start", { reason: "resume" });
-    const found = await s.run({ id });
-    expect(found.content[0].text).toContain("Use MV3.");
-    expect(s.requests[0]!.body).toMatchObject({ names: true, release });
-    expect(s.requests[1]!.body).toMatchObject({ id, release });
-  });
 });

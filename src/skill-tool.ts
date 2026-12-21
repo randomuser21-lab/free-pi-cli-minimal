@@ -5,7 +5,7 @@ import { hasCredential } from "@freepi/shared/secret-patterns";
 import { scanCryptoSpans } from "./secret-bip39";
 import { SKILL_HELPERS } from "./skill-helper-files";
 import { Type } from "typebox";
-import { DEFENSE_PROVIDER_NAME, PRIVATE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
+import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
 import type { SecretShield } from "./secret-shield";
 import { SECRET_PLACEHOLDER_PREFIX } from "./secret-vault";
 
@@ -150,10 +150,7 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
         if (scope !== generation) throw new StaleLookupError("Skill lookup belongs to an earlier session or model.");
       };
       const local = (id: string) => pi.getCommands().some(c => c.name === `skill:${id}`);
-      const providerPrivate = (ctx: ExtensionContext): boolean | undefined => {
-        if (!ctx.model?.provider) return undefined;
-        return ctx.model.provider === PRIVATE_PROVIDER_NAME;
-      };
+      const providerPrivate = (ctx: ExtensionContext): boolean | undefined => (ctx.model?.provider ? false : undefined);
       const freepi = (ctx: ExtensionContext) => ctx.model?.provider === PROVIDER_NAME || ctx.model?.provider === DEFENSE_PROVIDER_NAME;
       const privateForToolCall = (toolCallId: string): boolean => toolCallPrivate.get(toolCallId) ?? true;
 
@@ -178,7 +175,7 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
       pi.on("message_end", (event, ctx) => {
         if (event.message.role !== "assistant") return;
         const originPrivate = pendingRequestPrivate === true || (event.message.provider
-          ? event.message.provider === PRIVATE_PROVIDER_NAME
+          ? false
           : pendingRequestPrivate ?? providerPrivate(ctx) ?? true);
         pendingRequestPrivate = undefined;
         for (const block of event.message.content) {

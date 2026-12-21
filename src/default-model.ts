@@ -7,7 +7,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { atomicRenameSync } from "./atomic-rename";
-import { PRIVATE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
+import { PROVIDER_NAME } from "./provider";
 
 const GLM_RESET_MODEL = "glm-5.3-flash";
 
@@ -232,14 +232,12 @@ export function applyStartModel(
   agentDir: string,
   id: string | undefined,
   served: ReadonlyArray<{ id: string }>,
-  privateServed: ReadonlyArray<{ id: string }> = [],
 ): string | undefined {
   const inMain = Boolean(id && served.some((m) => m.id === id));
-  const inPrivate = Boolean(id && privateServed.some((m) => m.id === id));
-  if (!id || (!inMain && !inPrivate)) {
+  if (!id || !inMain) {
     return `--model: ${id ? `"${id}" is not an available model` : "give a model id"}; starting on your usual model. Pick one with /model.`;
   }
-  const provider = inMain ? PROVIDER_NAME : PRIVATE_PROVIDER_NAME;
+  const provider = PROVIDER_NAME;
   try {
     const existing = readDefaultModel(agentDir);
     const out: SavedDefaultModel = {
