@@ -427,7 +427,6 @@ export function selectFreeFallbackTarget(
   return undefined;
 }
 
-<<<<<<< HEAD
 /**
  * Recovery target for no_serving_step. Uses the server's suggested_model only
  * when it is a listed free model. Never returns a paid/credit-only id.
