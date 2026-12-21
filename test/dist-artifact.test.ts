@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HELP_TEXT, versionLine } from "../src/cli-text";
 import { saveJwt } from "../src/credentials";
-import { SIGNIN_NEEDS_TERMINAL_LINE } from "../src/run";
 
 const PKG_DIR = join(import.meta.dir, "..");
 const REPO_ROOT = join(PKG_DIR, "../..");
@@ -213,56 +212,5 @@ describe("built dist/index.js artifact under Node", () => {
     }
   }, 15_000);
 
-  test.concurrent("main.ts relaunch handshake: writes FREEPI_RELAUNCH_READY and enters run() across split chunks", async () => {
-    const home = tempDir("freepi-dist-relaunch-");
-    const targetCwd = tempDir("freepi-dist-cwd-");
-    const readyFile = join(home, "relaunch.ready");
-    const credPath = join(home, ".free-pi", "agent", "credentials.json");
-    const server = Bun.serve({
-      port: 0,
-      fetch(req) {
-        const url = new URL(req.url);
-        if (req.method === "GET" && url.pathname === "/client-version") {
-          return Response.json({ min: "0.0.1", latest: "0.0.1", model: "deepseek-v4-flash" });
-        }
-        if (req.method === "GET" && url.pathname === "/me") {
-          return new Response(null, { status: 401 });
-        }
-        return new Response("not found", { status: 404 });
-      },
-    });
-    try {
-      const baseUrl = `http://127.0.0.1:${server.port}`;
-      await saveJwt(credPath, "expired-jwt", { issuer: baseUrl });
-      const res = await runDist(
-        ["--new"],
-        homeEnv(home, {
-          FREEPI_BASE_URL: baseUrl,
-          FREEPI_RELAUNCH_CWD: targetCwd,
-          FREEPI_RELAUNCH_READY: readyFile,
-        }),
-      );
-      expect(existsSync(readyFile)).toBe(true);
-      expect(res.code).toBe(1);
-      expect(res.stdout).toContain(SIGNIN_NEEDS_TERMINAL_LINE);
-    } finally {
-      server.stop(true);
-    }
-  }, 15_000);
 
-  test.concurrent("main.ts relaunch handshake: missing FREEPI_RELAUNCH_CWD exits 1 without creating ready file", async () => {
-    const home = tempDir("freepi-dist-badcwd-");
-    const readyFile = join(home, "relaunch.ready");
-    const missingCwd = join(home, "does-not-exist-subdir");
-    const res = await runDist(
-      ["--new"],
-      homeEnv(home, {
-        FREEPI_RELAUNCH_CWD: missingCwd,
-        FREEPI_RELAUNCH_READY: readyFile,
-      }),
-    );
-    expect(res.code).toBe(1);
-    expect(res.stderr).not.toBe("");
-    expect(existsSync(readyFile)).toBe(false);
-  }, 15_000);
 });

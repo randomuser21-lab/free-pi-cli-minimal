@@ -1,58 +1,21 @@
-import { spawn } from "node:child_process";
-import { realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { openBrowser } from "./browser";
-import { reportExperiment } from "./experiment-telemetry";
 import { prepareStartupImport, startupImportHint } from "./import-handoff";
-import { listFolderSessions } from "./import-sessions";
-import { readOneKeypress } from "./resume-on-launch";
-import { prepareSwitchInOffer, SWITCH_IN_EXPERIMENT } from "./switch-in";
+import { readOneKeypress } from "./keypress";
 import { HELP_TEXT, parseCliArgs, versionLine } from "./cli-args";
-import { readAutoUpdate } from "./cli-config";
 import { clearJwt, loadCredentials } from "./credentials";
 import { resolveBaseUrl } from "./env";
 import { runLogout } from "./logout";
 import { runFreePiMcp } from "./mcp-command";
-import { getConfigPath, getCredentialsPath, getFreePiAgentDir } from "./paths";
+import { getCredentialsPath, getFreePiAgentDir } from "./paths";
 import { startGravityPixel } from "./gravity-pixel";
-import { getSessionDir, launchPi } from "./pi-launch";
+import { launchPi } from "./pi-launch";
 import { promptConsentInteractive } from "./prompt";
-import { promptSecretShieldInteractive } from "./secret-shield-prompt";
-import { createRealSpawn } from "./real-spawn";
-import { applyRelaunchCwd, relaunchViaNpx } from "./relaunch";
 import { run } from "./run";
-import { maybeSelfUpdate, startBackgroundSelfUpdate } from "./self-update";
 import { checkClientVersion } from "./update-check";
-import { detectInstallMethod } from "./update-message";
-
-/** Resolves symlinks (npm's global bin shim) so the path-boundary check in self-update.ts is meaningful. */
-function resolveCliRealpath(): string {
-  try {
-    return realpathSync(process.argv[1] ?? "");
-  } catch {
-    // Fail safe: an empty string never matches (or prefixes) a real `npm root -g` path.
-    return "";
-  }
-}
 
 async function main(): Promise<void> {
-  // After a required-update relaunch we were started in the home folder; go
-  // back to the user's project folder before anything reads cwd (relaunch.ts).
-  const cwdError = applyRelaunchCwd(process.env);
-  if (cwdError) {
-    console.error(cwdError);
-    process.exit(1);
-  }
-
-  // Handshake for a parent that relaunched us after a required update: proves
-  // the CLI actually started (see relaunch.ts). Best-effort, never fatal.
-  if (process.env.FREEPI_RELAUNCH_READY) {
-    try {
-      writeFileSync(process.env.FREEPI_RELAUNCH_READY, "");
-    } catch {}
-  }
-
   // Commands dispatch before run(), without starting interactive onboarding.
   const command = parseCliArgs(process.argv.slice(2));
   if (command.kind === "version") {
@@ -104,64 +67,15 @@ async function main(): Promise<void> {
         askKey: (prompt) => readOneKeypress(prompt),
       }),
     importHint: (latestFreePi) => startupImportHint({ cwd: process.cwd(), home: homedir(), now: new Date(), latestFreePi }),
-    prepareSwitchIn: ({ jwt, model }) =>
-      prepareSwitchInOffer({
-        cwd: process.cwd(),
-        home: homedir(),
-        agentDir,
-        baseUrl,
-        jwt,
-        model,
-        now: new Date(),
-        askKey: (prompt) => readOneKeypress(prompt),
-        report: (event) =>
-          reportExperiment({ baseUrl, jwt, experiment: SWITCH_IN_EXPERIMENT, event }),
-      }),
     agentDir,
     credentialsPath: getCredentialsPath(agentDir),
     promptConsent: promptConsentInteractive,
-    promptSecretShield:
-      process.stdin.isTTY && process.stdout.isTTY && !process.env.CI
-        ? promptSecretShieldInteractive
-        : undefined,
     openBrowser,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     launchPi,
     log: (message) => console.log(message),
     checkClientVersion: (baseUrl, cliVersion, jwt) => checkClientVersion(baseUrl, cliVersion, fetch, jwt),
     startGravityPixel: (jwt) => startGravityPixel(jwt, join(dirname(agentDir), "gravity")),
-    relaunchLatest: (latest, onSkip, opts) =>
-      relaunchViaNpx(latest, {
-        env: process.env,
-        argv: opts?.argv ?? process.argv.slice(2),
-        platform: process.platform,
-        cwd: process.cwd(),
-        homedir: homedir(),
-        execPath: process.execPath,
-        autoUpdateEnabled: () => readAutoUpdate(getConfigPath()),
-        spawn: (cmd, args, opts) => spawn(cmd, args, opts),
-        proc: process,
-        log: (message) => console.log(message),
-        onSkip,
-        extraEnv: opts?.extraEnv,
-      }),
-    maybeSelfUpdate: (action, latest) =>
-      maybeSelfUpdate(action, latest, {
-        env: process.env,
-        autoUpdateEnabled: () => readAutoUpdate(getConfigPath()),
-        spawn: createRealSpawn(),
-        cliRealpath: resolveCliRealpath(),
-        log: (message) => console.log(message),
-        stateDir: agentDir,
-      }),
-    startBackgroundSelfUpdate: (latest) =>
-      startBackgroundSelfUpdate(latest, {
-        env: process.env,
-        autoUpdateEnabled: () => readAutoUpdate(getConfigPath()),
-        cliRealpath: resolveCliRealpath(),
-        stateDir: agentDir,
-      }),
-    installMethod: () => detectInstallMethod(process.env, resolveCliRealpath()),
   });
   process.exit(code);
 }

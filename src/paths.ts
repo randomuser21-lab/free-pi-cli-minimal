@@ -38,8 +38,3 @@ export function getToolModePath(agentDir: string = getFreePiAgentDir()): string 
   return join(agentDir, "tools-mode");
 }
 
-/** Local reversible KV vault for Secret Shield (~/.free-pi/agent/secret-vault.json, 0o600). */
-export function getSecretVaultPath(agentDir: string = getFreePiAgentDir()): string {
-  return join(agentDir, "secret-vault.json");
-}
-

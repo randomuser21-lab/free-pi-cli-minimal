@@ -124,14 +124,10 @@ describe("slash-command registration & /help contract", () => {
       "exit",
       "close-other-session",
       "feedback",
-      "whats-new",
-      "unshare",
-      "update",
       "rename",
       "jobs",
       "tools",
       "todos",
-      "secret-shield",
       "mcp",
     ]) {
       expect(names).toContain(expected);

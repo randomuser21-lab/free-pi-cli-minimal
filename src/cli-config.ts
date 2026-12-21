@@ -9,16 +9,6 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { atomicRenameSync } from "./atomic-rename";
 
-export function readAutoUpdate(configPath: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(configPath, "utf8"));
-    const autoUpdate = (parsed as { autoUpdate?: unknown } | null)?.autoUpdate;
-    return autoUpdate !== false;
-  } catch {
-    return true;
-  }
-}
-
 /** Off-switch for ask_user: only an owner-set `{"choicePrompts":false}` turns it off. Fails open (true). */
 export function readChoicePrompts(configPath: string): boolean {
   try {
@@ -37,17 +27,6 @@ export function readSpendBonusCredits(configPath: string): boolean {
     return (parsed as { spendBonusCredits?: unknown } | null)?.spendBonusCredits === true;
   } catch {
     return false;
-  }
-}
-
-/** Secret Shield preference: `true` = enabled, `false` = disabled, `undefined` = not yet asked. */
-export function readSecretShield(configPath: string): boolean | undefined {
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(configPath, "utf8"));
-    const v = (parsed as { secretShield?: unknown } | null)?.secretShield;
-    return typeof v === "boolean" ? v : undefined;
-  } catch {
-    return undefined;
   }
 }
 
@@ -88,7 +67,3 @@ export function writeSpendBonusCredits(configPath: string, value: boolean): bool
   return writeConfigKey(configPath, "spendBonusCredits", value);
 }
 
-/** Persists `secretShield` in ~/.free-pi/config.json while preserving every other key. */
-export function writeSecretShield(configPath: string, value: boolean): boolean {
-  return writeConfigKey(configPath, "secretShield", value);
-}

@@ -105,7 +105,6 @@ async function startup(opts: {
     sleep: async () => {},
     log: (m) => logs.push(m),
     checkClientVersion: async () => (versionCalls++ > 0 && opts.versionAfterLogin ? opts.versionAfterLogin : { action: "ok" }),
-    maybeSelfUpdate: async () => "blocked",
     stdinIsTTY: opts.tty ?? true,
     promptGuestSignin: async () => {
       prompts++;
@@ -349,6 +348,6 @@ describe("review fixes", () => {
     const r = await startup({ storedToken: GUEST_TOKEN, choice: "signin", versionAfterLogin: { action: "block" } });
     expect(r.code).toBe(1);
     expect(r.launched).toBeUndefined();
-    expect(r.logs.join("\n")).toContain("below the required minimum");
+    expect(r.logs.join("\n")).toContain("too old");
   });
 });

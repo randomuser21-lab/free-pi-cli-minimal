@@ -9,7 +9,6 @@ import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT } from "@freepi/shared";
 import { freePiRequestScope } from "@freepi/pi-ads";
-import { guardSecretShieldRuntime, type SecretShield } from "./secret-shield";
 
 const trimSlash = (u: string | undefined) => (u ?? "").replace(/\/+$/, "");
 
@@ -51,10 +50,8 @@ function guardFreePiRuntime(runtime: GuardableRuntime, freePi: { providers: read
 export async function createFreePiModelRuntime(o: {
   agentDir: string;
   freePi: { providers: readonly string[]; baseUrl: string };
-  secretShield?: SecretShield;
 }): Promise<ModelRuntime> {
   const runtime = await ModelRuntime.create({ authPath: join(o.agentDir, "auth.json"), modelsPath: join(o.agentDir, "models.json") });
   guardFreePiRuntime(runtime as never, o.freePi);
-  if (o.secretShield) guardSecretShieldRuntime(runtime as never, o.secretShield, o.freePi.providers);
   return runtime;
 }

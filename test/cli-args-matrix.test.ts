@@ -8,8 +8,7 @@ import {
   parseImportFlag,
   parseModelFlag,
 } from "../src/cli-args";
-import { parseResumeFlags } from "../src/resume-on-launch";
-import { argvWithSession } from "../src/update-resume-on-426";
+import { parseResumeFlags } from "../src/run-flags";
 
 describe("parseCliArgs — full command & flag matrix", () => {
   test.each<[string[], ReturnType<typeof parseCliArgs>]>([
@@ -144,7 +143,6 @@ describe("launcher prefix parity for normal startup and update recovery", () => 
   test.each(cases)("parses and rewrites $label arguments consistently", ({ original, flags, rewritten }) => {
     const originalSnapshot = original.slice();
     expect(parseResumeFlags(original)).toEqual(flags);
-    expect(argvWithSession(original, "resume-42")).toEqual(rewritten);
     expect(original).toEqual(originalSnapshot);
   });
 
@@ -158,9 +156,6 @@ describe("launcher prefix parity for normal startup and update recovery", () => 
       startNew: true,
       hasPrompt: false,
     });
-    expect(argvWithSession(original, "resume-42")).toEqual([
-      "--model", "flash", "--import", "opencode", "--session", "resume-42",
-    ]);
     expect(original).toEqual(originalSnapshot);
   });
 });

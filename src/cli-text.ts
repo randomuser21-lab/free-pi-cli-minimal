@@ -27,7 +27,6 @@ Usage:
 Environment:
   FREEPI_BASE_URL        override the backend base URL (default https://api.freepi.ai)
   FREEPI_DEVICE_LOGIN=1  same as --device-login
-  FREEPI_NO_AUTO_UPDATE  disable in-place self-update for this run
   FREEPI_NO_GRAVITY_PIXEL=1  do not run Gravity's ad-measurement pixel
   FREEPI_REF             same as --ref when the flag is omitted
   FREEPI_SRC             same as --src when the flag is omitted

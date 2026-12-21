@@ -4,7 +4,7 @@
 // (free-pi-commands) registers all four. Grouped here rather than in
 // usage-tool, which stays read-only.
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
-import { compareVersions, SessionResetResponseSchema } from "@freepi/shared";
+import { SessionResetResponseSchema } from "@freepi/shared";
 import { getAttributionPath, loadAttribution } from "./attribution";
 import {
   buildBugRequest,
@@ -15,10 +15,6 @@ import {
   registerBugAutocomplete,
   sendBugReport,
 } from "./bug-report";
-import { CHANGELOG_HIGHLIGHTS, type ChangelogEntry } from "./changelog";
-import { fetchStatusText } from "./status";
-import { formatWhatsNewCard, whatsNewForUpdate } from "./whats-new";
-import { CLI_VERSION } from "./version";
 import { withoutModelPersistence } from "./default-model";
 import { pickerEntry } from "./model-picker";
 import { openBrowser } from "./browser";
@@ -46,8 +42,6 @@ import {
   type SavedCreditsGuard,
 } from "./saved-credits";
 import { notifyAllowance } from "./allowance-counter";
-import { EXACT_SEMVER, npmChildEnv, resolveNpmCliPath } from "./npm-cli";
-import { withGlobalInstallLock } from "./self-update";
 import type { ExperimentVariant } from "@freepi/shared";
 
 export interface CreateCommandsOptions {
@@ -57,10 +51,6 @@ export interface CreateCommandsOptions {
   fetchImpl?: typeof fetch;
   /** Injected in tests; defaults to browser.ts's opener. */
   openBrowserImpl?: (url: string) => unknown;
-  /** Newer CLI version available on /client-version, when one exists. */
-  updateLatest?: string;
-  /** Recent changelog entries from /client-version, so /whats-new shows newer releases too. */
-  serverWhatsNew?: ChangelogEntry[];
   /** Injected in tests; defaults to process.platform. */
   platform?: NodeJS.Platform;
   /** Set after a successful /login so the next restart uses the GitHub JWT. */
@@ -226,145 +216,6 @@ export async function sendFeedback(opts: CreateCommandsOptions, args: string, ct
   );
   if (r.ok) ctx.ui.notify(`Thanks for the feedback (#${r.id}).`, "info");
   else ctx.ui.notify(r.message, "error");
-}
-
-// ---- /whats-new -----------------------------------------------------------
-
-/** Shows release highlights — including any newer version available on the server. */
-export function showWhatsNew(
-  ctx: NotifyContext,
-  opts?: { updateLatest?: string; serverWhatsNew?: ChangelogEntry[]; cliVersion?: string; env?: Record<string, string | undefined> },
-): void {
-  const running = opts?.cliVersion ?? CLI_VERSION;
-  const env = opts?.env ?? process.env;
-  const upcoming = whatsNewForUpdate(running, opts?.updateLatest, opts?.serverWhatsNew);
-  const parts: string[] = [];
-
-  if (opts?.updateLatest && upcoming.length > 0) {
-    const upgradeHint = isEphemeralNpx(env)
-      ? `run \`npx -y free-pi-cli@${opts.updateLatest}\` to upgrade.`
-      : "run /update to upgrade.";
-    parts.push(
-      formatWhatsNewCard({
-        title: `Available in Freepi ${opts.updateLatest}`,
-        subtitle: `You're on ${running} — ${upgradeHint}`,
-        entries: upcoming,
-      }),
-    );
-  }
-
-  parts.push(
-    formatWhatsNewCard({
-      title: `Installed: Freepi ${running}`,
-      entries: CHANGELOG_HIGHLIGHTS.slice(0, 3),
-    }),
-  );
-
-  ctx.ui.notify(parts.join("\n\n"), "info");
-}
-
-// ---- /update --------------------------------------------------------------
-
-export interface UpdateDeps {
-  env?: Record<string, string | undefined>;
-  /** Exact target version advertised by /client-version (falls back to npm `latest` tag). */
-  targetVersion?: string;
-  /** Running CLI version; injected in tests. */
-  cliVersion?: string;
-  /** Installs free-pi-cli globally; injected in tests. */
-  installLatest?: (pkgSpec: string) => Promise<{ ok: boolean }>;
-  /** Injected in tests: the default installer's spawn. Defaults to child_process.spawn. */
-  spawnImpl?: typeof import("node:child_process").spawn;
-  /** Injected in tests; defaults to process.platform. */
-  platform?: NodeJS.Platform;
-  /** Injected in tests; defaults to the user's home directory. */
-  home?: string;
-  /**
-   * Injected in tests; defaults to process.execPath. npm runs as
-   * `<execPath> <npm-cli.js>` — never a bare `npm` resolved through PATH,
-   * where a project's node_modules/.bin/npm shim would win (Astra finding).
-   */
-  execPath?: string;
-  /** Injected in tests; defaults to fs.existsSync (inside npm-cli.ts). */
-  exists?: (path: string) => boolean;
-}
-
-function isEphemeralNpx(env: Record<string, string | undefined>): boolean {
-  return env.npm_command === "exec" || env.npm_lifecycle_event === "npx";
-}
-
-function updatePackageSpec(targetVersion?: string): string {
-  return targetVersion && EXACT_SEMVER.test(targetVersion) ? `free-pi-cli@${targetVersion}` : "free-pi-cli@latest";
-}
-
-async function defaultInstallLatest(deps: UpdateDeps, pkgSpec: string): Promise<{ ok: boolean }> {
-  const spawnImpl = deps.spawnImpl ?? (await import("node:child_process")).spawn;
-  const execPath = deps.execPath ?? process.execPath;
-  const platform = deps.platform ?? process.platform;
-  const home = deps.home ?? homedir();
-  // npm's own npm-cli.js beside the running node (shared trust boundary with
-  // relaunch and self-update — see npm-cli.ts). Missing/broken -> fail
-  // bounded; never fall back to resolving `npm` through PATH.
-  const npmCli = resolveNpmCliPath("npm-cli.js", {
-    execPath,
-    platform,
-    exists: deps.exists,
-  });
-  if (!npmCli) return { ok: false };
-  return withGlobalInstallLock(
-    () =>
-      new Promise((resolve) => {
-        // Spawning node.exe on npm-cli.js needs no shell even on Windows — this
-        // both fixes the old EINVAL-on-.cmd failure there (CVE-2024-27980) and
-        // removes cmd.exe's cwd-before-PATH resolution entirely.
-        const child = spawnImpl(execPath, [npmCli, "install", "-g", pkgSpec], {
-          stdio: "ignore",
-          shell: false,
-          windowsHide: true,
-          // Never the project folder: npm must not read a hostile repo's .npmrc.
-          // Same boundary as createRealSpawn (real-spawn.ts).
-          cwd: home,
-          env: npmChildEnv(deps.env ?? process.env, execPath, process.cwd(), home, platform),
-        });
-        child.on("error", () => resolve({ ok: false }));
-        child.on("close", (code) => resolve({ ok: code === 0 }));
-      }),
-  );
-}
-
-/**
- * On-demand update. Under npx, prints the exact npx command when behind an
- * advertised version or reports already-latest; a global install runs
- * `npm install -g free-pi-cli@<target|latest>` serialized with background updates.
- * Never throws.
- */
-export async function runUpdate(ctx: NotifyContext, deps: UpdateDeps = {}): Promise<void> {
-  const env = deps.env ?? process.env;
-  const running = deps.cliVersion ?? CLI_VERSION;
-  const pkgSpec = updatePackageSpec(deps.targetVersion);
-  if (isEphemeralNpx(env)) {
-    if (deps.targetVersion && EXACT_SEMVER.test(deps.targetVersion) && compareVersions(deps.targetVersion, running) === 1) {
-      ctx.ui.notify(
-        `You're running via npx (${running}). To run ${deps.targetVersion}, restart with: npx -y ${pkgSpec}`,
-        "info",
-      );
-      return;
-    }
-    ctx.ui.notify("You're running via npx, which always fetches the latest — you're already up to date.", "info");
-    return;
-  }
-  ctx.ui.notify(`Updating free-pi-cli… (npm install -g ${pkgSpec})`, "info");
-  try {
-    const { ok } = await (deps.installLatest ? deps.installLatest(pkgSpec) : defaultInstallLatest(deps, pkgSpec));
-    ctx.ui.notify(
-      ok
-        ? "Updated — restart free-pi-cli to use the new version."
-        : `Update failed. Try manually: npm install -g ${pkgSpec}`,
-      ok ? "info" : "error",
-    );
-  } catch {
-    ctx.ui.notify(`Update failed. Try manually: npm install -g ${pkgSpec}`, "error");
-  }
 }
 
 // ---- /login ---------------------------------------------------------------
@@ -807,15 +658,6 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
       pi.registerCommand("close-other-session", {
         description: "Clear your other running Freepi session (use if a previous one is stuck).",
         handler: (_args, ctx) => closeOtherSession(opts, ctx),
-      });
-      pi.registerCommand("whats-new", {
-        description: "Show what's new in recent Freepi releases.",
-        handler: async (_args, ctx) =>
-          showWhatsNew(ctx, { updateLatest: opts.updateLatest, serverWhatsNew: opts.serverWhatsNew }),
-      });
-      pi.registerCommand("update", {
-        description: "Update free-pi-cli to the latest version.",
-        handler: (_args, ctx) => runUpdate(ctx, { targetVersion: opts.updateLatest }),
       });
       // /login is a pi built-in, so pi would skip an extension command of that name (and warn at startup).
       // pi-launch.ts installs the handler with installLoginHandler; registerBugAutocomplete lists it.

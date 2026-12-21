@@ -78,7 +78,6 @@ function deps(stub: Stub, overrides: Partial<RunDeps> = {}) {
     launchPi: async () => {},
     log: (m) => logs.push(m),
     checkClientVersion: async () => ({ action: "ok" }),
-    maybeSelfUpdate: async (action) => (action === "notice" ? "notice" : "blocked"),
     // A desktop with a browser, whatever machine the test runs on.
     env: {},
     platform: "darwin",
@@ -100,19 +99,16 @@ describe("version check comes first", () => {
         order.push("consent");
         return true;
       },
-      relaunchLatest: async (latest) => {
-        order.push(`relaunch:${latest}`);
-        return 0;
-      },
     });
-    expect(await run(d.base, [])).toBe(0);
+    expect(await run(d.base, [])).toBe(1);
     stub.stop();
-    expect(order).toEqual(["version", "relaunch:0.9.0"]);
+    expect(order).toEqual(["version"]);
+    expect(d.logs.join("\n")).toContain("too old");
     expect(stub.paths).toEqual([]);
     expect(d.logs.join("\n")).not.toContain("Tell Freepi what to build");
   });
 
-  test("when relaunch is not possible it prints the manual update message at once, never asking for consent", async () => {
+  test("a below-min version prints the manual update message at once, never asking for consent", async () => {
     const stub = startStub();
     let consent = 0;
     const d = deps(stub, {
@@ -121,12 +117,11 @@ describe("version check comes first", () => {
         consent++;
         return true;
       },
-      relaunchLatest: async () => undefined,
     });
     expect(await run(d.base, [])).toBe(1);
     stub.stop();
     expect(consent).toBe(0);
-    expect(d.logs.join("\n")).toContain("npx --yes free-pi-cli@latest");
+    expect(d.logs.join("\n")).toContain("too old");
     expect(stub.paths).toEqual([]);
   });
 

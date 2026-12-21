@@ -104,7 +104,6 @@ async function launch(opts: {
         action: "ok",
         ...(opts.arm ? { experiments: { first_session_starter: { variant: opts.arm } } } : {}),
       }),
-      maybeSelfUpdate: async () => "blocked",
       stdinIsTTY: opts.tty ?? true,
       askStarterKey: async () => {
         asked++;

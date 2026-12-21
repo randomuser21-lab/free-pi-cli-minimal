@@ -2,8 +2,6 @@
 // short). They target waste seen in real sessions: turns that end on a plan
 // instead of a tool call, retry loops, "done" claims nobody checked, huge
 // single writes that hit the output limit, printed secrets, and risky actions.
-import type { CostArm } from "./cost-experiment";
-
 export const AGENT_RULES = `## Working rules
 - When you say you will run, check, or change something, make that tool call in the same
   turn. Never end a turn with only a plan or a script printed as text.
@@ -31,10 +29,6 @@ export const AGENT_RULES = `## Working rules
   credentials, system or boot settings, bulk permission changes, remote root sessions.
 - After finishing a task, suggest one concrete next step.`;
 
-/**
- * The rules for every arm. The efficiency arm's extra line (EFFICIENCY_RULE) is not part of the session-wide prompt: the cost
- * experiment extension adds it per run, only when the run is on a free-pi model (cost-experiment.ts).
- */
-export function agentRulesFor(_arm: CostArm | undefined): string {
+export function agentRulesFor(): string {
   return AGENT_RULES;
 }

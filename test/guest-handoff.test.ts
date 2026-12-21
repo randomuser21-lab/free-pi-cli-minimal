@@ -137,7 +137,6 @@ function runDeps(
     launchPi: async () => {},
     log: () => {},
     checkClientVersion: async () => ({ action: "ok" }),
-    maybeSelfUpdate: async () => "notice",
     ...overrides,
   });
 }

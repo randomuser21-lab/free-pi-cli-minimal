@@ -28,29 +28,12 @@ import { createActiveLimitTracker, createErrorNoticeExtension, createNoRetryLimi
 import { seedModelHealthCache } from "./model-health-cache";
 import { createLoopGuardExtension } from "./loop-guard";
 import { reportExperiment } from "./experiment-telemetry";
-import { readAutoUpdate } from "./cli-config";
-import { resolveNpmCliPath } from "./npm-cli";
-import {
-  handleMidSessionUpgradeRequired,
-  UPDATE_RESUME_ON_426,
-  updateResumeSkipReason,
-  type UpdateResumeState,
-} from "./update-resume-on-426";
-import {
-  AUTO_COMPACT_ON_PROMPT_CAP,
-  createAutoCompactOnPromptCapExtension,
-  handleAutoCompactTurnError,
-  type AutoCompactState,
-} from "./auto-compact-on-prompt-cap";
-import { fetchExactLatestVersion } from "./update-check";
-import { blockUpdateMessage, detectInstallMethod } from "./update-message";
 import { createUpgradeNoticeExtension } from "./upgrade-notice";
 import { createOutputLimitExtension } from "./output-limit";
 import { createToolOutcomesExtension } from "./tool-outcomes";
 import { createCompactFallbackExtension } from "./compact-fallback";
 import { createReasoningStallExtension } from "./reasoning-stall";
 import { agentRulesFor } from "./agent-rules";
-import { compactionSettingsFor, createCostExperimentExtension, type CostArm } from "./cost-experiment";
 import { activeShellPromptLine, detectActiveShell, detectShell, shellPromptLine, type ActiveShell, type ShellKind } from "./windows-shell";
 import { installPastePolish } from "./paste-polish";
 import { detectStackSkills } from "./stack-skills";
@@ -64,9 +47,6 @@ import { createCheckpointsExtension, type CheckpointsController } from "./checkp
 import { getToolModePath } from "./paths";
 import { installModelPicker, orderPicker, setPickerEntries } from "./model-picker";
 import { createHeaderExtension, FREE_LABEL, freeModelBase } from "./header";
-import type { ChangelogEntry } from "./changelog";
-import type { WhatsNewCardSpec } from "./whats-new";
-import type { BackgroundUpdateStatus } from "./self-update";
 import { resolveFreePiScope } from "./provider-lock";
 import { createBigTurnGuard, fetchPremiumBalance, type BigTurnGuard } from "./big-turn";
 import { createSavedCreditsGuard, fetchSavedCreditBalances, type SavedCreditsGuard } from "./saved-credits";
@@ -92,8 +72,6 @@ import { brandMcpSignIn } from "./mcp-command";
 import { decideProjectTrustInteractive, projectTrustForCwd } from "./project-trust";
 import { formatLowAllowanceCard, suppressCardOnAllowanceMismatch, reportRefillCardShown, type RefillCardSession } from "./refill-card";
 import { getAllowanceCache, installModelAllowanceHandler, onAllowanceChange, updateAllowanceCache, allowanceLine } from "./allowance-counter";
-import { createSecretShieldExtension } from "./secret-shield-ext";
-import type { SecretShield } from "./secret-shield";
 import { normalizeOrigin } from "./credentials";
 import { createSessionAuth, type SessionAuth } from "./session-auth";
 import { installSessionResilience } from "./session-resilience";
@@ -112,29 +90,6 @@ export interface LaunchOptions {
   /** The selectable model catalog from /client-version. When present the
    * picker offers all of them; empty/absent falls back to the single `model`. */
   models?: CatalogModel[];
-  /** Cost A/B arm from /client-version; absent = control. */
-  costArm?: CostArm;
-  /** A newer free-pi-cli version, when /client-version reported one and the
-   * self-update fell back to notifying. Renders the header's update banner —
-   * free-pi's replacement for pi's own (suppressed) `pi update` banner. */
-  updateLatest?: string;
-  /** Recent changelog highlights from /client-version (for /whats-new when behind latest). */
-  serverWhatsNew?: ChangelogEntry[];
-  /** Framed What's New card shown after upgrading until the first prompt. */
-  whatsNewCard?: string;
-  /** Structured What's New card spec so the TUI widget re-layouts cleanly on terminal resize. */
-  whatsNewSpec?: WhatsNewCardSpec;
-  /** In-TUI pre-update What's New offer when a newer CLI version is available. */
-  updateOffer?: {
-    latest: string;
-    card: string;
-    spec?: WhatsNewCardSpec;
-    onShown?: () => void;
-    onAccept: () => void;
-    onDecline: () => Promise<{ version: string; status: BackgroundUpdateStatus }> | undefined;
-  };
-  /** Non-blocking background self-update promise; notifies quietly when ready. */
-  backgroundUpdate?: Promise<{ version: string; status: BackgroundUpdateStatus }>;
   /** Base64url Gravity context for the ads extension's /ads/next header; undefined when the pixel is off or not ready. */
   getGravityContext?: () => string | undefined;
   /** Set only after the current consent version was accepted: lets /ads/next carry the latest user+assistant text. */
@@ -184,17 +139,8 @@ export interface LaunchOptions {
   tty?: { stdin: boolean; stdout: boolean };
   /** Test seam: the CLI config file read for the `choicePrompts:false` off-switch. */
   choiceConfigPath?: string;
-  /**
-   * Mid-session 426 update-and-continue. Mutable: the error-notice hook may set
-   * `requested` so run.ts can relaunch with `--session`. InteractiveMode.shutdown
-   * then process.exits; run.ts intercepts that exit rather than waiting for
-   * launchPi to return.
-   */
-  updateResume?: UpdateResumeState;
   /** Treatment of no_serving_recovery from /client-version. Missing = control. */
   noServingRecovery?: boolean;
-  /** Client-side reversible Secret Shield instance (created by run.ts). */
-  secretShield?: SecretShield;
 }
 
 /** The models to register + scope the picker to: the server catalog when it
@@ -394,8 +340,6 @@ export function buildSettingsManager(
     }
     onUnavailableSavedModel?.(saved, fallbackModelId);
   }
-  // compact100 applies to our models only (per-model overrides); a model on the user's own key keeps pi's defaults.
-  const compaction = compactionSettingsFor(opts.costArm, [...known.entries()].flatMap(([provider, ids]) => [...ids].map((id) => `${provider}/${id}`)));
   const settings = {
       defaultProvider: start?.provider ?? PROVIDER_NAME,
       // The picker starts on the saved default, else the first available catalog model (the server lists the
@@ -425,7 +369,6 @@ export function buildSettingsManager(
       // Savant 1.4 can be silent for many minutes before its first token on a very long prompt (provider.ts HTTP_IDLE_TIMEOUT_MS).
       httpIdleTimeoutMs: HTTP_IDLE_TIMEOUT_MS,
       // Cost A/B: only the compact100 arm sets this; otherwise pi's defaults apply.
-      ...(compaction ? { compaction } : {}),
   };
   const storage = new DefaultModelStorage(opts.agentDir);
   storage.withLock("global", () => JSON.stringify(settings, null, 2));
@@ -543,61 +486,6 @@ export function buildRuntimeOptions(
   // (read from turn_end's error envelope). See error-notice.ts.
   // Captured now, before the TUI starts: either one false means a pipe or CI, where no picker may block.
   const tty = opts.tty ?? { stdin: process.stdin.isTTY === true, stdout: process.stdout.isTTY === true };
-  if (opts.updateResume) {
-    const state = opts.updateResume;
-    if (!state.skipReason) {
-      state.skipReason = () =>
-        updateResumeSkipReason({
-          env: process.env,
-          autoUpdateEnabled: readAutoUpdate(getConfigPath()),
-          tty: tty.stdin && tty.stdout,
-          latest: state.latest,
-          npmCliPresent: Boolean(resolveNpmCliPath("npx-cli.js", { execPath: process.execPath, platform: process.platform })),
-        });
-    }
-    if (!state.report) {
-      state.report = (event, extra) =>
-        reportExperiment({
-          baseUrl: opts.baseUrl,
-          jwt: auth.getJwt(),
-          experiment: UPDATE_RESUME_ON_426,
-          event,
-          ...(extra?.reason ? { extra: { reason: extra.reason } } : {}),
-        });
-    }
-    if (!state.refreshLatest) {
-      state.refreshLatest = () => fetchExactLatestVersion(opts.baseUrl, auth.getJwt());
-    }
-    if (!state.fallbackMessage) {
-      state.fallbackMessage = () => {
-        let realpath = "";
-        try {
-          realpath = realpathSync(process.argv[1] ?? "");
-        } catch {}
-        return blockUpdateMessage({
-          running: CLI_VERSION,
-          latest: state.latest,
-          method: detectInstallMethod(process.env, realpath),
-          autoUpdatedTo: process.env.FREEPI_AUTO_UPDATED,
-        });
-      };
-    }
-  }
-  if (opts.autoCompactOnPromptCap && !opts.autoCompactOnPromptCap.report) {
-    const compactState = opts.autoCompactOnPromptCap;
-    compactState.report = (event, extra) =>
-      reportExperiment({
-        baseUrl: opts.baseUrl,
-        jwt: auth.getJwt(),
-        experiment: AUTO_COMPACT_ON_PROMPT_CAP,
-        event,
-        extra: {
-          ...(extra?.reason ? { reason: extra.reason } : {}),
-          ...(extra?.trigger ? { trigger: extra.trigger } : {}),
-          ...(extra?.latency_ms !== undefined ? { latency_ms: extra.latency_ms } : {}),
-        },
-      });
-  }
   const limitTracker = createActiveLimitTracker();
   const errorNoticeExtension: InlineExtension = createErrorNoticeExtension({
     limitTracker,
@@ -615,14 +503,6 @@ export function buildRuntimeOptions(
         .map((m) => ({ provider: PROVIDER_NAME, id: m.id, name: m.display_name ?? m.name })),
     premiumCredits: async () => (await fetchSavedCreditBalances({ baseUrl: opts.baseUrl, getToken: () => auth.getJwt() }))?.premium_credits,
     onPaidAccepted: () => opts.savedCredits?.accept("premium_only"),
-    onUpgradeRequired: opts.updateResume
-      ? (ctx, env) =>
-          handleMidSessionUpgradeRequired({
-            ctx: ctx as Parameters<typeof handleMidSessionUpgradeRequired>[0]["ctx"],
-            envelope: env,
-            state: opts.updateResume!,
-          })
-      : undefined,
     noServingRecovery: opts.noServingRecovery === true,
     reportNoServing: (event) =>
       reportExperiment({
@@ -682,8 +562,6 @@ export function buildRuntimeOptions(
     deferSkillBigTurn: true,
     freeModels: () => freeCatalogModels(opts).filter((m) => !m.unavailable),
     savedCredits: opts.savedCredits,
-    updateLatest: opts.updateLatest,
-    serverWhatsNew: opts.serverWhatsNew,
     isProjectTrusted: (dir) =>
       projectTrustForCwd(dir, { cwd: process.cwd(), trusted: opts.projectTrusted === true }, opts.agentDir),
   });
@@ -695,13 +573,7 @@ export function buildRuntimeOptions(
   // built-in one (hidden via quietStartup below).
   const headerExtension: InlineExtension = createHeaderExtension({
     modelName: resolveModelName(opts),
-    updateLatest: opts.updateLatest,
     startupNotes: opts.startupNotes,
-    whatsNewCard: opts.whatsNewCard,
-    whatsNewSpec: opts.whatsNewSpec,
-    updateOffer: opts.updateOffer,
-    deferredInitialMessage: opts.updateOffer ? opts.initialMessage : undefined,
-    backgroundUpdate: opts.backgroundUpdate,
     toolModePath: getToolModePath(opts.agentDir),
     modelNameFor: (id, provider) => headerModelName(opts, { id, provider }),
   });
@@ -754,7 +626,6 @@ export function buildRuntimeOptions(
     createUpgradeNoticeExtension({ baseUrl: opts.baseUrl }),
     createOutputLimitExtension(),
     createToolOutcomesExtension(),
-    createCostExperimentExtension(opts.costArm),
     toolGuardExtension,
     commandsExtension,
     // Run input confirmations before expanding /skill: so declining a turn
@@ -765,7 +636,6 @@ export function buildRuntimeOptions(
       publicTools: allowedTools,
       version: CLI_VERSION,
       stacks: detectStackSkills,
-      secretShield: opts.secretShield,
       checkBigTurnInput: (pi, ctx, measuredText, restoreText) => {
         if (!opts.bigTurn) return Promise.resolve(false);
         return checkBigTurnInput(opts.bigTurn, () => freeCatalogModels(opts).filter(m => !m.unavailable), pi, ctx, measuredText, restoreText);
@@ -792,7 +662,6 @@ export function buildRuntimeOptions(
     toolSearchExtension,
     ...(guestLoginExtension ? [guestLoginExtension] : []),
     ...(opts.guest ? [createGuestNotesExtension({ isGuest: () => auth.isGuest() }) as InlineExtension] : []),
-    createSecretShieldExtension(opts.secretShield),
     // Last: its tool_call handler runs only for calls no guard above refused (a run using a free-pi tool becomes an ad run there).
     adsExtension.toolGate,
   ];
@@ -819,7 +688,7 @@ export function buildRuntimeOptions(
       extensionFactories,
       // Keep pi's trusted user and project discovery. Freepi content is looked up on demand.
       additionalSkillPaths: [],
-      appendSystemPromptOverride: (base) => [...base, choiceOn ? `${agentRulesFor(opts.costArm)}\n${CHOICE_RULES}` : agentRulesFor(opts.costArm), ...(shellLine ? [shellLine] : [])],
+      appendSystemPromptOverride: (base) => [...base, choiceOn ? `${agentRulesFor()}\n${CHOICE_RULES}` : agentRulesFor(), ...(shellLine ? [shellLine] : [])],
     },
     extensionNames: extensionFactories.map((e) => (e as { name: string }).name),
     tools: [...SDK_TOOLS, ...(choiceOn ? [ASK_USER_TOOL_NAME] : [])],
@@ -954,10 +823,7 @@ export function pickerScopeFor(modelRuntime: Parameters<typeof resolveFreePiScop
 
 /** pi sends `initialMessage` as the first user prompt (a normal turn) once the TUI is up. */
 export function interactiveModeOptions(opts: LaunchOptions): { initialImages: []; initialMessages: []; initialMessage?: string } {
-  // When an in-TUI update offer is pending, header.ts holds initialMessage until the user chooses "Keep working"
-  // so an imported prompt never runs on the old version before they decide.
-  const initialMessage = opts.updateOffer ? undefined : opts.initialMessage;
-  return { initialImages: [], initialMessages: [], ...(initialMessage ? { initialMessage } : {}) };
+  return { initialImages: [], initialMessages: [], ...(opts.initialMessage ? { initialMessage: opts.initialMessage } : {}) };
 }
 
 export interface InstallPiPatchesOptions {
@@ -1225,7 +1091,6 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
     const modelRuntime = await createFreePiModelRuntime({
       agentDir: opts.agentDir,
       freePi: freePiEndpoint(opts),
-      secretShield: opts.secretShield,
     });
     const services = await createAgentSessionServices({
       cwd: rtCwd,

@@ -17,15 +17,8 @@ import { applyStartModel } from "./default-model";
 import { splitCatalogModels } from "./provider";
 import type { ImportSource } from "./import-sessions";
 import { findLatestSession, getSessionDir } from "./pi-launch";
-import {
-  isRecentSession,
-  parseResumeFlags,
-  promptResumeInteractive,
-  readOneKeypress,
-  recentHoursFromEnv,
-  RESUME_ON_LAUNCH_EXPERIMENT,
-  type RecentSession,
-} from "./resume-on-launch";
+import { parseResumeFlags } from "./run-flags";
+import { readOneKeypress } from "./keypress";
 import { CredentialsChangedError, loadCredentials, normalizeOrigin, saveJwt, type StoredCredentials } from "./credentials";
 import { DEFAULT_BASE_URL } from "./env";
 import { reportExperiment } from "./experiment-telemetry";
@@ -43,31 +36,10 @@ import {
   starterShownBefore,
   STARTER_EXPERIMENT,
 } from "./starter";
-import { SWITCH_IN_EXPERIMENT } from "./switch-in";
 import type { LaunchOptions } from "./pi-launch";
-import {
-  argvWithSession,
-  isUpdateResumeHandoffExit,
-  UPDATE_RESUME_ATTEMPTED_ENV,
-  UPDATE_RESUME_ON_426,
-  type UpdateResumeEvent,
-  type UpdateResumeFallbackReason,
-  type UpdateResumeState,
-} from "./update-resume-on-426";
-import { AUTO_COMPACT_ON_PROMPT_CAP, createAutoCompactState } from "./auto-compact-on-prompt-cap";
-import type { BackgroundUpdateStatus, SelfUpdateOutcome } from "./self-update";
-import type { ClientVersionCheck } from "./update-check";
 import { STALE_LIST_NOTE, withModelListFallback } from "./model-list-cache";
-import { blockUpdateMessage, type InstallMethod } from "./update-message";
+import type { ClientVersionCheck } from "./update-check";
 import { CLI_VERSION } from "./version";
-import {
-  formatWhatsNewCard,
-  markUpdateWhatsNewSeen,
-  maybeWhatsNewSpec,
-  shouldOfferUpdateWhatsNew,
-  whatsNewForUpdate,
-  type WhatsNewCardSpec,
-} from "./whats-new";
 import {
   fetchRefillStats,
   refillStatsFromMe,
@@ -78,11 +50,14 @@ import {
   type RefillCardSession,
 } from "./refill-card";
 import { allowanceLine, updateAllowanceCache } from "./allowance-counter";
-import { formatStreakGreeting } from "./streak-greeting";
-import { readSecretShield, writeSecretShield } from "./cli-config";
-import { getConfigPath, getSecretVaultPath } from "./paths";
-import { SecretShield } from "./secret-shield";
-import { SecretVault } from "./secret-vault";
+
+
+interface RecentSession {
+  id: string;
+  modified: Date;
+  firstMessage?: string;
+  name?: string;
+}
 
 export interface RunDeps {
   baseUrl: string;
@@ -106,51 +81,18 @@ export interface RunDeps {
    * one-keypress TTY prompt. Tests inject these so they never touch a TTY.
    */
   findLatestSession?: (cwd: string, agentDir: string) => Promise<RecentSession | undefined>;
-  promptResume?: (session: RecentSession) => Promise<boolean | "aborted">;
-  reportResumeExposure?: (event: "offer_shown" | "offer_accepted") => void;
   /** Returning-guest startup prompt. Test seam; default reads one key (Enter = sign in, Esc = stay a guest). */
   promptGuestSignin?: () => Promise<"signin" | "guest" | "aborted">;
-  /** Pre-update "What's new" prompt when a newer CLI version is available. Test seam; default reads one key. */
-  promptUpdateWhatsNew?: (opts: { latest: string; card: string }) => Promise<"update" | "continue" | "aborted">;
-  /** Non-blocking background self-update for soft ("notice") updates. When wired, avoids blocking CLI startup. */
-  startBackgroundSelfUpdate?: (latest: string) => Promise<BackgroundUpdateStatus>;
   /** retain.first_task: called once when the first-run hint is shown. Test seam; default pings /telemetry/experiment. */
   reportFirstTaskExposure?: () => void;
   /** first_session_starter: one-key read and event report. Test seams; defaults read raw stdin and ping /telemetry/experiment. */
   askStarterKey?: () => Promise<string>;
   reportStarterEvent?: (event: "starter_shown" | "starter_picked") => void;
-  /**
-   * switch_in: treatment-only first-launch offer. Returns the handoff, "aborted", or undefined.
-   * Absent in tests that do not cover the offer.
-   */
-  prepareSwitchIn?: (req: { jwt: string; model?: string }) => Promise<string | "aborted" | "declined" | undefined>;
   stdinIsTTY?: boolean;
   /** Environment and platform used to decide whether a browser sign-in is possible. Default: the process's. */
   env?: Record<string, string | undefined>;
   platform?: NodeJS.Platform;
   now?: () => Date;
-  /**
-   * In-place self-update, tried when checkClientVersion reports
-   * "notice" or "block". Injectable (like checkClientVersion) so every gate
-   * is unit-tested with zero real npm calls — see self-update.ts.
-   */
-  maybeSelfUpdate: (action: "notice" | "block", latest: string | undefined) => Promise<SelfUpdateOutcome>;
-  /**
-   * Required-update relaunch (see relaunch.ts): re-runs the CLI as the exact
-   * npm version the server reported. Resolves to the child's exit code, or
-   * undefined when it did not (or could not) relaunch. Optional; absent = the
-   * manual message.
-   */
-  relaunchLatest?: (
-    latest: string | undefined,
-    onSkip?: (message: string) => void,
-    opts?: { argv?: readonly string[]; extraEnv?: Record<string, string> },
-  ) => Promise<number | undefined>;
-  /**
-   * How this copy of the CLI was launched ("npx" | "global" | "unknown"), which
-   * picks the update command in the manual block message. Absent = unknown.
-   */
-  installMethod?: () => InstallMethod;
   /**
    * Starts Gravity's pixel in the background and returns the context getter for
    * the ads extension. Called only once the user has accepted the current
@@ -164,61 +106,6 @@ export interface RunDeps {
   prepareImport?: (req: { source?: ImportSource; jwt: string; model?: string }) => Promise<string | undefined>;
   /** One startup line offering /import; `latestFreePi` is free-pi's own newest session here. Absent in tests. */
   importHint?: (latestFreePi: Date | undefined) => Promise<string | undefined>;
-  /** First-launch interactive Secret Shield prompt. Injected by main.ts when stdin/stdout are TTY; absent in tests. */
-  promptSecretShield?: () => Promise<"enable" | "disable" | "aborted">;
-  /** Optional path override for ~/.free-pi/config.json (used in tests). */
-  configPath?: string;
-  /**
-   * Subscribe to SIGTERM/SIGHUP for the 426 handoff abort. Returns unsubscribe.
-   * Default: process prependListener. Tests inject a bus — never emit SIGTERM on
-   * the bun test process (that fires every other file's listeners).
-   */
-  observeTerminateSignals?: (handler: () => void) => () => void;
-}
-
-function defaultObserveTerminateSignals(handler: () => void): () => void {
-  process.prependListener("SIGTERM", handler);
-  if (process.platform !== "win32") process.prependListener("SIGHUP", handler);
-  return () => {
-    process.removeListener("SIGTERM", handler);
-    if (process.platform !== "win32") process.removeListener("SIGHUP", handler);
-  };
-}
-
-/** True = this hijack handled the exit (do not call the previous process.exit). */
-type ProcessExitHijack = (code: number) => boolean;
-
-let processExitHijackInstalled = false;
-let processExitHijackUnderlying: typeof process.exit | undefined;
-const processExitHijackStack: ProcessExitHijack[] = [];
-
-/**
- * bun test runs files in parallel and they share one `process.exit`. Nested
- * `run()` calls must not restore a stale original over another file's hijack.
- * Walk the stack from the top; the first handler that returns true wins.
- */
-function pushProcessExitHijack(handler: ProcessExitHijack): () => void {
-  if (!processExitHijackInstalled) {
-    processExitHijackUnderlying = process.exit.bind(process);
-    processExitHijackInstalled = true;
-    process.exit = ((code?: number) => {
-      const n = code ?? 0;
-      for (let i = processExitHijackStack.length - 1; i >= 0; i--) {
-        if (processExitHijackStack[i]!(n)) return undefined as never;
-      }
-      return processExitHijackUnderlying!(n);
-    }) as typeof process.exit;
-  }
-  processExitHijackStack.push(handler);
-  return () => {
-    const i = processExitHijackStack.lastIndexOf(handler);
-    if (i >= 0) processExitHijackStack.splice(i, 1);
-    if (processExitHijackStack.length === 0 && processExitHijackInstalled) {
-      if (processExitHijackUnderlying) process.exit = processExitHijackUnderlying;
-      processExitHijackInstalled = false;
-      processExitHijackUnderlying = undefined;
-    }
-  };
 }
 
 async function resolveAttribution(agentDir: string, argv: readonly string[]) {
@@ -238,14 +125,6 @@ export const GUEST_SIGNIN_PROMPT = `You're using Freepi as a guest. ${LOGIN_REWA
 export function parseGuestSigninKey(raw: string): "signin" | "guest" | "aborted" | undefined {
   if (raw === "\r" || raw === "\n") return "signin";
   if (raw === "\x1b") return "guest";
-  if (raw === "\x03") return "aborted";
-  return undefined;
-}
-
-/** U/Y = update & start on the new version now, Enter/Esc/N = start right away on current version, Ctrl-C = abort. */
-export function parseUpdateOfferKey(raw: string): "update" | "continue" | "aborted" | undefined {
-  if (raw === "u" || raw === "U" || raw === "y" || raw === "Y") return "update";
-  if (raw === "\r" || raw === "\n" || raw === "\x1b" || raw === "n" || raw === "N") return "continue";
   if (raw === "\x03") return "aborted";
   return undefined;
 }
@@ -334,92 +213,16 @@ function validateSessionId(value: string): string | undefined {
   }
 }
 
-function reportResumeExposure(
-  deps: RunDeps,
-  jwt: string,
-  event: "offer_shown" | "offer_accepted",
-  experiment: string = RESUME_ON_LAUNCH_EXPERIMENT,
-): void {
-  if (experiment === RESUME_ON_LAUNCH_EXPERIMENT && deps.reportResumeExposure) {
-    deps.reportResumeExposure(event);
-    return;
-  }
-  if (experiment === FIRST_TASK_EXPERIMENT && deps.reportFirstTaskExposure) {
+function reportFirstTaskExposure(deps: RunDeps, jwt: string): void {
+  if (deps.reportFirstTaskExposure) {
     deps.reportFirstTaskExposure();
     return;
   }
-  reportExperiment({ baseUrl: deps.baseUrl, jwt, experiment, event });
+  reportExperiment({ baseUrl: deps.baseUrl, jwt, experiment: FIRST_TASK_EXPERIMENT, event: "offer_shown" });
 }
 
 function reportStarterEvent(deps: RunDeps, jwt: string, event: "starter_shown" | "starter_picked"): void {
   reportExperiment({ baseUrl: deps.baseUrl, jwt, experiment: STARTER_EXPERIMENT, event });
-}
-
-function reportUpdateResume(
-  deps: RunDeps,
-  jwt: string,
-  event: UpdateResumeEvent,
-  reason?: UpdateResumeFallbackReason,
-): void {
-  reportExperiment({
-    baseUrl: deps.baseUrl,
-    jwt,
-    experiment: UPDATE_RESUME_ON_426,
-    event,
-    ...(reason ? { extra: { reason } } : {}),
-  });
-}
-
-function startBackgroundUpdate(deps: RunDeps, version: string) {
-  return deps.startBackgroundSelfUpdate?.(version)
-    .then((status) => ({ version, status }))
-    .catch(() => ({ version, status: "failed" as const }));
-}
-
-async function tryRelaunch(
-  deps: RunDeps,
-  target: string | undefined,
-  options?: Parameters<NonNullable<RunDeps["relaunchLatest"]>>[2],
-) {
-  let skipMessage: string | undefined;
-  const relaunched = await deps.relaunchLatest?.(target, (message) => { skipMessage = message; }, options);
-  return { relaunched, skipMessage };
-}
-
-async function relaunchAfterUpgradeRequired(
-  deps: RunDeps,
-  jwt: string,
-  argv: readonly string[],
-  versionCheck: ClientVersionCheck,
-  updateResume: UpdateResumeState,
-): Promise<number> {
-  const sessionId = updateResume.requested?.sessionId;
-  if (!sessionId) return 1;
-  const target = updateResume.latest ?? versionCheck.latest;
-  const manualFallback = (skipMessage?: string) =>
-    skipMessage ??
-    blockUpdateMessage({
-      running: CLI_VERSION,
-      required: versionCheck.min,
-      latest: target,
-      method: deps.installMethod?.() ?? "unknown",
-      autoUpdatedTo: (deps.env ?? process.env).FREEPI_AUTO_UPDATED,
-    });
-  reportUpdateResume(deps, jwt, "relaunch_attempted");
-  const selfOutcome = await deps.maybeSelfUpdate("block", target);
-  if (selfOutcome === "backed-off") {
-    reportUpdateResume(deps, jwt, "relaunch_fallback", "npm_unhealthy");
-    deps.log(manualFallback());
-    return 1;
-  }
-  const { relaunched, skipMessage } = await tryRelaunch(deps, target, {
-    argv: argvWithSession(argv, sessionId),
-    extraEnv: { [UPDATE_RESUME_ATTEMPTED_ENV]: "1" },
-  });
-  if (relaunched !== undefined) return relaunched;
-  reportUpdateResume(deps, jwt, "relaunch_fallback", skipMessage ? "npm_unhealthy" : "spawn_error");
-  deps.log(manualFallback(skipMessage));
-  return 1;
 }
 
 async function handleStartupUpgradeRequired(
@@ -435,7 +238,7 @@ async function handleStartupUpgradeRequired(
     latest: refreshed.latest ?? versionCheck.latest,
     min: refreshed.min ?? versionCheck.min,
   };
-  const handled = await handleVersionAction(deps, blocked, { canPrompt });
+  const handled = await handleVersionAction(deps, blocked);
   return handled.code ?? 1;
 }
 
@@ -451,90 +254,13 @@ async function defaultFindLatestSession(cwd: string, agentDir: string): Promise<
 async function handleVersionAction(
   deps: RunDeps,
   versionCheck: ClientVersionCheck,
-  opts: { canPrompt?: boolean } = {},
-): Promise<{
-  code?: number;
-  updateLatest?: string;
-  updateOfferSpec?: { latest: string; card: string; spec: WhatsNewCardSpec };
-  /** Deferred until startup finishes and the final account is known (avoids competing installs). */
-  backgroundUpdateLatest?: string;
-}> {
-  if (versionCheck.action === "notice" && versionCheck.latest) {
-    const latest = versionCheck.latest;
-    const offerEntries = whatsNewForUpdate(CLI_VERSION, latest, versionCheck.whatsNew);
-    const shouldOffer =
-      Boolean(opts.canPrompt) &&
-      (Boolean(deps.promptUpdateWhatsNew) || Boolean(deps.startBackgroundSelfUpdate)) &&
-      shouldOfferUpdateWhatsNew(latest, deps.agentDir);
-
-    if (shouldOffer) {
-      const spec: WhatsNewCardSpec = {
-        title: `What's new in Freepi ${latest}`,
-        subtitle: `You're on ${CLI_VERSION} — update now or keep working.`,
-        entries:
-          offerEntries.length > 0
-            ? offerEntries
-            : [{ version: latest, highlights: [`Freepi ${latest} is available now.`] }],
-      };
-      const card = formatWhatsNewCard(spec);
-      // Shown inside the TUI once it loads — never printed before launch.
-      // Marked seen inside header.ts when actually presented so an aborted startup never consumes it.
-      return { updateLatest: latest, updateOfferSpec: { latest, card, spec } };
-    }
-
-    // Non-blocking path: defer staging until startup finishes and the final account is known.
-    if (deps.startBackgroundSelfUpdate) {
-      return { updateLatest: latest, backgroundUpdateLatest: latest };
-    }
-  }
-
-  const outcome = await deps.maybeSelfUpdate(versionCheck.action as "notice" | "block", versionCheck.latest);
-  if (outcome === "updated-exit") {
-    // The update is installed; run the user's command through the same
-    // hardened npx relaunch a required update uses (issue #1211) instead of
-    // exiting for a manual re-run. Only when that cannot run (no dep wired,
-    // or npm beside node missing/broken) do we fall back to telling them.
-    const relaunched = await deps.relaunchLatest?.(versionCheck.latest);
-    if (relaunched !== undefined) return { code: relaunched };
-    deps.log("re-run free-pi-cli to use the update");
-    // The update landed but the new CLI did not start, so the user's command
-    // never ran — this launch cannot report success (issue #1211).
-    return { code: 1 };
-  }
-  const manualMessage = () =>
-    blockUpdateMessage({
-      running: CLI_VERSION,
-      required: versionCheck.min,
-      latest: versionCheck.latest,
-      method: deps.installMethod?.() ?? "unknown",
-      autoUpdatedTo: (deps.env ?? process.env).FREEPI_AUTO_UPDATED,
-    });
-  if (outcome === "backed-off") {
-    // A self-update to this version already failed inside the 24 h backoff;
-    // spawning npx again on every launch just costs the wait (issue #1211).
-    deps.log(manualMessage());
-    return { code: 1 };
-  }
-  if (outcome === "blocked") {
-    // Auto-running npx is safe only with the hardening in relaunch.ts. This
-    // runs before pi's folder-trust prompt, so: the running node is spawned
-    // directly on npm's npx-cli.js (no launcher, no shell, no PATH lookup of
-    // node), from the home folder (not the project, whose .npmrc/local bins
-    // could hijack it), with npm_*/NODE_OPTIONS/NODE_PATH removed, PATH
-    // rebuilt without project or node_modules/.bin entries, and only for an
-    // exact semver version from the server. The original folder is passed
-    // back in FREEPI_RELAUNCH_CWD. If any of that cannot be satisfied we fall
-    // back to the manual message below.
-    const { relaunched, skipMessage } = await tryRelaunch(deps, versionCheck.latest);
-    if (relaunched !== undefined) return { code: relaunched };
-    deps.log(skipMessage ?? manualMessage());
-    return { code: 1 };
-  }
-  // Carried into the session header as a boxed "Update Available" banner
-  // (header.ts) rather than a log line the TUI immediately scrolls past —
-  // this is free-pi's replacement for pi's own suppressed banner.
-  // "updated-continue": self-update already logged its own line; proceed.
-  return outcome === "notice" ? { updateLatest: versionCheck.latest } : {};
+): Promise<{ code?: number }> {
+  if (versionCheck.action !== "block") return {};
+  const required = versionCheck.min ?? versionCheck.latest ?? "a newer version";
+  deps.log(
+    `This version of free-pi-cli is too old (running ${CLI_VERSION}, required ${required}). Update free-pi-cli and try again.`,
+  );
+  return { code: 1 };
 }
 
 /** The one guest sign-in message, shown under the header on every guest start. */
@@ -634,16 +360,9 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     },
   });
   let versionCheck = await checkVersion(jwt);
-  /** Set when a newer version exists and self-update fell back to notifying. */
-  let updateLatest: string | undefined;
-  let updateOfferSpec: { latest: string; card: string; spec: WhatsNewCardSpec } | undefined;
-  let backgroundUpdateLatest: string | undefined;
-  let versionHandled = false;
   if (versionCheck.action === "block") {
     const handled = await handleVersionAction(deps, versionCheck);
     if (handled.code !== undefined) return handled.code;
-    updateLatest = handled.updateLatest;
-    versionHandled = true;
   }
 
   // One stored-token /me serves the consent check, the startup snapshot, the refill stats and the TUI's first meter
@@ -884,12 +603,9 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
   // JWT (experiment assignment and the model list are per user).
   // Same after any token replacement, so a list saved for the old account is never shown to the new one.
   if (!hadJwt || signedInAfterExpiry || jwt !== stored?.token) versionCheck = await refreshVersionCheck(jwt, versionCheck);
-  if (!versionHandled && versionCheck.action !== "ok") {
-    const handled = await handleVersionAction(deps, versionCheck, { canPrompt });
+  if (versionCheck.action === "block") {
+    const handled = await handleVersionAction(deps, versionCheck);
     if (handled.code !== undefined) return handled.code;
-    updateLatest = handled.updateLatest;
-    updateOfferSpec = handled.updateOfferSpec;
-    backgroundUpdateLatest = handled.backgroundUpdateLatest;
   }
 
   // Server-driven one-line notice (e.g. a data-handling disclosure during a
@@ -949,16 +665,9 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
         // The model list and experiments are per account; a guest's list can be shorter.
         versionCheck = await refreshVersionCheck(jwt, versionCheck);
         // The refreshed result can differ from the one the update gate already acted on (e.g. a required update).
-        if (versionCheck.action !== "ok") {
-          const handled = await handleVersionAction(deps, versionCheck, { canPrompt });
+        if (versionCheck.action === "block") {
+          const handled = await handleVersionAction(deps, versionCheck);
           if (handled.code !== undefined) return handled.code;
-          updateLatest = handled.updateLatest;
-          updateOfferSpec = handled.updateOfferSpec ?? updateOfferSpec;
-          backgroundUpdateLatest = handled.updateOfferSpec ? undefined : handled.backgroundUpdateLatest;
-        } else {
-          updateLatest = undefined;
-          updateOfferSpec = undefined;
-          backgroundUpdateLatest = undefined;
         }
       }
     } catch (err) {
@@ -977,26 +686,10 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     }
   }
 
-  // Client-side Secret Shield: ask once on first interactive launch if unconfigured, then
-  // load the local 0o600 vault so API keys, private keys & seed phrases stay off the wire.
-  const shieldConfigPath = deps.configPath ?? getConfigPath();
-  let shieldEnabled = readSecretShield(shieldConfigPath);
-  if (shieldEnabled === undefined && deps.promptSecretShield) {
-    const choice = await deps.promptSecretShield();
-    if (choice === "aborted") return 130;
-    shieldEnabled = choice === "enable";
-    writeSecretShield(shieldConfigPath, shieldEnabled);
-  }
-  const secretShield = new SecretShield({
-    vault: new SecretVault(getSecretVaultPath(deps.agentDir)),
-    enabled: shieldEnabled === true,
-    onPersistToggle: (enabled) => writeSecretShield(shieldConfigPath, enabled),
-  });
-
   // Same gate as the pixel: only after the current consent version was accepted, and not when the pixel is switched off.
   const adContext =
     consentCurrent && process.env.FREEPI_NO_GRAVITY_PIXEL !== "1"
-      ? { redact: (text: string) => secretShield.scrubText(redactSecrets(text)) }
+      ? { redact: (text: string) => redactSecrets(text) }
       : undefined;
 
   if (me) updateAllowanceCache(me);
@@ -1005,7 +698,7 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
   if (me?.guest && !startedGuestThisRun) note(guestTrialNote(guestHandoffVariant));
   if (showFirstTask) {
     showFirstTaskHint(note);
-    reportResumeExposure(deps, jwt, "offer_shown", FIRST_TASK_EXPERIMENT);
+    reportFirstTaskExposure(deps, jwt);
   }
   const startRefill = refillStatsFromMe(me);
   const refillSession: RefillCardSession = sessionFromStats(startRefill);
@@ -1034,41 +727,11 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     if (!session) note("No earlier session in this folder; starting a new one.");
   }
 
-  const experiment = versionCheck.experiments?.[RESUME_ON_LAUNCH_EXPERIMENT];
-  const variant = experiment?.variant === "treatment" ? "treatment" : "control";
-  const recentHours = recentHoursFromEnv(process.env, experiment?.recent_hours);
-  if (
-    !session &&
-    !resumeFlags.startNew &&
-    !resumeFlags.hasPrompt &&
-    !importFlag.requested &&
-    variant === "treatment" &&
-    interactive
-  ) {
-    const latest = await lookupLatest(process.cwd(), deps.agentDir);
-    const now = deps.now?.() ?? new Date();
-    if (latest && isRecentSession(latest.modified, recentHours, now)) {
-      reportResumeExposure(deps, jwt, "offer_shown");
-      const answer = await (deps.promptResume ?? promptResumeInteractive)(latest);
-      if (answer === "aborted") {
-        flushNotes();
-        deps.log("Aborted.");
-        return 1;
-      }
-      if (answer) {
-        reportResumeExposure(deps, jwt, "offer_accepted");
-        session = latest.id;
-      }
-    }
-  }
-
   // --import: seed the new session with another agent's session. It starts a new session, so it
   // does not combine with resuming one; it asks a question, so it needs a terminal.
   let initialMessage: string | undefined;
   let hintShown = false;
   let importHintNote: string | undefined; // shown last, just above the ad
-  const switchInTreatment = versionCheck.experiments?.[SWITCH_IN_EXPERIMENT]?.variant === "treatment";
-  let switchInAsked = false; // the offer line was answered with n; the starter menu then stays away so two prompts do not stack
   if (importFlag.requested && deps.prepareImport) {
     if (resumeFlags.session || resumeFlags.continueLast) {
       note("--import starts a new session, so it is ignored together with --session or --continue.");
@@ -1078,7 +741,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       initialMessage = await deps.prepareImport({ source: importFlag.source, jwt, model: versionCheck.model }).catch(() => undefined);
     }
   } else if (
-    !switchInTreatment &&
     !session &&
     !resumeFlags.continueLast &&
     !importFlag.requested &&
@@ -1094,39 +756,12 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     }
   }
 
-  // switch_in (treatment only): first launch in this folder, a matching local session in the last 7 days.
-  // Replaces the passive /import hint. Control is unchanged (hint above). Nothing is sent unless the user answers y.
-  if (
-    switchInTreatment &&
-    deps.prepareSwitchIn &&
-    !initialMessage &&
-    !session &&
-    !resumeFlags.continueLast &&
-    !importFlag.requested &&
-    !resumeFlags.startNew &&
-    canPrompt
-  ) {
-    const latest = await lookupLatest(process.cwd(), deps.agentDir).catch(() => undefined);
-    if (!latest) {
-      const result = await deps.prepareSwitchIn({ jwt, model: versionCheck.model }).catch(() => undefined);
-      if (result === "aborted") {
-        flushNotes();
-        deps.log("Aborted.");
-        return 1;
-      }
-      if (result === "declined") switchInAsked = true;
-      else if (result) initialMessage = result;
-    }
-  }
-
   // first_session_starter (treatment only): offer three starter prompts once, on a new user's first launch.
   // The server only assigns users with no earlier requests; the marker makes it once per machine.
   // Skip when a startup update offer is pending so accepting the update never discards a chosen prompt
   // (nor consumes the marker before the updated CLI relaunches).
   if (
     versionCheck.experiments?.[STARTER_EXPERIMENT]?.variant === "treatment" &&
-    !updateOfferSpec &&
-    !switchInAsked &&
     !initialMessage &&
     !session &&
     !showFirstTask &&
@@ -1162,94 +797,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
 
   if (importHintNote) note(importHintNote);
 
-  const updateResume: UpdateResumeState = {
-    variant: versionCheck.experiments?.[UPDATE_RESUME_ON_426]?.variant === "control" ? "control" : "treatment",
-    latest: versionCheck.latest ?? updateLatest,
-  };
-  const autoCompactArm = versionCheck.experiments?.[AUTO_COMPACT_ON_PROMPT_CAP]?.variant;
-  const autoCompactOnPromptCap =
-    autoCompactArm === "treatment" || autoCompactArm === "control" ? createAutoCompactState({ variant: autoCompactArm }) : undefined;
-  const updateResumeAttempted = (deps.env ?? process.env)[UPDATE_RESUME_ATTEMPTED_ENV] === "1";
-  if (updateResumeAttempted && session) reportUpdateResume(deps, jwt, "session_resumed");
-
-  // InteractiveMode.shutdown() always process.exit(0) after tearing down the
-  // TUI, so mode.run() never returns. When treatment accepted the 426 prompt,
-  // hijack that *interactive* exit, relaunch, and let main.ts exit with the
-  // child's code. SIGTERM/SIGHUP also end in process.exit(0); those must stop.
-  // Do not listen for those signals until Enter — a SIGTERM listener suppresses
-  // Node's default exit, and the project-trust prompt runs before InteractiveMode.
-  let noteTuiExit: ((code: number) => void) | undefined;
-  let signalStop = false;
-  let handoffCommitted = false;
-  let abortReported = false;
-  let signalGuardAttached = false;
-  let exitHijackAttached = false;
-  let detachSignals: (() => void) | undefined;
-  let popExitHijack = () => {};
-  let userRequestedUpdateVersion: string | undefined;
-  const markStop = () => {
-    signalStop = true;
-    if (updateResume.requested && !handoffCommitted && !abortReported) {
-      abortReported = true;
-      reportUpdateResume(deps, jwt, "relaunch_abort");
-    }
-  };
-  const observeSignals = deps.observeTerminateSignals ?? defaultObserveTerminateSignals;
-  const attachSignalGuard = () => {
-    if (signalGuardAttached) return;
-    signalGuardAttached = true;
-    detachSignals = observeSignals(markStop);
-  };
-  const tuiExited = new Promise<number>((resolve) => {
-    noteTuiExit = resolve;
-  });
-  const attachExitHijack = () => {
-    if (exitHijackAttached) return;
-    exitHijackAttached = true;
-    popExitHijack = pushProcessExitHijack((n) => {
-      if (
-        isUpdateResumeHandoffExit({
-          requested: Boolean(updateResume.requested || userRequestedUpdateVersion),
-          exitCode: n,
-          signalStop,
-        }) &&
-        noteTuiExit
-      ) {
-        handoffCommitted = true;
-        noteTuiExit(0);
-        return true;
-      }
-      return false;
-    });
-  };
-  let requestedInner = updateResume.requested;
-  Object.defineProperty(updateResume, "requested", {
-    configurable: true,
-    enumerable: true,
-    get: () => requestedInner,
-    set: (value: UpdateResumeState["requested"]) => {
-      requestedInner = value;
-      if (value) {
-        attachSignalGuard();
-        attachExitHijack();
-      }
-    },
-  });
-  if (requestedInner) {
-    attachSignalGuard();
-    attachExitHijack();
-  }
-
-  // After an update, show a framed what's-new card once inside the TUI (never
-  // doubled with an in-TUI pre-update offer on the same launch, and only once
-  // startup has passed all abortable prompts).
-  const whatsNewSpec = updateOfferSpec ? undefined : maybeWhatsNewSpec(CLI_VERSION, deps.agentDir);
-  const whatsNewCard = whatsNewSpec ? formatWhatsNewCard(whatsNewSpec) : undefined;
-
-  // Dispatch at most one background update once the final account and versionCheck are settled.
-  const backgroundUpdate =
-    !updateOfferSpec && backgroundUpdateLatest ? startBackgroundUpdate(deps, backgroundUpdateLatest) : undefined;
-
   let finalSessionId: string | void | undefined;
   let launchError: unknown | undefined;
   try {
@@ -1263,26 +810,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       model: versionCheck.model,
       models: versionCheck.models,
       listIsSaved: () => checkVersion.fromSavedList() || preservedPreviousList,
-      costArm: versionCheck.costArm,
-      updateLatest,
-      serverWhatsNew: versionCheck.whatsNew,
-      whatsNewCard,
-      whatsNewSpec,
-      updateOffer: updateOfferSpec
-        ? {
-            latest: updateOfferSpec.latest,
-            card: updateOfferSpec.card,
-            spec: updateOfferSpec.spec,
-            onShown: () => markUpdateWhatsNewSeen(updateOfferSpec!.latest, deps.agentDir),
-            onAccept: () => {
-              userRequestedUpdateVersion = updateOfferSpec!.latest;
-              attachSignalGuard();
-              attachExitHijack();
-            },
-            onDecline: () => startBackgroundUpdate(deps, updateOfferSpec!.latest),
-          }
-        : undefined,
-      backgroundUpdate,
       getGravityContext,
       adContext,
       guest: Boolean(me?.guest),
@@ -1293,71 +820,18 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       choiceArm: me?.choice_prompts_arm,
       initialMessage,
       startupNotes: startupNotes.splice(0),
-      updateResume,
       noServingRecovery: versionCheck.experiments?.no_serving_recovery?.variant === "treatment",
-      secretShield,
     }).then(
       (id) => ({ kind: "returned" as const, id }),
       (err: unknown) => ({ kind: "threw" as const, err }),
     );
-    const raced = await Promise.race([
-      launched,
-      tuiExited.then((code) => ({ kind: "exited" as const, code })),
-    ]);
+    const raced = await launched;
     if (raced.kind === "returned") finalSessionId = raced.id;
-    else if (raced.kind === "threw") launchError = raced.err;
+    else launchError = raced.err;
   } finally {
-    noteTuiExit = undefined;
-    popExitHijack();
-    detachSignals?.();
   }
 
-  if (userRequestedUpdateVersion && !signalStop) {
-    const target = userRequestedUpdateVersion;
-    const outcome = await deps.maybeSelfUpdate("block", target);
-    if (outcome === "updated-exit" || outcome === "blocked") {
-      const { relaunched, skipMessage } = await tryRelaunch(deps, target);
-      if (relaunched !== undefined) return relaunched;
-      deps.log(
-        skipMessage ??
-          blockUpdateMessage({
-            running: CLI_VERSION,
-            required: versionCheck.min,
-            latest: target,
-            method: deps.installMethod?.() ?? "unknown",
-            autoUpdatedTo: (deps.env ?? process.env).FREEPI_AUTO_UPDATED,
-          }),
-      );
-      return outcome === "updated-exit" ? 0 : 1;
-    }
-    if (outcome === "backed-off") {
-      deps.log(
-        blockUpdateMessage({
-          running: CLI_VERSION,
-          required: versionCheck.min,
-          latest: target,
-          method: deps.installMethod?.() ?? "unknown",
-          autoUpdatedTo: (deps.env ?? process.env).FREEPI_AUTO_UPDATED,
-        }),
-      );
-      return 1;
-    }
-    return 0;
-  }
-  if (updateResume.requested) {
-    if (signalStop && !handoffCommitted) {
-      if (!abortReported) {
-        abortReported = true;
-        reportUpdateResume(deps, jwt, "relaunch_abort");
-      }
-      return 1;
-    }
-    return relaunchAfterUpgradeRequired(deps, jwt, argv, versionCheck, updateResume);
-  }
-  if (launchError) {
-    if (updateResumeAttempted) reportUpdateResume(deps, jwt, "relaunch_crash");
-    throw launchError;
-  }
+  if (launchError) throw launchError;
 
   const endRefill = await fetchRefillStats(deps.baseUrl, jwt).catch(() => undefined);
   const exitCard = formatExitRefillCard(refillSession, endRefill);

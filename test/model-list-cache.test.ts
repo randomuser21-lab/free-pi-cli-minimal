@@ -180,7 +180,6 @@ describe("withModelListFallback", () => {
           openBrowser: () => true,
           sleep: async () => {},
           log: () => {},
-          maybeSelfUpdate: async () => "notice",
           stdinIsTTY: false,
           checkClientVersion: async (url, ver, jwt) => {
             checkCount++;

@@ -53,7 +53,6 @@ async function firstRun(guestStatus: number): Promise<Captured> {
     launchPi: async () => {},
     log: () => {},
     checkClientVersion: async () => ({ action: "ok" }),
-    maybeSelfUpdate: async () => "blocked",
   };
   try {
     // A later visit supplies different flags; first touch must still win.

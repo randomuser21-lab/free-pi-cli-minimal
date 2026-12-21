@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { HELP_TEXT, parseCliArgs, parseImportFlag } from "../src/cli-args";
 import { saveJwt } from "../src/credentials";
 import { interactiveModeOptions, type LaunchOptions } from "../src/pi-launch";
-import { parseResumeFlags } from "../src/resume-on-launch";
+import { parseResumeFlags } from "../src/run-flags";
 import { run, type RunDeps } from "../src/run";
 
 describe("--import flag parsing", () => {
@@ -80,7 +80,6 @@ describe("run() import wiring", () => {
         logs.push(m);
       },
       checkClientVersion: async () => ({ action: "ok", model: "model-x" }),
-      maybeSelfUpdate: async () => "blocked",
       stdinIsTTY: true,
     };
     return { dir, credentialsPath, launched, logs, deps };
@@ -107,23 +106,6 @@ describe("run() import wiring", () => {
     expect(s.launched[0]!.initialMessage).toBeUndefined();
   });
 
-  test("--import skips the resume-last-session offer (the user already chose what to continue)", async () => {
-    const s = setup();
-    await saveJwt(s.credentialsPath, "jwt", { issuer: s.deps.baseUrl });
-    let offered = false;
-    await run(
-      {
-        ...s.deps,
-        checkClientVersion: async () => ({ action: "ok", experiments: { resume_on_launch: { variant: "treatment", recent_hours: 48 } } }),
-        findLatestSession: async () => ({ id: "p", modified: new Date() }),
-        promptResume: async () => ((offered = true), false),
-        prepareImport: async () => "HANDOFF",
-      },
-      ["node", "cli", "--import"],
-    );
-    expect(offered).toBe(false);
-    expect(s.launched[0]!.initialMessage).toBe("HANDOFF");
-  });
 
   test("--import is ignored when resuming a session", async () => {
     const s = setup();
@@ -196,7 +178,6 @@ describe("run() startup tip wiring", () => {
         logs.push(m);
       },
       checkClientVersion: async () => ({ action: "ok" }),
-      maybeSelfUpdate: async () => "blocked",
       stdinIsTTY: true,
       findLatestSession: async () => undefined,
     };

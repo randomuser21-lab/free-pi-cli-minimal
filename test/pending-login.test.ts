@@ -62,7 +62,6 @@ function runDeps(dir: string, baseUrl: string, overrides: Partial<RunDeps> = {})
     launchPi: async () => {},
     log: () => {},
     checkClientVersion: async () => ({ action: "ok" }),
-    maybeSelfUpdate: async () => "notice",
     ...overrides,
   });
 }

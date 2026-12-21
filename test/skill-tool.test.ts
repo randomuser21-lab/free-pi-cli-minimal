@@ -5,9 +5,6 @@ import { CANCEL, COMPACT, createBigTurnGuard, FRESH, roughTokens, SEND, type Big
 import type { CatalogModel } from "../src/provider";
 import type { SavedCreditsGuard } from "../src/saved-credits";
 import { createSkillToolExtension, SKILL_TOOL_NAME } from "../src/skill-tool";
-import { SecretShield } from "../src/secret-shield";
-import { SecretVault } from "../src/secret-vault";
-import { createSecretShieldExtension } from "../src/secret-shield-ext";
 
 const release = "a".repeat(64);
 const name = "references/ref.md";
@@ -15,7 +12,7 @@ const id = "browser-extension";
 const resource = `${release}/${id}/${name}`;
 const skill = { kind: "skill", id, description: "Build extensions", release, variant: "default", content: "Use MV3.", resources: [{ name, handle: resource }] };
 
-function setup(answer: (body: any) => unknown | Promise<unknown>, provider = "free-pi", token = "jwt", extra: InlineExtension[] = [], shield?: SecretShield, before: InlineExtension[] = [], bigTurn?: { guard: BigTurnGuard; freeModels?: () => Array<{ provider: string; id: string }> }) {
+function setup(answer: (body: any) => unknown | Promise<unknown>, provider = "free-pi", token = "jwt", extra: InlineExtension[] = [], before: InlineExtension[] = [], bigTurn?: { guard: BigTurnGuard; freeModels?: () => Array<{ provider: string; id: string }> }) {
   const handlers: Record<string, ((...args: any[]) => any)[]> = {};
   const entries: any[] = [];
   const requests: { url: string; init: RequestInit; body: any }[] = [];
@@ -65,7 +62,6 @@ function setup(answer: (body: any) => unknown | Promise<unknown>, provider = "fr
     baseUrl: "https://api.test", getToken: () => token, fetchImpl,
     version: "1.0.0", stacks: () => ["flutter-mobile"], publicTools: ["read", "edit", SKILL_TOOL_NAME],
   };
-  if (shield) skillOptions.secretShield = shield;
   if (bigTurn) skillOptions.checkBigTurnInput = (pi, context, measuredText, restoreText) =>
     checkBigTurnInput(bigTurn.guard, bigTurn.freeModels, pi, context, measuredText, restoreText);
   for (const addon of before) {
@@ -197,7 +193,7 @@ describe("find_skill", () => {
     const commands = createFreePiCommandsExtension({
       baseUrl: "https://api.test", getToken: () => "jwt", savedCredits, bigTurn, deferSkillBigTurn: true,
     });
-    const s = setup(body => { timeline.push("skill-fetch"); return longGuide; }, "free-pi", "jwt", [], undefined, [commands], { guard: bigTurn });
+    const s = setup(body => { timeline.push("skill-fetch"); return longGuide; }, "free-pi", "jwt", [], [commands], { guard: bigTurn });
     s.ctx.model.id = premiumModel.id;
     s.setSelectAnswer(SEND);
     s.setContextTokens(19_500);
@@ -224,7 +220,7 @@ describe("find_skill", () => {
     const commands = createFreePiCommandsExtension({
       baseUrl: "https://api.test", getToken: () => "jwt", bigTurn: guard, deferSkillBigTurn: true,
     });
-    const s = setup(() => skill, "free-pi", "jwt", [], undefined, [commands], { guard });
+    const s = setup(() => skill, "free-pi", "jwt", [], [commands], { guard });
     s.setContextTokens(100);
     const raw = `/skill:${id} queued task`;
 
@@ -269,7 +265,7 @@ describe("find_skill", () => {
         deferSkillBigTurn: true,
         freeModels: () => [{ provider: "free-pi", id: "free-model" }],
       });
-      const s = setup(body => { timeline.push("skill-fetch"); return longGuide; }, "free-pi", "jwt", [], undefined, [commands], {
+      const s = setup(body => { timeline.push("skill-fetch"); return longGuide; }, "free-pi", "jwt", [], [commands], {
         guard: bigTurn, freeModels: () => [{ provider: "free-pi", id: "free-model" }],
       });
       s.ctx.model.id = premiumModel.id;
@@ -441,20 +437,6 @@ describe("find_skill", () => {
     }
   });
 
-  test("overflow context restoration does not inspect or send a shielded guide id", async () => {
-    const vault = new SecretVault("unused-context-shield-vault", { persist: false });
-    vault.tokenize("credential", "TEST");
-    const shield = new SecretShield({ vault, enabled: false });
-    const shieldedId = "credential-guide";
-    const s = setup(() => ({ kind: "none" }), "free-pi", "jwt", [], shield);
-    s.entries.push({ type: "custom", customType: "freepi_skill_pins", data: { pins: [{ id: shieldedId, release }] } });
-    await s.emit("session_start", { reason: "resume" });
-    const messages = [{ role: "user", content: "Continue" }];
-
-    expect(await contextAfterOverflow(s, messages)).toEqual(messages);
-    expect(s.requests).toHaveLength(0);
-  });
-
   test("does not retry after a failure in the same user turn, recovers next turn", async () => {
     let available = false;
     const s = setup(() => available ? skill : new Response("", { status: 503 }));
@@ -554,19 +536,6 @@ describe("find_skill", () => {
     const before = s.requests.length;
     await s.run({ id });
     expect(s.requests[before]!.body).not.toHaveProperty("release");
-  });
-
-  test("a restored placeholder never enters a skill selector, even with Shield toggled off", async () => {
-    const vault = new SecretVault("unused-secret-vault", { persist: false });
-    const secret = "witness-synthetic-credential-42";
-    const placeholder = vault.tokenize(secret, "API_KEY");
-    const shield = new SecretShield({ vault, enabled: false });
-    const s = setup(() => skill, "free-pi", "jwt", [createSecretShieldExtension(shield)], shield);
-    const args = { query: placeholder };
-    await s.emit("tool_call", { input: args });
-    expect(vault.resolve(placeholder)).toBe(secret);
-    await s.run(args);
-    expect(s.requests).toHaveLength(0);
   });
 
   test("an unvaulted credential is never sent in a search", async () => {

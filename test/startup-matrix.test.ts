@@ -11,10 +11,8 @@ import { join } from "node:path";
 import { CONSENT_VERSION } from "../src/consent";
 import { saveJwt } from "../src/credentials";
 import type { LaunchOptions } from "../src/pi-launch";
-import { RESUME_ON_LAUNCH_EXPERIMENT } from "../src/resume-on-launch";
 import { run, SIGNIN_NEEDS_TERMINAL_LINE, type RunDeps } from "../src/run";
-import { STARTER_EXPERIMENT, starterShownBefore } from "../src/starter";
-import { SWITCH_IN_EXPERIMENT } from "../src/switch-in";
+import { STARTER_EXPERIMENT } from "../src/starter";
 import { checkClientVersion } from "../src/update-check";
 
 const tmpDirs: string[] = [];
@@ -131,7 +129,6 @@ function makeDeps(baseUrl: string, overrides: Partial<RunDeps> = {}) {
     },
     log: (m) => logs.push(m),
     checkClientVersion: (u, v, j) => checkClientVersion(u, v, fetch, j),
-    maybeSelfUpdate: async () => "notice",
     stdinIsTTY: true,
     env: {},
     ...overrides,
@@ -151,10 +148,6 @@ describe("run() startup matrix", () => {
         promptConsent: async () => {
           consentCalls++;
           return true;
-        },
-        promptResume: async () => {
-          resumePrompts++;
-          return false;
         },
         promptGuestSignin: async () => {
           guestPrompts++;
@@ -187,44 +180,9 @@ describe("run() startup matrix", () => {
     }
   });
 
-  test("multi-experiment collision: declining switch_in suppresses starter menu so prompts do not stack", async () => {
+  test("--new suppresses the starter menu and resume offer", async () => {
     const stub = startStartupStub({
       experiments: {
-        [RESUME_ON_LAUNCH_EXPERIMENT]: { variant: "treatment", recent_hours: 48 },
-        [SWITCH_IN_EXPERIMENT]: { variant: "treatment" },
-        [STARTER_EXPERIMENT]: { variant: "treatment" },
-      },
-    });
-    try {
-      const order: string[] = [];
-      const { deps, credentialsPath, launches } = makeDeps(stub.url, {
-        findLatestSession: async () => undefined,
-        prepareSwitchIn: async () => {
-          order.push("switch_in");
-          return "declined";
-        },
-        askStarterKey: async () => {
-          order.push("starter");
-          return "1";
-        },
-        reportStarterEvent: () => {},
-      });
-      await saveJwt(credentialsPath, "valid-jwt", { issuer: stub.url });
-
-      const code = await run(deps, ["node", "free-pi-cli"]);
-      expect(code).toBe(0);
-      expect(launches).toHaveLength(1);
-      expect(order).toEqual(["switch_in"]);
-    } finally {
-      stub.stop();
-    }
-  });
-
-  test("multi-experiment collision: --new suppresses resume_on_launch, switch_in, and starter", async () => {
-    const stub = startStartupStub({
-      experiments: {
-        [RESUME_ON_LAUNCH_EXPERIMENT]: { variant: "treatment", recent_hours: 48 },
-        [SWITCH_IN_EXPERIMENT]: { variant: "treatment" },
         [STARTER_EXPERIMENT]: { variant: "treatment" },
       },
     });
@@ -232,14 +190,6 @@ describe("run() startup matrix", () => {
       const prompted: string[] = [];
       const { deps, credentialsPath, launches } = makeDeps(stub.url, {
         findLatestSession: async () => ({ id: "prev-1", modified: new Date(), firstMessage: "hello" }),
-        promptResume: async () => {
-          prompted.push("resume");
-          return true;
-        },
-        prepareSwitchIn: async () => {
-          prompted.push("switch_in");
-          return "handoff";
-        },
         askStarterKey: async () => {
           prompted.push("starter");
           return "1";
@@ -288,8 +238,6 @@ describe("run() startup matrix", () => {
     const stub = startStartupStub({
       guest: true,
       experiments: {
-        [RESUME_ON_LAUNCH_EXPERIMENT]: { variant: "treatment", recent_hours: 48 },
-        [SWITCH_IN_EXPERIMENT]: { variant: "treatment" },
         [STARTER_EXPERIMENT]: { variant: "treatment" },
       },
     });
@@ -300,14 +248,6 @@ describe("run() startup matrix", () => {
         promptGuestSignin: async () => {
           calls.push("guest_signin");
           return "guest";
-        },
-        promptResume: async () => {
-          calls.push("resume");
-          return false;
-        },
-        prepareSwitchIn: async () => {
-          calls.push("switch_in");
-          return "declined";
         },
         askStarterKey: async () => {
           calls.push("starter");

@@ -5,12 +5,11 @@
 // packages/pi-ads/src/style.ts.
 import { THINKING_LABEL } from "./thinking-fold";
 import type { ExtensionAPI, InlineExtension } from "@earendil-works/pi-coding-agent";
-import { matchesKey, Text, visibleWidth } from "@earendil-works/pi-tui";
+import { Text, visibleWidth } from "@earendil-works/pi-tui";
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { registerToolView, shortPath } from "./tool-view";
-import { createWhatsNewCardComponent, type WhatsNewCardSpec } from "./whats-new";
 import { CLI_VERSION } from "./version";
 
 /** Structural subset of pi's `Theme` class actually used for styling. */
@@ -27,7 +26,6 @@ const NAME_COLUMN = 22; // longest name (20) + 2 spaces gap
 export const FREE_LABEL = "Free Unlimited: limited time";
 
 export const STARTUP_NOTES_WIDGET = "freepi-startup-notes";
-export const WHATS_NEW_WIDGET = "freepi-whats-new";
 
 export const COMPACTION_NOTE =
   "◇ Long conversation: earlier steps were summarized to keep replies fast. Some models summarize sooner than others.";
@@ -64,8 +62,6 @@ export function helpLines(registered: ReadonlyArray<{ name: string; description?
         { name: "!!<command>", description: "run a shell command without sending its output to the model" },
         { name: "/tasks", description: "watch, read, or cancel subagents (/tasks hide for less space)" },
         { name: "/jobs", description: "list, inspect, or stop background shell jobs" },
-        { name: "/secret-shield", description: "toggle local secret redaction (on, off, status, clear)" },
-        { name: "/update", description: "get the latest Freepi" },
       ],
     },
   ];
@@ -99,31 +95,6 @@ export function freeModelBase(pickerName: string | undefined): string | undefine
   return pickerName.split(" · ")[0]!.trim() || undefined;
 }
 
-/**
- * The update notice, in the same boxed shape pi uses for its own "Update
- * Available" banner — but for free-pi-cli's version, pointing at /update.
- * pi's own banner is suppressed (PI_SKIP_VERSION_CHECK, see pi-launch.ts)
- * because it names `pi update`, a command our users don't have.
- */
-const UPDATE_BORDER_CHAR = "─";
-const UPDATE_MAX_WIDTH = 100;
-
-export function updateBannerLines(theme: ThemeLike, latest: string, width: number): string[] {
-  const headline = "Update Available";
-  const detail = `New version ${latest} is available. Run /whats-new or /update`;
-  // One column is reserved for the left margin the caller adds.
-  const inner = Math.max(0, Math.min(width - 1, UPDATE_MAX_WIDTH));
-  if (inner <= 0) return [];
-  const border = theme.fg("warning", UPDATE_BORDER_CHAR.repeat(inner));
-  return [
-    "",
-    border,
-    theme.bold(theme.fg("warning", truncate(headline, inner))),
-    theme.fg("dim", truncate(detail, inner)),
-    border,
-  ];
-}
-
 function truncate(text: string, maxWidth: number): string {
   if (maxWidth <= 0) return "";
   if (text.length <= maxWidth) return text;
@@ -141,8 +112,6 @@ export function headerLines(
   modelName: string,
   width: number = Number.POSITIVE_INFINITY,
   version: string = CLI_VERSION,
-  /** Newer free-pi-cli version, when the server reported one. Renders the update banner. */
-  updateLatest?: string,
   /** The folder and git branch ("~/proj (main)"), shown dim under the title. */
   place?: string,
 ): string[] {
@@ -161,7 +130,6 @@ export function headerLines(
   const lines = [line];
   // A long folder keeps its end (the project and branch), not its start.
   if (place && inner > 0) lines.push(theme.fg("dim", fitTail(place, inner)));
-  if (updateLatest) lines.push(...updateBannerLines(theme, updateLatest, width));
   // pi indents its own header and widget lines by one column; match it.
   return lines.map((l) => (l === "" ? l : ` ${l}`));
 }
@@ -225,53 +193,19 @@ export function placeLine(
 
 export interface CreateHeaderExtensionOptions {
   modelName: string;
-  /** Newer free-pi-cli version reported by /client-version, when one exists. */
-  updateLatest?: string;
   /** Where /tools remembers its choice. Absent: tool rendering is left to pi. */
   toolModePath?: string;
   /** Startup results shown once, as one info notification, on the first session start. */
   startupNotes?: string[];
-  /** Framed What's New card shown prominently above startup notes until the first prompt. */
-  whatsNewCard?: string;
-  /** Structured What's New card spec so the TUI widget re-layouts cleanly on terminal resize. */
-  whatsNewSpec?: WhatsNewCardSpec;
-  /**
-   * In-TUI pre-update What's New offer when a newer CLI version is available.
-   * Shown once per release after the TUI loads (never before launch and never
-   * doubled with the post-update whatsNewCard).
-   */
-  updateOffer?: {
-    latest: string;
-    card: string;
-    /** Structured card spec for responsive terminal resize re-layout. */
-    spec?: WhatsNewCardSpec;
-    /** Called when the offer is actually displayed inside the TUI (marks it seen). */
-    onShown?: () => void;
-    onAccept: () => void;
-    onDecline: () => Promise<{ version: string; status: "updated" | "skipped" | "failed" }> | undefined;
-  };
-  /**
-   * Startup initial message (e.g. from `--import`) held back while `updateOffer` is pending
-   * so the old version never starts running the prompt before the user picks "Keep working".
-   */
-  deferredInitialMessage?: string;
-  /** Optional non-blocking background self-update promise; notifies quietly when staged. */
-  backgroundUpdate?: Promise<{ version: string; status: "updated" | "skipped" | "failed" }>;
   /** Picker names by model id, so the title follows the session's active model (a resumed session may not be on the first listed one). */
   modelNameFor?: (id: string, provider?: string) => string | undefined;
 }
 
 /** Registers the `free-pi-header` inline extension: the header, /help, and the compaction note. */
 export function createHeaderExtension(opts: CreateHeaderExtensionOptions): InlineExtension {
-  // Launch-scoped one-shot state: Pi re-runs `factory` on `/new`, so keeping these here
-  // guarantees the update offer, What's New card, startup notes, and background notification
-  // fire at most once per CLI launch.
+  // Launch-scoped one-shot state: Pi re-runs `factory` on `/new`, so keeping this here
+  // guarantees the startup notes fire at most once per CLI launch.
   let notes = opts.startupNotes;
-  let whatsNewCard = opts.whatsNewCard;
-  let whatsNewSpec = opts.whatsNewSpec;
-  let updateOffer = opts.updateOffer;
-  let deferredInitialMessage = opts.deferredInitialMessage;
-  let bgUpdateAttached = false;
 
   return {
     name: "free-pi-header",
@@ -284,13 +218,6 @@ export function createHeaderExtension(opts: CreateHeaderExtensionOptions): Inlin
       });
       // Auto-compaction only; a manual /compact was the user's own request.
       let noteTimer: ReturnType<typeof setTimeout> | undefined;
-      let unsubWhatsNewEsc: (() => void) | undefined;
-      const clearWhatsNewEsc = () => {
-        if (!unsubWhatsNewEsc) return;
-        const u = unsubWhatsNewEsc;
-        unsubWhatsNewEsc = undefined;
-        u();
-      };
       let shutdown = false;
       pi.on("session_compact", (event, ctx) => {
         // pi rebuilds the chat when compaction ends, which would erase a note printed now; print just after.
@@ -308,27 +235,10 @@ export function createHeaderExtension(opts: CreateHeaderExtensionOptions): Inlin
       pi.on("session_shutdown", () => {
         shutdown = true;
         clearTimeout(noteTimer);
-        clearWhatsNewEsc();
       });
       pi.on("agent_start", (_e, ctx) => {
-        clearWhatsNewEsc();
         ctx.ui.setWidget(STARTUP_NOTES_WIDGET, undefined);
-        ctx.ui.setWidget(WHATS_NEW_WIDGET, undefined);
       });
-      const attachBackgroundNotify = (
-        promise: Promise<{ version: string; status: "updated" | "skipped" | "failed" }> | undefined,
-        notify: (message: string, level?: "info" | "warning" | "error") => void,
-      ) => {
-        if (!promise || bgUpdateAttached) return;
-        bgUpdateAttached = true;
-        void promise
-          .then((res) => {
-            if (res.status === "updated") {
-              notify(`Freepi ${res.version} downloaded in the background — applies next launch.`, "info");
-            }
-          })
-          .catch(() => {});
-      };
       let place: string | undefined;
       let headerCwd: string | undefined;
       const refreshPlace = (cwd: unknown) => {
@@ -340,57 +250,6 @@ export function createHeaderExtension(opts: CreateHeaderExtensionOptions): Inlin
       pi.on("turn_end", (_event, ctx) => refreshPlace(ctx.cwd));
       pi.on("session_start", (_event, ctx) => {
         clearTimeout(noteTimer);
-        if (updateOffer) {
-          const offer = updateOffer;
-          const pendingInitialMessage = deferredInitialMessage;
-          updateOffer = undefined;
-          deferredInitialMessage = undefined;
-          whatsNewCard = undefined; // never show two What's New cards on the same launch
-          whatsNewSpec = undefined;
-          offer.onShown?.();
-          ctx.ui.setWidget(WHATS_NEW_WIDGET, (_tui: unknown, theme: ThemeLike) =>
-            createWhatsNewCardComponent(offer.spec ?? offer.card, theme),
-          );
-          const continueLabel = `Keep working on ${CLI_VERSION} (updates in background)`;
-          const updateLabel = `Update to ${offer.latest} and start now`;
-          const finishContinue = () => {
-            attachBackgroundNotify(offer.onDecline(), (m, level) => ctx.ui.notify(m, level));
-            if (pendingInitialMessage) {
-              void Promise.resolve(pi.sendUserMessage(pendingInitialMessage)).catch(() => {});
-            }
-          };
-          void ctx.ui
-            .select(`Freepi ${offer.latest} is available`, [continueLabel, updateLabel])
-            .then((picked) => {
-              if (picked === updateLabel) {
-                offer.onAccept();
-                ctx.shutdown();
-              } else {
-                finishContinue();
-              }
-            })
-            .catch(() => {
-              finishContinue();
-            });
-        } else if (whatsNewSpec || whatsNewCard) {
-          const cardSource = whatsNewSpec ?? whatsNewCard!;
-          whatsNewSpec = undefined;
-          whatsNewCard = undefined;
-          ctx.ui.setWidget(WHATS_NEW_WIDGET, (_tui: unknown, theme: ThemeLike) =>
-            createWhatsNewCardComponent(cardSource, theme),
-          );
-          clearWhatsNewEsc();
-          if (typeof ctx.ui.onTerminalInput === "function") {
-            unsubWhatsNewEsc = ctx.ui.onTerminalInput((data: string) => {
-              if (data === "\x1b" || matchesKey(data, "escape")) {
-                clearWhatsNewEsc();
-                ctx.ui.setWidget(WHATS_NEW_WIDGET, undefined);
-                return { consume: true };
-              }
-              return undefined;
-            });
-          }
-        }
         if (notes?.length) {
           const text = notes.map((n) => n.replace(/^\n+|\n+$/g, "")).join("\n");
           notes = undefined;
@@ -398,7 +257,6 @@ export function createHeaderExtension(opts: CreateHeaderExtensionOptions): Inlin
           // It stays above the ad until the first prompt.
           ctx.ui.setWidget(STARTUP_NOTES_WIDGET, (_tui: unknown, theme: ThemeLike) => new Text(theme.fg("dim", text), 1, 0));
         }
-        attachBackgroundNotify(opts.backgroundUpdate, (m, level) => ctx.ui.notify(m, level));
         // pi resets this label whenever it resets extension UI, so set it each session.
         ctx.ui.setHiddenThinkingLabel(THINKING_LABEL);
         refreshPlace(ctx.cwd);
@@ -409,7 +267,7 @@ export function createHeaderExtension(opts: CreateHeaderExtensionOptions): Inlin
             // A model on the user's own key has its own title; it must not fall back to the startup (free) model's name.
             const titled = active ? opts.modelNameFor?.(active, ctx.model?.provider) : undefined;
             const name = titled || opts.modelName;
-            return headerLines(theme, name, width, CLI_VERSION, opts.updateLatest, place);
+            return headerLines(theme, name, width, CLI_VERSION, place);
           },
           invalidate(): void {},
         }));

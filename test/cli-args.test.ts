@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { HELP_TEXT, parseAttributionFlags, parseCliArgs, parseModelFlag, versionLine } from "../src/cli-args";
 import { CLI_VERSION } from "../src/version";
-import { parseResumeFlags } from "../src/resume-on-launch";
+import { parseResumeFlags } from "../src/run-flags";
 
 describe("parseCliArgs — local command dispatch", () => {
   test("no args -> run (the agent flow, unchanged default)", () => {
@@ -98,7 +98,7 @@ describe("parseAttributionFlags", () => {
 
 describe("help/version text", () => {
   test("help documents every command and the env overrides", () => {
-    for (const needle of ["logout", "--session", "--continue", "--new", "--version", "--help", "FREEPI_BASE_URL", "FREEPI_NO_AUTO_UPDATE"]) {
+    for (const needle of ["logout", "--session", "--continue", "--new", "--version", "--help", "FREEPI_BASE_URL"]) {
       expect(HELP_TEXT).toContain(needle);
     }
   });

@@ -6,8 +6,6 @@ import { scanCryptoSpans } from "./secret-bip39";
 import { SKILL_HELPERS } from "./skill-helper-files";
 import { Type } from "typebox";
 import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
-import type { SecretShield } from "./secret-shield";
-import { SECRET_PLACEHOLDER_PREFIX } from "./secret-vault";
 
 export const SKILL_TOOL_NAME = "find_skill";
 const PIN_ENTRY = "freepi_skill_pins";
@@ -23,7 +21,6 @@ export interface CreateSkillToolOptions {
   version: string;
   stacks: (cwd: string) => string[];
   publicTools: readonly string[];
-  secretShield?: SecretShield;
   checkBigTurnInput?: (pi: ExtensionAPI, ctx: ExtensionContext, measuredText: string, restoreText: string) => Promise<boolean>;
 }
 
@@ -322,8 +319,7 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
         return undefined;
       };
       const containsSecret = (value: unknown): boolean => typeof value === "string" &&
-        (value.includes(SECRET_PLACEHOLDER_PREFIX) || Boolean(opts.secretShield?.vault.containsSecret(value)) ||
-          hasCredential(value) || scanCryptoSpans(value).length > 0);
+        (hasCredential(value) || scanCryptoSpans(value).length > 0);
       async function revalidateLatest(ctx: ExtensionContext, scope: number): Promise<Guide | undefined> {
         if (!pi.getActiveTools().includes(SKILL_TOOL_NAME)) return undefined;
         const id = [...pins.keys()].at(-1);

@@ -142,7 +142,6 @@ describe("non-https URL from the server (end to end)", () => {
       launchPi: async () => {},
       log: (m) => logs.push(m),
       checkClientVersion: async () => ({ action: "ok" }),
-      maybeSelfUpdate: async () => "blocked",
       env: {},
       platform: "darwin",
     };
@@ -207,7 +206,6 @@ describe("first run when guest start is refused", () => {
       launchPi: async () => {},
       log: (m) => logs.push(m),
       checkClientVersion: async () => ({ action: "ok" }),
-      maybeSelfUpdate: async () => "blocked",
       env: {},
       platform: "darwin",
     };

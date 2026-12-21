@@ -49,11 +49,6 @@ describe("headerLines: one line", () => {
     }
   });
 
-  test("the update banner follows the header line", () => {
-    const text = headerLines(fakeTheme(), FREE, 100, "0.6.15", "0.7.0").join("\n");
-    expect(text).toContain("New version 0.7.0 is available. Run /whats-new or /update");
-    expect(text).not.toContain("pi update");
-  });
 
   test("a line wider than the terminal is shown dim and truncated on plain text", () => {
     const lines = headerLines(fakeTheme(), FREE, 30, "0.6.15");
@@ -73,7 +68,7 @@ describe("freeModelBase", () => {
 describe("/help lists every command", () => {
   test("lists the remaining core and account commands", () => {
     const text = helpLines().join("\n");
-    for (const c of ["/model", "/login", "/logout", "/import", "/tools", "/close-other-session", "/update", "/help", "/jobs", "/secret-shield"]) {
+    for (const c of ["/model", "/login", "/logout", "/import", "/tools", "/close-other-session", "/help", "/jobs"]) {
       expect(text).toContain(c);
     }
     for (const gone of ["/copy-code", "/redeem", "/dashboard", "/invite", "/referrals", "/tos", "/privacy-policy"]) {
@@ -166,7 +161,7 @@ describe("createHeaderExtension", () => {
     const notes: string[] = [];
     commands.get("help")!.handler("", { ui: { notify: (m: string) => notes.push(m) } });
     expect(notes[0]).not.toContain("/privacy-policy");
-    for (const c of ["/bug", "/whats-new", "/new", "/resume", "/compact", "/logout"]) expect(notes[0]).toContain(c);
+    for (const c of ["/bug", "/new", "/resume", "/compact", "/logout"]) expect(notes[0]).toContain(c);
     expect(notes[0]).not.toContain("some-skill");
   });
 
@@ -204,123 +199,14 @@ describe("createHeaderExtension", () => {
     expect(plain(comp.render(120).join("\n"))).toContain("(feat/new-branch)");
   });
 
-  test("updateOffer defaults Enter to Keep working, runs once across /new, calls onShown, and gates deferredInitialMessage", async () => {
-    let shownCount = 0;
-    let acceptCount = 0;
-    let declineCount = 0;
-    const sentMessages: string[] = [];
-    const selectedChoices: string[][] = [];
 
-    const ext = asObjectExtension(
-      createHeaderExtension({
-        modelName: FREE,
-        updateLatest: "0.9.0",
-        deferredInitialMessage: "imported session prompt",
-        updateOffer: {
-          latest: "0.9.0",
-          card: "What's new in 0.9.0",
-          onShown: () => {
-            shownCount += 1;
-          },
-          onAccept: () => {
-            acceptCount += 1;
-          },
-          onDecline: () => {
-            declineCount += 1;
-            return Promise.resolve({ version: "0.9.0", status: "skipped" as const });
-          },
-        },
-      }),
-    );
-
-    const runSession = (pickIndex: number) => {
-      const { pi, handlers } = setup();
-      (pi as unknown as { sendUserMessage: (m: string) => void }).sendUserMessage = (m: string) => sentMessages.push(m);
-      ext.factory(pi);
-      const ctx = {
-        cwd: tmpdir(),
-        model: { id: "particle" },
-        shutdown() {},
-        ui: {
-          setHiddenThinkingLabel() {},
-          setHeader() {},
-          setWidget() {},
-          notify() {},
-          select: async (_title: string, options: string[]) => {
-            selectedChoices.push(options);
-            return options[pickIndex];
-          },
-        },
-      };
-      handlers.get("session_start")!({}, ctx);
-    };
-
-    // First launch: pressing Enter selects index 0 ("Keep working..."), never Update now.
-    runSession(0);
-    await new Promise((r) => setTimeout(r, 10));
-    expect(shownCount).toBe(1);
-    expect(selectedChoices).toHaveLength(1);
-    expect(selectedChoices[0]![0]).toContain("Keep working");
-    expect(selectedChoices[0]![1]).toContain("Update to 0.9.0");
-    expect(acceptCount).toBe(0);
-    expect(declineCount).toBe(1);
-    expect(sentMessages).toEqual(["imported session prompt"]);
-
-    // Second factory invocation (simulating /new) must NOT show the offer again.
-    runSession(0);
-    await new Promise((r) => setTimeout(r, 10));
-    expect(shownCount).toBe(1);
-    expect(selectedChoices).toHaveLength(1);
-  });
-
-  test("updateOffer accept path shuts down without sending deferredInitialMessage", async () => {
-    let acceptCount = 0;
-    let shutdownCount = 0;
-    const sentMessages: string[] = [];
-    const { pi, handlers } = setup();
-    (pi as unknown as { sendUserMessage: (m: string) => void }).sendUserMessage = (m: string) => sentMessages.push(m);
-    asObjectExtension(
-      createHeaderExtension({
-        modelName: FREE,
-        updateLatest: "0.9.0",
-        deferredInitialMessage: "imported session prompt",
-        updateOffer: {
-          latest: "0.9.0",
-          card: "What's new in 0.9.0",
-          onAccept: () => {
-            acceptCount += 1;
-          },
-          onDecline: () => undefined,
-        },
-      }),
-    ).factory(pi);
-    const ctx = {
-      cwd: tmpdir(),
-      model: { id: "particle" },
-      shutdown() {
-        shutdownCount += 1;
-      },
-      ui: {
-        setHiddenThinkingLabel() {},
-        setHeader() {},
-        setWidget() {},
-        notify() {},
-        select: async (_title: string, options: string[]) => options[1],
-      },
-    };
-    handlers.get("session_start")!({}, ctx);
-    await new Promise((r) => setTimeout(r, 10));
-    expect(acceptCount).toBe(1);
-    expect(shutdownCount).toBe(1);
-    expect(sentMessages).toEqual([]);
-  });
 });
 
 describe("header place line", () => {
   test("a dim folder and branch line sits under the title, cut to the width", () => {
-    const lines = headerLines(fakeTheme(), "Claude Haiku 5.5", 120, "0.6.15", undefined, "~/develop/app (main)");
+    const lines = headerLines(fakeTheme(), "Claude Haiku 5.5", 120, "0.6.15", "~/develop/app (main)");
     expect(lines[1]).toBe(" <fg:dim>~/develop/app (main)</fg>");
-    const narrow = headerLines(fakeTheme(), "M", 13, "0.6.15", undefined, "~/a/very/long/app (main)");
+    const narrow = headerLines(fakeTheme(), "M", 13, "0.6.15", "~/a/very/long/app (main)");
     expect(plain(narrow[1]!)).toBe(" …/app (main)");
     expect(headerLines(fakeTheme(), "M", 120, "0.6.15")).toHaveLength(1);
   });
