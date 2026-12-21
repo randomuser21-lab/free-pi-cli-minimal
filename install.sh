@@ -63,6 +63,11 @@ target="$dir/free-pi-cli"
 tmp="$dir/.free-pi-cli.$$.tmp"
 trap 'rm -f "$tmp"' EXIT
 
+# Dark theme only: the pi SDK always reads dark.json and light.json. Drop the light
+# built-in so only dark.json is needed and listed.
+theme_js="$SRC_DIR/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js"
+sed -i '/const lightPath = path.join(themesDir, "light.json");/d; /light: JSON.parse(stripBom(fs.readFileSync(lightPath, "utf-8"))),/d' "$theme_js"
+
 echo "Building standalone binary..."
 (cd "$SRC_DIR" && bun build src/index.ts --compile --outfile "$tmp" >/dev/null) \
   || die "build failed"
