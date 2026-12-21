@@ -66,6 +66,20 @@ trap 'rm -f "$tmp"' EXIT
 echo "Building standalone binary..."
 (cd "$SRC_DIR" && bun build src/index.ts --compile --outfile "$tmp" >/dev/null) \
   || die "build failed"
+# Copy the pi SDK runtime assets (themes, export templates, images) next to the user's data dir.
+pi_pkg="$SRC_DIR/node_modules/@earendil-works/pi-coding-agent"
+pi_dist="$pi_pkg/dist"
+runtime="${XDG_DATA_HOME:-$HOME/.local/share}/free-pi-cli/runtime"
+rm -rf "$runtime"
+mkdir -p "$runtime/theme" "$runtime/assets" "$runtime/export-html"
+cp "$pi_dist/modes/interactive/theme/"*.json "$runtime/theme/"
+cp "$pi_dist/modes/interactive/assets/"* "$runtime/assets/"
+cp -r "$pi_dist/core/export-html/." "$runtime/export-html/"
+cp "$pi_pkg/package.json" "$pi_pkg/README.md" "$pi_pkg/CHANGELOG.md" "$runtime/"
+cp -r "$pi_pkg/docs" "$pi_pkg/examples" "$runtime/"
+# photon.js looks for its wasm next to the executable.
+cp "$SRC_DIR/node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm" "$dir/photon_rs_bg.wasm"
+
 chmod 755 "$tmp"
 mv -f "$tmp" "$target"
 trap - EXIT

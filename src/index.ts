@@ -14,6 +14,8 @@
 // message and exits on failure, and only then dynamically imports the real CLI —
 // which is when undici finally loads, on a runtime we've confirmed can handle it.
 import * as zlib from "node:zlib";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { zstdSupportError } from "./node-check";
 import { brandProcessTitle } from "./resume-line";
 
@@ -40,6 +42,12 @@ if (argv.length === 1 && ["--version", "-v", "--help", "-h", "help"].includes(ar
 const { verifySdkInstall, formatBrokenInstallError, missingModuleDetail } = await import("./install-check");
 // A compiled single-file binary carries every module; there is no node_modules to verify.
 const compiledBinary = import.meta.url.includes("/$bunfs/");
+// The pi SDK reads themes, export templates and images from disk next to the executable.
+// The installer copies them to the runtime dir; point PI_PACKAGE_DIR there.
+if (compiledBinary && !process.env.PI_PACKAGE_DIR) {
+  const dataHome = process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
+  process.env.PI_PACKAGE_DIR = join(dataHome, "free-pi-cli", "runtime");
+}
 if (!compiledBinary) {
   const installErr = verifySdkInstall();
   if (installErr) {
