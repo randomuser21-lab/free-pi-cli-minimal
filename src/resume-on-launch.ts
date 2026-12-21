@@ -69,11 +69,11 @@ export function parseResumeFlags(argv: readonly string[]): ResumeFlags {
       if (args[i + 1] === "claude" || args[i + 1] === "codex" || args[i + 1] === "opencode") i += 1;
       continue;
     }
-    if (arg === "--ref" || arg === "--src" || arg === "--redeem" || arg === "--model") {
+    if (arg === "--ref" || arg === "--src" || arg === "--model") {
       if (args[i + 1] && !String(args[i + 1]).startsWith("--")) i += 1;
       continue;
     }
-    if (arg.startsWith("--ref=") || arg.startsWith("--src=") || arg.startsWith("--redeem=") || arg.startsWith("--model=")) continue;
+    if (arg.startsWith("--ref=") || arg.startsWith("--src=") || arg.startsWith("--model=")) continue;
     if (!arg.startsWith("-")) hasPrompt = true;
   }
 
