@@ -106,11 +106,47 @@ export interface RetryCollapseHandle {
   enableCleanTracking(): void;
 }
 
+export interface TranscriptWindowOptions {
+  /** Keep rendered lines only around the viewport; offscreen rows keep their height and re-render on scroll. */
+  window?: boolean;
+  /** Extra rows kept above/below the viewport. */
+  margin?: number;
+  /** Extra rows kept above the viewport when scrolled up, covering document children before the chat. */
+  headerSlack?: number;
+}
+
+interface TranscriptViewport {
+  followEnd: boolean;
+  height: number;
+  scrollTop: number;
+}
+
+interface ChildMetric {
+  key: unknown[] | undefined;
+  height: number;
+}
+
+/** Clears a chat child's rendered-line caches without calling invalidate() (which would rebuild the child). */
+function dropRenderCaches(root: unknown, seen = new WeakSet<object>()): void {
+  if (!root || typeof root !== "object" || seen.has(root)) return;
+  seen.add(root);
+  const o = root as Record<string, unknown> & { children?: unknown[]; child?: unknown; component?: unknown };
+  if ("cachedLines" in o) {
+    o.cachedLines = undefined;
+    o.cachedWidth = undefined;
+    o.cachedText = undefined;
+  }
+  if (Array.isArray(o.children)) for (const child of o.children) dropRenderCaches(child, seen);
+  if (o.child) dropRenderCaches(o.child, seen);
+  if (o.component) dropRenderCaches(o.component, seen);
+}
+
 export function installRetryErrorCollapse(
   mode: object,
   isSpacer: (c: unknown) => boolean,
   widthOf: (line: string) => number,
   cache?: CacheKey,
+  windowOpts?: TranscriptWindowOptions,
 ): RetryCollapseHandle | undefined {
   const c = (mode as {
     chatContainer?: Drawable & {
@@ -124,12 +160,18 @@ export function installRetryErrorCollapse(
   }).chatContainer;
   if (!c) return undefined;
   let drawn = new WeakMap<object, { key: unknown[]; count: number; lines: string[] }>();
+  let metrics = new WeakMap<object, ChildMetric>();
+  let renderedChildren = new WeakSet<object>();
   let lastWidth = -1;
   let trackClean = false;
   let clean = false;
   let cachedLines: string[] = [];
   let cachedLayout: Array<{ component: unknown; height: number }> = [];
   let lastChildCount = -1;
+  let lastViewportKey = "";
+  const windowEnabled = Boolean(windowOpts?.window);
+  const windowMargin = Math.max(0, windowOpts?.margin ?? 64);
+  const headerSlack = Math.max(windowMargin, windowOpts?.headerSlack ?? 512);
   const markDirty = () => {
     clean = false;
   };
@@ -142,49 +184,230 @@ export function installRetryErrorCollapse(
       } as never;
     }
   }
+  const readViewport = (): TranscriptViewport | undefined => {
+    if (!windowEnabled) return undefined;
+    const m = mode as {
+      transcriptScrollView?: { currentViewportHeight?: number; currentScrollTop?: number; scrollTop?: number; followingEnd?: boolean };
+      ui?: { terminal?: { rows?: number } };
+      renderer?: { mode?: string; activeSearch?: unknown; selectionAnchor?: unknown; selectionFocus?: unknown };
+    };
+    const sv = m.transcriptScrollView;
+    if (!sv) return undefined;
+    const renderer = m.renderer;
+    // Only the fullscreen viewport renderer scrolls a window; regular mode draws the whole transcript in its own buffer.
+    if (renderer && renderer.mode !== undefined && renderer.mode !== "fullscreen") return undefined;
+    // Search indexes and copied selections need the complete transcript; fall back to full rendering while they are active.
+    if (renderer && (renderer.activeSearch || renderer.selectionAnchor || renderer.selectionFocus)) return undefined;
+    const rows = m.ui?.terminal?.rows ?? process.stdout.rows ?? 24;
+    const height = typeof sv.currentViewportHeight === "number" && sv.currentViewportHeight > 0
+      ? Math.floor(sv.currentViewportHeight)
+      : Math.floor(rows);
+    if (!(height > 0)) return undefined;
+    const scrollTop = typeof sv.currentScrollTop === "number"
+      ? sv.currentScrollTop
+      : typeof sv.scrollTop === "number"
+        ? sv.scrollTop
+        : 0;
+    return { followEnd: sv.followingEnd === true, height, scrollTop };
+  };
+  const viewportKey = (): string => {
+    const vp = readViewport();
+    return vp ? `${vp.followEnd ? "end" : "top"}:${vp.followEnd ? 0 : vp.scrollTop}:${vp.height}` : "";
+  };
   // Uncached children (a spinner row, a custom message) are drawn every frame; their stable lines are measured once.
-  const { clamp } = createLineClamp();
+  const { clamp, clear: clearClamp } = createLineClamp();
+  const drawChild = (o: object & Drawable, count: number, w: number, applyClamp: boolean): string[] => {
+    const raw = count > 1 ? withCount(o.render(w), count, w, widthOf) : o.render(w);
+    return applyClamp ? clamp(raw, w) : raw;
+  };
   c.render = (w: number) => {
     const all = c.children;
-    if (trackClean && clean && w === lastWidth && all.length === lastChildCount) {
+    const currentViewportKey = windowEnabled ? viewportKey() : "";
+    if (
+      trackClean &&
+      clean &&
+      w === lastWidth &&
+      all.length === lastChildCount &&
+      (!windowEnabled || currentViewportKey === lastViewportKey)
+    ) {
       c.mouseLayout = { width: w, children: cachedLayout };
       return cachedLines;
     }
-    if (w !== lastWidth) drawn = new WeakMap(); // a resize redraws everything
+    if (w !== lastWidth) {
+      // A resize redraws everything at the new width.
+      drawn = new WeakMap();
+      metrics = new WeakMap();
+      renderedChildren = new WeakSet();
+      clearClamp();
+    }
     lastWidth = w;
     const beforeLen = all.length;
     const plan = collapseRepeatedErrors(all, isSpacer);
     // Children folded into a later row of their run. A child added while the chat draws is not in the plan and is drawn.
     const counts = new Map(plan.map((p) => [p.child, p.count]));
     const hidden = new Set(all.filter((x) => !counts.has(x)));
-    // Draw like pi's Container.render over the live child list. A hidden child takes no rows; the mouse layout keeps
-    // every child, so clicks still reach the right one.
-    const lines: string[] = [];
     const layout: Array<{ component: unknown; height: number }> = [];
-    for (const child of all) {
-      let out: string[] = [];
-      if (!hidden.has(child)) {
+    const viewport = readViewport();
+    let lines: string[];
+
+    if (!viewport) {
+      // Full render: draw like pi's Container.render over the live child list. A hidden child takes no rows; the mouse
+      // layout keeps every child, so clicks still reach the right one.
+      lines = [];
+      for (const child of all) {
+        let out: string[] = [];
+        if (!hidden.has(child)) {
+          const count = counts.get(child) ?? 1;
+          const o = child as object & Drawable;
+          const key = cache?.key(o);
+          const hit = key && drawn.get(o);
+          if (hit && hit.count === count && cache!.same(hit.key, key!)) {
+            out = hit.lines;
+            renderedChildren.add(o);
+          } else {
+            // Clamped here, per child, so a cached child is not measured again every frame (footer-align skips the chat).
+            out = drawChild(o, count, w, true);
+            // Keyed after the draw: the draw itself may change what the key reads (the fold adopts and counts rows).
+            const after = cache?.key(o);
+            if (after) drawn.set(o, { key: after, count, lines: out });
+            else drawn.delete(o);
+            renderedChildren.add(o);
+          }
+          const afterKey = cache?.key(o);
+          metrics.set(o, { key: afterKey, height: out.length });
+        }
+        layout.push({ component: child, height: out.length });
+        for (const l of out) lines.push(l);
+      }
+    } else {
+      // Windowed render: keep only rows near the viewport. Offscreen children keep their raw component (for
+      // scrolling, selection, re-rendering) and a cached height, but their rendered line strings and line caches
+      // are released. New/stale children are measured first, then only the visible window is materialized.
+      interface Entry {
+        child: object;
+        hidden: boolean;
+        count: number;
+        height: number;
+        beforeKey?: unknown[];
+        tempLines?: string[];
+      }
+      const entries: Entry[] = [];
+      const keepTempFrom = Math.max(0, all.length - 32);
+      for (let idx = 0; idx < all.length; idx++) {
+        const child = all[idx]!;
+        if (hidden.has(child)) {
+          entries.push({ child, hidden: true, count: 0, height: 0 });
+          continue;
+        }
         const count = counts.get(child) ?? 1;
         const o = child as object & Drawable;
-        const key = cache?.key(o);
-        const hit = key && drawn.get(o);
-        if (hit && hit.count === count && cache!.same(hit.key, key!)) out = hit.lines;
-        else {
-          // Clamped here, per child, so a cached child is not measured again every frame (footer-align skips the chat).
-          out = clamp(count > 1 ? withCount(o.render(w), count, w, widthOf) : o.render(w), w);
-          // Keyed after the draw: the draw itself may change what the key reads (the fold adopts and counts rows).
-          const after = cache?.key(o);
-          if (after) drawn.set(o, { key: after, count, lines: out });
-          else drawn.delete(o);
+        const beforeKey = cache?.key(o);
+        const metric = metrics.get(o);
+        const metricValid = Boolean(
+          metric && (beforeKey === undefined ? metric.key === undefined : metric.key !== undefined && cache!.same(metric.key, beforeKey)),
+        );
+        const nearEnd = idx >= keepTempFrom;
+        if (metricValid && !(beforeKey === undefined && nearEnd)) {
+          entries.push({ child, hidden: false, count, height: metric!.height, beforeKey });
+          continue;
+        }
+        const raw = drawChild(o, count, w, false);
+        const height = raw.length;
+        if (nearEnd) {
+          // Likely visible at the bottom (new message, active tool): keep its lines temporarily for phase B.
+          entries.push({ child, hidden: false, count, height, beforeKey, tempLines: raw });
+        } else {
+          // Stale offscreen row: measure its new height, then release the rendered strings immediately.
+          dropRenderCaches(o);
+          renderedChildren.delete(o);
+          drawn.delete(o);
+          metrics.set(o, { key: cache?.key(o), height });
+          entries.push({ child, hidden: false, count, height, beforeKey: cache?.key(o) });
         }
       }
-      layout.push({ component: child, height: out.length });
-      for (const l of out) lines.push(l);
+
+      let totalHeight = 0;
+      for (const e of entries) totalHeight += e.height;
+      let visTop = 0;
+      let visBottom = totalHeight;
+      if (viewport.followEnd) {
+        visTop = Math.max(0, totalHeight - viewport.height - windowMargin);
+      } else {
+        visTop = Math.max(0, viewport.scrollTop - headerSlack - windowMargin);
+        visBottom = Math.min(totalHeight, viewport.scrollTop + viewport.height + windowMargin);
+      }
+
+      lines = new Array<string>(totalHeight).fill("");
+      let y = 0;
+      let evicted = false;
+      for (const e of entries) {
+        const { child, height, count, hidden: isHidden } = e;
+        layout.push({ component: child, height });
+        if (isHidden) {
+          if (drawn.has(child)) drawn.delete(child);
+          if (renderedChildren.has(child)) {
+            dropRenderCaches(child);
+            renderedChildren.delete(child);
+            evicted = true;
+          }
+          const metric = metrics.get(child);
+          if (metric && cache) metric.key = cache.key(child);
+          continue;
+        }
+        const visible = height > 0 && y < visBottom && y + height > visTop;
+        if (visible) {
+          const o = child as object & Drawable;
+          let out: string[];
+          if (e.tempLines) {
+            out = clamp(e.tempLines, w);
+            const after = cache?.key(o);
+            if (after) drawn.set(o, { key: after, count, lines: out });
+            else drawn.delete(o);
+            metrics.set(o, { key: after, height: out.length });
+            renderedChildren.add(o);
+          } else {
+            const key = cache?.key(o);
+            const hit = key && drawn.get(o);
+            if (hit && hit.count === count && cache!.same(hit.key, key!)) {
+              out = hit.lines;
+              renderedChildren.add(o);
+              const metric = metrics.get(o);
+              if (metric) metric.height = out.length;
+            } else {
+              out = drawChild(o, count, w, true);
+              const after = cache?.key(o);
+              if (after) drawn.set(o, { key: after, count, lines: out });
+              else drawn.delete(o);
+              metrics.set(o, { key: after, height: out.length });
+              renderedChildren.add(o);
+            }
+          }
+          const writeLen = Math.min(out.length, totalHeight - y);
+          for (let i = 0; i < writeLen; i++) lines[y + i] = out[i]!;
+        } else if (e.tempLines || drawn.has(child) || renderedChildren.has(child)) {
+          // Offscreen: drop the rendered lines and component line caches; height stays cached for scrolling.
+          if (drawn.has(child)) drawn.delete(child);
+          dropRenderCaches(child);
+          renderedChildren.delete(child);
+          evicted = true;
+          const metric = metrics.get(child);
+          if (metric) {
+            metric.height = height;
+            if (cache) metric.key = cache.key(child);
+          } else {
+            metrics.set(child, { key: cache?.key(child), height });
+          }
+        }
+        y += height;
+      }
+      if (evicted) clearClamp();
     }
+
     c.mouseLayout = { width: w, children: layout };
     cachedLines = lines;
     cachedLayout = layout;
     lastChildCount = all.length;
+    lastViewportKey = currentViewportKey;
     if (trackClean && all.length === beforeLen) clean = true;
     return lines;
   };

@@ -2,7 +2,7 @@
 // Compatible with the first-session recap (a different file).
 // Display-only — integer credits from the server, never a billed dollar.
 
-import { formatRefillLocal, nextUtcMidnight } from "@freepi/shared";
+import { formatRefillLocal, nextUtcMidnight } from "@freepi/shared/credits";
 
 export { formatRefillLocal };
 

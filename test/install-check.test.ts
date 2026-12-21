@@ -8,7 +8,9 @@ import {
   missingModuleDetail,
   verifySdkInstall,
 } from "../src/install-check";
-import { EXACT_SEMVER } from "../src/npm-cli";
+
+// Exact x.y.z, no leading zeros: runtime dependencies must stay pinned.
+const EXACT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
 const PKG_DIR = join(import.meta.dir, "..");
 const REPO_ROOT = join(PKG_DIR, "..", "..");

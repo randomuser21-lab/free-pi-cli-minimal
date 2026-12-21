@@ -114,7 +114,14 @@ export function callSummary(name: string, args: Record<string, unknown> | undefi
   }
 }
 
-const lineCount = (text: string): number => (text.trim() === "" ? 0 : text.replace(/\n+$/, "").split("\n").length);
+const lineCount = (text: string): number => {
+  if (!text || !/\S/.test(text)) return 0;
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 10) end--;
+  let count = 1;
+  for (let i = 0; i < end; i++) if (text.charCodeAt(i) === 10) count++;
+  return count;
+};
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /** The note after a finished, successful call: output size, edit size, and (for a slow command) how long it took. */
@@ -136,9 +143,17 @@ function doneNote(name: string, args: Record<string, unknown> | undefined, resul
     parts.push(n === 0 ? "no output" : plural(n, "line"));
   } else if (name === "edit") {
     const diff = String((result?.details as { diff?: unknown } | undefined)?.diff ?? "");
-    const lines = diff.split("\n");
-    const added = lines.filter((l) => l.startsWith("+") && !l.startsWith("+++")).length;
-    const removed = lines.filter((l) => l.startsWith("-") && !l.startsWith("---")).length;
+    let added = 0;
+    let removed = 0;
+    let start = 0;
+    while (start <= diff.length) {
+      const nl = diff.indexOf("\n", start);
+      const end = nl === -1 ? diff.length : nl;
+      if (diff.charCodeAt(start) === 43 && !diff.startsWith("+++", start)) added++;
+      else if (diff.charCodeAt(start) === 45 && !diff.startsWith("---", start)) removed++;
+      if (nl === -1) break;
+      start = nl + 1;
+    }
     if (diff) parts.push(`+${added} −${removed}`);
   } else if (name === "write") {
     parts.push(plural(lineCount(str(args?.content)), "line"));
@@ -481,8 +496,16 @@ export function registerToolView(pi: ExtensionAPI, modePath: string): { getMode(
     pushPhase();
   });
   // A session torn down mid-turn never sends agent_end; its UI is gone, so stop writing to it.
+  // Drop the per-row invalidate closures and pinned ids too: otherwise every old ToolExecutionComponent
+  // (with its args/output) stays reachable after /new, /resume or clearing the transcript.
+  const clearSessionRows = () => {
+    redraws.clear();
+    pinned.clear();
+  };
+  pi.on("session_start", clearSessionRows);
   pi.on("session_shutdown", () => {
     stopTimer();
+    clearSessionRows();
     fold.endTurn(); // a turn cut short by /new or exit never gets agent_end
   });
   pi.on("agent_end", (_e, ctx) => {

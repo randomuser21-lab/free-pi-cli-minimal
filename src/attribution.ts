@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { parseReferralCode, parseSignupSrc } from "@freepi/shared";
+import { parseReferralCode } from "@freepi/shared/referral-code";
+import { parseSignupSrc } from "@freepi/shared/signup-src";
 
 /** First-touch ?ref= / ?src= captured on the guest session, carried into GitHub signup. */
 export interface Attribution {

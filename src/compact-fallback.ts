@@ -381,11 +381,26 @@ export function formatFileOperations(readFiles: string[], modifiedFiles: string[
   return sections.length === 0 ? "" : `\n\n${sections.join("\n\n")}`;
 }
 
+/** Cheap size estimate for balancing compaction chunks: walks strings/arrays without building a JSON copy. */
+function estimateMessageSize(value: unknown, depth = 0): number {
+  if (typeof value === "string") return value.length + 2;
+  if (value === null || typeof value !== "object") return 8;
+  if (depth > 8) return 32;
+  if (Array.isArray(value)) {
+    let size = 2;
+    for (let i = 0; i < value.length; i++) size += estimateMessageSize(value[i], depth + 1) + 1;
+    return size;
+  }
+  let size = 2;
+  for (const [key, item] of Object.entries(value)) size += key.length + 4 + estimateMessageSize(item, depth + 1);
+  return size;
+}
+
 /** Split messages into at most `maxChunks` balanced slices for bounded chunked summarization. */
 export function splitMessagesIntoChunks(messages: SummarizedMessages, maxChunks = MAX_SUMMARY_CHUNKS): SummarizedMessages[] {
   if (messages.length <= 1 || maxChunks <= 1) return [messages];
   const chunkCount = Math.min(maxChunks, messages.length);
-  const weights = messages.map((m) => Math.max(1, JSON.stringify(m).length));
+  const weights = messages.map((m) => Math.max(1, estimateMessageSize(m)));
   const totalWeight = weights.reduce((a, b) => a + b, 0);
   const targetWeight = totalWeight / chunkCount;
 

@@ -5,12 +5,12 @@ import {
   CREDITS_PER_USD,
   formatLowAllowanceWarning,
   formatRefillLocal,
-  formatTieredModelStatus,
   formatVisibleAllowanceLine,
   formatVisibleAllowanceStatus,
   SLOW_LANE_METER_LINE,
-  type UsageLane,
-} from "@freepi/shared";
+} from "@freepi/shared/credits";
+import { formatTieredModelStatus } from "@freepi/shared/credit-tiers";
+import type { UsageLane } from "@freepi/shared/api";
 
 export interface AllowanceSnapshot {
   remaining: number;

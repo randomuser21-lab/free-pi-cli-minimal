@@ -7,7 +7,7 @@
 // is never kept as ad context.
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT } from "@freepi/shared";
+import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT } from "@freepi/shared/constants";
 import { freePiRequestScope } from "@freepi/pi-ads";
 
 const trimSlash = (u: string | undefined) => (u ?? "").replace(/\/+$/, "");

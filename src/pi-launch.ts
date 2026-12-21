@@ -61,10 +61,12 @@ import {
 } from "./default-model";
 import { createUltrafastExtension, ULTRAFAST_CATALOG_ID, ULTRAFAST_LEGACY_PICKER_ID, ULTRAFAST_PICKER_ID } from "./ultrafast";
 import { createShellSandbox, type ShellSandbox } from "./shell-sandbox";
+import { ensureManagedToolsBinaries } from "./managed-tools";
 import { patchResumeLine } from "./resume-line";
 import { installSafeUrlOpen } from "./safe-url-open";
 import { installRetryErrorCollapse, installRetryFailedLine } from "./retry-failed-line";
 import { installTuiPerfGuards } from "./tui-perf";
+import { installStreamingRenderPatch } from "./stream-perf";
 import { chatCacheKey, sameKey } from "./chat-cache";
 import { brandMcpSignIn } from "./mcp-command";
 import { decideProjectTrustInteractive, projectTrustForCwd } from "./project-trust";
@@ -89,7 +91,7 @@ export interface LaunchOptions {
    * picker offers all of them; empty/absent falls back to the single `model`. */
   models?: CatalogModel[];
   /** Base64url Gravity context for the ads extension's /ads/next header; undefined when the pixel is off or not ready. */
-  getGravityContext?: () => string | undefined;
+  getGravityContext?: (() => string | undefined) & { whenReady?: () => Promise<void> };
   /** Set only after the current consent version was accepted: lets /ads/next carry the latest user+assistant text. */
   adContext?: { redact: (text: string) => string };
   /** True when this process is on a guest-trial JWT. */
@@ -107,7 +109,7 @@ export interface LaunchOptions {
    * would otherwise default to trusted.
    */
   projectTrusted?: boolean;
-  /** Test seam: the OS sandbox shared by hive and the bash tool. Default: the real one for this machine. */
+  /** Test seam: the OS sandbox used by the bash tool. Default: the real one for this machine. */
   shellSandbox?: ShellSandbox;
   /** Test seam: which shell the bash tool runs. Default: detected from this machine. */
   shell?: ShellKind;
@@ -129,7 +131,7 @@ export interface LaunchOptions {
   savedCredits?: SavedCreditsGuard;
   /** True while the model list is the saved one (startup check failed); read on every check. */
   listIsSaved?: () => boolean;
-  /** `--import`: the handoff from another agent's session, sent as the first message of the new session. */
+  /** First message sent in the new session (e.g. a chosen starter prompt). */
   initialMessage?: string;
   /** Server's choice-prompts A/B arm (from /me). Absent = control. */
   choiceArm?: ChoiceArm;
@@ -287,7 +289,7 @@ export interface RuntimeBuildOptions {
 /**
  * Pure construction of the pi runtime free-pi-cli ships: which extensions
  * load, which tools are enabled, and the settings pinning `packages: []`
- * (no pi-package registry, so no subagent package can be pulled in). Extracted from launchPi() as a test seam —
+ * (no pi-package registry, so no extra pi package can be pulled in). Extracted from launchPi() as a test seam —
  * launchPi() itself drives the real interactive TUI and is only exercised
  * when the bin actually runs, never in `bun test`.
  */
@@ -444,8 +446,7 @@ export function buildRuntimeOptions(
   const models = catalogModelsFor(opts);
   const auth = opts.sessionAuth ?? createSessionAuth({ jwt: opts.jwt, guest: Boolean(opts.guest) });
   opts.sessionAuth = auth;
-  // Registers the catalog under the provider names. Subagent sessions call it too, with their own session id
-  // and the x-freepi-subagent header, so every request they make is attributed and gated by the server.
+  // Registers the catalog under the provider names, so every request is attributed and gated by the server.
   // No adContext (opted out or no current consent): tell the server so it keeps no copy of the conversation for ads.
   const optOutHeader = adOptOutHeaders(opts.adContext);
   const registerProviders = (pi: ExtensionAPI, sid: string, extraHeaders?: Record<string, string>) => {
@@ -497,8 +498,9 @@ export function buildRuntimeOptions(
     sessionId,
     clientVersion: CLI_VERSION,
     getGravityContext: opts.getGravityContext,
+    waitForGravityContext: opts.getGravityContext?.whenReady,
     adContext: opts.adContext,
-    // A turn on the user's own key shows no ads, unless it also uses something free-pi serves (subagents, server tools).
+    // A turn on the user's own key shows no ads, unless it also uses something free-pi serves (server tools).
     freePiTools: FREE_PI_SERVER_TOOLS,
     onMe: (me) => {
       updateAllowanceCache(me);
@@ -582,9 +584,7 @@ export function buildRuntimeOptions(
     agentDir: opts.agentDir,
   });
 
-  // free-pi's slash commands — /close-other-session, /feedback, /rename, /exit.
-  // A dedicated extension rather than folding into usage-tool (which stays
-  // read-only).
+  // free-pi's slash commands — /close-other-session, /rename, /exit, /clear.
   const commandsExtension: InlineExtension = createFreePiCommandsExtension({
     ...loginOptions(opts, auth, onLogin),
     bigTurn: opts.bigTurn,
@@ -611,8 +611,7 @@ export function buildRuntimeOptions(
   // (`free-pi-cli mcp add`, ~/.free-pi/agent/mcp.json).
   // Codemode runs with `models: false`: scripts get no `models` global, so a
   // script can never start a model request of its own (one agent per user, SB2).
-  // One sandbox object for both sides of the hive bash flow: hive.ts asks the host and
-  // marks the choice, tool-aliases.ts (which owns the bash tool) consumes it.
+  // One sandbox object shared by the bash tool and its background jobs.
   const shellSandbox = opts.shellSandbox ?? createShellSandbox();
   const activeShell = opts.activeShell ?? (opts.shell ? undefined : detectActiveShell());
   const shell = opts.shell ?? activeShell?.kind ?? detectShell();
@@ -634,7 +633,7 @@ export function buildRuntimeOptions(
 
   // Closed list — SB1's structural test fails if a future edit
   // adds or drops one. Settings deliberately omit pi packages (`packages: []`,
-  // so no subagent extension or registry MCP adapter can be pulled in) and
+  // so no extra pi package or registry MCP adapter can be pulled in) and
   // pin `defaultTools` to the built-in tool set. The only MCP
   // servers that load are the ones the user put in mcp.json; the MCP
   // extension turns `codemode` on when one connects, and the model reaches
@@ -1045,10 +1044,13 @@ export function installPiPatches(mode: object, p: InstallPiPatchesOptions): { mo
   );
   installEditorPlaceholder(mode, inputPlaceholderForFolder(cwd));
   installPastePolish(mode);
+  installStreamingRenderPatch();
   installStartupNewlineGuard(mode);
   installCompactUserMessages(UserMessageComponent);
   // Clamps each chat child to the width itself (also the "×N" count); the width guard below skips the chat.
-  const collapseHandle = installRetryErrorCollapse(mode, (c) => c instanceof Spacer, visibleWidth, { key: chatCacheKey, same: sameKey });
+  // Keep rendered transcript lines only near the viewport: long sessions release offscreen line caches and re-render
+  // rows when they scroll back in.
+  const collapseHandle = installRetryErrorCollapse(mode, (c) => c instanceof Spacer, visibleWidth, { key: chatCacheKey, same: sameKey }, { window: true });
   installTuiPerfGuards(mode, collapseHandle);
   installWidthGuard(mode);
   installSessionResilience({
@@ -1059,7 +1061,8 @@ export function installPiPatches(mode: object, p: InstallPiPatchesOptions): { mo
 }
 
 export async function launchPi(opts: LaunchOptions): Promise<string> {
-  await brandMcpSignIn();
+  process.env.PI_CODING_AGENT_DIR = opts.agentDir;
+  ensureManagedToolsBinaries(opts.agentDir);
   installSessionResilience();
   const cwd = process.cwd();
   const sessionDir = getSessionDir(cwd, opts.agentDir);
@@ -1140,7 +1143,7 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
   const mode = new InteractiveMode(runtime, interactiveModeOptions(opts));
   forceDarkTheme(mode);
   // Start from a clean screen (after the first-run terms and the folder-trust prompt), like Claude Code.
-  // Screen only, not scrollback: startup results printed earlier (guest claim code, --redeem) stay reachable by scrolling up.
+  // Screen only, not scrollback: startup results printed earlier (e.g. guest claim code) stay reachable by scrolling up.
   const pinBottom = Boolean(process.stdin.isTTY && process.stdout.isTTY && !process.env.CI);
   installPiPatches(mode, {
     opts,
@@ -1154,6 +1157,9 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
   });
   if (pinBottom) process.stdout.write("\x1b[2J\x1b[H");
 
+  // Load Gravity after the SDK/runtime are set up, overlapping TUI init; /ads/next still
+  // awaits whenReady before building headers if this has not finished yet.
+  void opts.getGravityContext?.whenReady?.();
   await mode.run();
   return sm.getSessionId();
 }

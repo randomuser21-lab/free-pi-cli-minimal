@@ -17,6 +17,7 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 - Dead `fetchExactLatestVersion` helper and stale test references.
 - Theme choice and `light.json`: the CLI always uses `dark.json`, and `/settings` has no Theme row.
 - `/undo` checkpoints and `/todos` task list tool/widget.
+- Dead remnants of earlier removals: `npm-cli`, obsolete path helpers, unused media/visual helpers, and unused `@freepi/shared` contracts (hive, changelog, plans, video, tweets, send-to-computer).
 
 ### Kept
 
@@ -30,6 +31,36 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 ### Added
 
 - `install.sh`: one-line install that clones the repo and builds a standalone
-  binary with Bun (no npm, no Node at runtime).
+  binary with Bun (no npm, no Node at runtime); it now uses Bun `--aot` when
+  available (fallback `--minify`) and preinstalls `rg`/`fd` in
+  `~/.free-pi/agent/bin`.
 - Single-file binary support: skips the `node_modules` install check and embeds
   skill helper files.
+- Performance: streaming assistant updates are throttled (80 ms) and rendered
+  with a block-cached markdown path; the full/expanded `write` renderer only
+  processes visible lines and defers syntax highlighting until completion.
+- Memory/CPU: the pi SDK loads only when the TUI launches (logout, mcp, consent,
+  sign-in and update checks stay light), and `zod` is no longer loaded on the
+  normal startup path; tool-guard credential checks/redaction avoid repeated
+  reads, copies and stringifying; tool-view releases old row closures on session
+  shutdown; compaction chunk sizing no longer JSON-stringifies every message;
+  background output ring buffers use a deque; embedded skill helpers load lazily;
+  tool line counts and diff counts avoid splitting large outputs.
+- Transcript memory: the fullscreen chat keeps rendered lines only around the
+  viewport (64-row margin) and keeps offscreen rows as cached heights, releasing
+  their line caches and re-rendering on scroll. Search, text selection and
+  regular TUI mode still render the complete transcript.
+- Tool startup/env: `PI_CODING_AGENT_DIR` is pinned to `~/.free-pi/agent` before
+  the SDK loads, and existing system `rg`/`fd` are linked into
+  `~/.free-pi/agent/bin` at launch. Grep/find calls skip pi's per-call
+  `spawnSync("rg --version")` (~6 ms each) and no managed binaries are written
+  to `~/.pi/agent`. The compiled installer also skips loading highlight.js's
+  ~190 extra grammars in the background (~180 ms CPU / ~10 MB RSS under Bun).
+- Fast grep: the default no-context `grep` tool parses plain ripgrep
+  `path\0line:text` output instead of `--json` + `JSON.parse` per line (context
+  searches still use pi's implementation). Same output/notices, ~2× faster
+  on 100-match searches (69 ms → 33 ms locally).
+- Gravity startup: the Gravity pixel SDK load is deferred until launch/TUI init
+  and awaited only before `/ads/next`; the compiled installer also stubs the
+  SDK's unused `axios` import (pixel uses fetch), removing the axios module
+  graph from startup while keeping the Gravity SDK pixel and headers intact.

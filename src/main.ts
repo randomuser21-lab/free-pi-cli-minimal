@@ -5,9 +5,10 @@ import { clearJwt, loadCredentials } from "./credentials";
 import { resolveBaseUrl } from "./env";
 import { runLogout } from "./logout";
 import { runFreePiMcp } from "./mcp-command";
+import { ensureManagedToolsBinaries } from "./managed-tools";
 import { getCredentialsPath, getFreePiAgentDir } from "./paths";
 import { startGravityPixel } from "./gravity-pixel";
-import { launchPi } from "./pi-launch";
+import type { LaunchOptions } from "./pi-launch";
 import { promptConsentInteractive } from "./prompt";
 import { run } from "./run";
 import { checkClientVersion } from "./update-check";
@@ -50,6 +51,11 @@ async function main(): Promise<void> {
   }
 
   const baseUrl = resolveBaseUrl();
+  // pi's SDK reads PI_CODING_AGENT_DIR when its modules load to pick its bin/ dir (rg/fd),
+  // settings and session store. Set it before run() dynamically imports pi-launch so managed
+  // tools live in ~/.free-pi/agent/bin, never ~/.pi/agent/bin, and grep/find skip PATH probes.
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  ensureManagedToolsBinaries(agentDir);
   const code = await run({
     baseUrl,
     agentDir,
@@ -57,10 +63,16 @@ async function main(): Promise<void> {
     promptConsent: promptConsentInteractive,
     openBrowser,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    launchPi,
+    // Defer the SDK-heavy pi launch module until the TUI is actually started: logout,
+    // mcp, consent, sign-in and update checks stay light (no pi-coding-agent import).
+    launchPi: async (opts: LaunchOptions) => {
+      ensureManagedToolsBinaries(opts.agentDir);
+      return (await import("./pi-launch")).launchPi(opts);
+    },
     log: (message) => console.log(message),
     checkClientVersion: (baseUrl, cliVersion, jwt) => checkClientVersion(baseUrl, cliVersion, fetch, jwt),
-    startGravityPixel: (jwt) => startGravityPixel(jwt, join(dirname(agentDir), "gravity")),
+    // Defer the Gravity SDK load until the first /ads/next request (after the TUI has started).
+    startGravityPixel: (jwt) => startGravityPixel(jwt, join(dirname(agentDir), "gravity"), process.env, undefined, { defer: true }),
   });
   process.exit(code);
 }

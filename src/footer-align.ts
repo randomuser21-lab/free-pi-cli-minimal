@@ -379,7 +379,7 @@ const CLAMP_CACHE_MAX = 20000;
  * `clampLines` with a per-container memo of line -> clamped line. Transcript lines repeat unchanged every frame, so
  * each is measured once per width. The cache resets on a width change; past CLAMP_CACHE_MAX the oldest entries are dropped one at a time. Image lines are never cached.
  */
-export function createLineClamp(max = CLAMP_CACHE_MAX, clampOne: (lines: string[], width: number) => string[] = clampLines): { clamp(lines: string[], width: number): string[]; size(): number } {
+export function createLineClamp(max = CLAMP_CACHE_MAX, clampOne: (lines: string[], width: number) => string[] = clampLines): { clamp(lines: string[], width: number): string[]; size(): number; clear(): void } {
   const cache = new Map<string, string>();
   let cachedWidth = -1;
   return {
@@ -401,6 +401,11 @@ export function createLineClamp(max = CLAMP_CACHE_MAX, clampOne: (lines: string[
       });
     },
     size: () => cache.size,
+    // Used when old transcript rows are evicted: the memo keys would otherwise keep their rendered line strings alive.
+    clear() {
+      cache.clear();
+      cachedWidth = -1;
+    },
   };
 }
 

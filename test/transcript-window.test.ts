@@ -1,0 +1,116 @@
+import { describe, expect, test } from "bun:test";
+import { Container, stripTerminalSequences, Text, visibleWidth } from "@earendil-works/pi-tui";
+import { chatCacheKey, sameKey } from "../src/chat-cache";
+import { installRetryErrorCollapse } from "../src/retry-failed-line";
+
+const plain = (line: string) => stripTerminalSequences(line).trim();
+
+function setup(children: Text[], opts: { followEnd?: boolean; scrollTop?: number; viewport?: number } = {}) {
+  const chat = new Container();
+  for (const child of children) chat.addChild(child as never);
+  const scrollView = {
+    currentViewportHeight: opts.viewport ?? 10,
+    currentScrollTop: opts.scrollTop ?? 0,
+    followingEnd: opts.followEnd ?? true,
+  };
+  const mode: {
+    chatContainer: Container;
+    transcriptScrollView: typeof scrollView;
+    ui: { terminal: { rows: number } };
+    renderer?: { mode?: string; activeSearch?: unknown; selectionAnchor?: unknown };
+  } = {
+    chatContainer: chat,
+    transcriptScrollView: scrollView,
+    ui: { terminal: { rows: opts.viewport ?? 10 } },
+  };
+  const handle = installRetryErrorCollapse(
+    mode,
+    () => false,
+    visibleWidth,
+    { key: chatCacheKey, same: sameKey },
+    { window: true, margin: 4, headerSlack: 0 },
+  )!;
+  handle.enableCleanTracking();
+  return { chat, scrollView, mode, handle };
+}
+
+const makeRows = (count: number) =>
+  Array.from({ length: count }, (_, i) => new Text(Array.from({ length: 5 }, (_, j) => `row-${i}-${j}`).join("\n"), 0, 0));
+
+const cached = (t: Text) => (t as unknown as { cachedLines?: string[] }).cachedLines;
+
+describe("windowed transcript rendering", () => {
+  test("keeps only viewport rows rendered, releases offscreen caches, and keeps exact total height", () => {
+    const rows = makeRows(200);
+    const { chat, handle } = setup(rows);
+    const lines = chat.render(80);
+    expect(lines.length).toBe(1000);
+    // Bottom is following end: the last rows are rendered, the top is placeholders.
+    expect(plain(lines[999]!)).toContain("row-199-4");
+    expect(lines[0]).toBe("");
+    expect(cached(rows[0]!)).toBeUndefined();
+    expect(cached(rows[199]!)).toBeDefined();
+    expect(chat.render(80)).toBe(lines); // clean fast path returns the same cached snapshot
+
+    // Scroll to the top in the next test (needs the fake scroll view handle).
+    handle.markDirty();
+  });
+
+  test("scroll updates the window, clears old caches, and search/selection falls back to full lines", () => {
+    const rows = makeRows(200);
+    const { chat, scrollView, mode, handle } = setup(rows);
+    const baseline = chat.render(80);
+    // baseline from the window itself is enough for the visible rows; build an unwindowed reference via a second chat.
+    const refRows = makeRows(200);
+    const refChat = new Container();
+    for (const row of refRows) refChat.addChild(row as never);
+    const refMode = { chatContainer: refChat };
+    installRetryErrorCollapse(refMode, () => false, visibleWidth, { key: chatCacheKey, same: sameKey });
+    const reference = refChat.render(80);
+    expect(baseline.length).toBe(reference.length);
+
+    // Top of the transcript: first rows materialized, old bottom caches released.
+    scrollView.followingEnd = false;
+    scrollView.currentScrollTop = 0;
+    handle.markDirty();
+    const top = chat.render(80);
+    expect(plain(top[0]!)).toBe(plain(reference[0]!));
+    expect(plain(top[4]!)).toBe(plain(reference[4]!));
+    expect(cached(rows[0]!)).toBeDefined();
+    expect(cached(rows[199]!)).toBeUndefined();
+    expect(top[500]).toBe("");
+
+    // Middle scroll without markDirty: the viewport key alone forces a fresh window.
+    scrollView.currentScrollTop = 400;
+    const middle = chat.render(80);
+    expect(plain(middle[400]!)).toBe(plain(reference[400]!));
+    expect(plain(middle[409]!)).toBe(plain(reference[409]!));
+    expect(cached(rows[80]!)).toBeDefined();
+    expect(cached(rows[0]!)).toBeUndefined();
+    expect(cached(rows[199]!)).toBeUndefined();
+
+    // Opening search needs the complete transcript: windowing is disabled while it is active.
+    mode.renderer = { activeSearch: {} };
+    const full = chat.render(80);
+    expect(plain(full[0]!)).toBe(plain(reference[0]!));
+    expect(plain(full[999]!)).toBe(plain(reference[999]!));
+    expect(cached(rows[0]!)).toBeDefined();
+    expect(cached(rows[199]!)).toBeDefined();
+
+    // Closing search re-enables windowing and evicts rows far from the viewport again.
+    mode.renderer = {};
+    const after = chat.render(80);
+    expect(plain(after[400]!)).toBe(plain(reference[400]!));
+    expect(cached(rows[0]!)).toBeUndefined();
+    expect(cached(rows[199]!)).toBeUndefined();
+
+    // Regular (non-fullscreen) mode has no viewport window: it must always render all rows.
+    mode.renderer = { mode: "regular" };
+    scrollView.followingEnd = true;
+    const regular = chat.render(80);
+    expect(plain(regular[0]!)).toBe(plain(reference[0]!));
+    expect(plain(regular[999]!)).toBe(plain(reference[999]!));
+    expect(cached(rows[0]!)).toBeDefined();
+    expect(cached(rows[199]!)).toBeDefined();
+  });
+});

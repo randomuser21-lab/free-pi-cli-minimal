@@ -156,6 +156,8 @@ function globRegex(glob: string, platform: NodeJS.Platform): RegExp {
 }
 
 function expandHomeAndAgentDir(raw: string, agentDir: string, platform: NodeJS.Platform): string {
+  // Most command tokens are plain words: skip the regex chain unless the token can be an env path.
+  if (!raw.includes("$") && !(platform === "win32" && raw.includes("%"))) return raw;
   let t = raw.replace(/^\$\{?HOME\}?(?=[\\/]|$)/, "~").replace(/^\$\{?PI_CODING_AGENT_DIR\}?(?=[\\/]|$)/, agentDir);
   if (platform === "win32") {
     // PowerShell ($env:USERPROFILE, $env:HOME, ${env:USERPROFILE}) and cmd (%USERPROFILE%, %HOME%), case-insensitive.
@@ -169,40 +171,63 @@ function expandHomeAndAgentDir(raw: string, agentDir: string, platform: NodeJS.P
 }
 
 /** One word of a bash command names a credential file (directly, through a symlink, or as a glob that matches one). Never throws. */
-function wordTargetsCredential(raw: string, agentDir: string, place: GuardPlace, creds: readonly string[]): boolean {
+function wordTargetsCredential(
+  raw: string,
+  agentDir: string,
+  place: GuardPlace,
+  creds: readonly string[],
+  seen?: Map<string, boolean>,
+): boolean {
+  // Commands repeat the same tokens (echo, flags, variable values) across segments; resolve each once per cwd.
+  const key = seen ? `${place.cwd}\0${place.home}\0${place.platform}\0${raw}` : "";
+  if (seen) {
+    const hit = seen.get(key);
+    if (hit !== undefined) return hit;
+  }
+  let result: boolean;
   try {
     const { cwd, home, platform } = place;
     const t = expandHomeAndAgentDir(raw, agentDir, platform);
     const abs = resolveLikePi(t, cwd, home, platform);
     if (/[*?[{]/.test(t)) {
       const re = globRegex(abs, platform);
-      return creds.some((c) => re.test(c));
-    }
-    // Fast path (a 1500-line heredoc is thousands of words): a word can only reach a credential file if its last part has a credential
-    // file's name (a symlinked folder on the way is then caught by the full check) or is itself a symlink. Anything else is skipped
-    // without walking its folders.
-    const P = pathsFor(platform);
-    const fold = foldFor(platform);
-    if (isNetworkPath(abs, platform)) return false;
-    if (!creds.some((c) => fold(P.basename(c)) === fold(P.basename(abs)))) {
-      if (platform !== process.platform) return false;
-      try {
-        if (!lstatSync(abs).isSymbolicLink()) return false;
-      } catch {
-        return false; // does not exist: not a link to anything
+      result = creds.some((c) => re.test(c));
+    } else {
+      // Fast path (a 1500-line heredoc is thousands of words): a word can only reach a credential file if its last part has a credential
+      // file's name (a symlinked folder on the way is then caught by the full check) or is itself a symlink. Anything else is skipped
+      // without walking its folders.
+      const P = pathsFor(platform);
+      const fold = foldFor(platform);
+      result = false;
+      if (!isNetworkPath(abs, platform)) {
+        if (creds.some((c) => fold(P.basename(c)) === fold(P.basename(abs)))) {
+          result = touchesCredential(abs, creds, false, platform);
+        } else if (platform === process.platform) {
+          // `throwIfNoEntry: false` avoids building an exception for every ordinary word token a long
+          // bash command contains; it was the dominant cost of credentialAccessReason on heredocs/scripts.
+          const st = lstatSync(abs, { throwIfNoEntry: false });
+          result = Boolean(st && st.isSymbolicLink() && touchesCredential(abs, creds, false, platform));
+        }
       }
     }
-    return touchesCredential(abs, creds, false, platform);
   } catch {
     // Not a path this guard can resolve (file://host/x, a regex like [\w-.]+): it is not a credential path.
-    return false;
+    result = false;
   }
+  seen?.set(key, result);
+  return result;
 }
 
 // `> f`, `>> f`, `2> f`, `&> f`, `>| f`: the target is written, not read.
 const REDIRECT = /(?:\d*|&)>[>|]?\s*(\S+)/g;
 
-function segmentReason(segment: string, agentDir: string, place: GuardPlace, creds: readonly string[]): boolean {
+function segmentReason(
+  segment: string,
+  agentDir: string,
+  place: GuardPlace,
+  creds: readonly string[],
+  seen?: Map<string, boolean>,
+): boolean {
   if (KEYCHAIN_READ.test(segment)) return true;
   // Write destinations are checked against credential files too.
   const dests = [...segment.matchAll(REDIRECT)].map((m) => m[1]!.replace(/^['"]|['"]$/g, ""));
@@ -216,10 +241,10 @@ function segmentReason(segment: string, agentDir: string, place: GuardPlace, cre
     const dest = tokens.splice(-1)[0]!;
     dests.push(dest, ...tokens.slice(1).map((src) => `${dest.replace(/[\\/]+$/, "")}/${src.split(/[\\/]/).filter(Boolean).pop() ?? ""}`));
   }
-  if (dests.some((t) => wordTargetsCredential(t, agentDir, place, creds))) return true;
+  if (dests.some((t) => wordTargetsCredential(t, agentDir, place, creds, seen))) return true;
   // A quoted path with spaces ("my backup.txt") is a word too (a quoted destination is then checked as well: refusing more is safe).
   tokens.push(...[...reads.matchAll(/"([^"]+)"|'([^']+)'/g)].map((m) => m[1] ?? m[2]!));
-  return [...new Set(tokens)].some((t) => wordTargetsCredential(t, agentDir, place, creds));
+  return [...new Set(tokens)].some((t) => wordTargetsCredential(t, agentDir, place, creds, seen));
 }
 
 /**
@@ -230,6 +255,7 @@ function segmentReason(segment: string, agentDir: string, place: GuardPlace, cre
  */
 function bashReason(cmd: string, agentDir: string, place: GuardPlace, creds: readonly string[]): boolean {
   let at = place;
+  const seen = new Map<string, boolean>();
   for (const segment of cmd.split(/\n|;|&&|\|\||\||&/)) {
     // `cd ~ && rg x`: later segments run in the new folder.
     const cd = segment.match(/^\s*cd\s+(\S+)\s*$/);
@@ -238,7 +264,7 @@ function bashReason(cmd: string, agentDir: string, place: GuardPlace, creds: rea
       at = { ...at, cwd: resolveLikePi(dir, at.cwd, at.home, at.platform) };
       continue;
     }
-    if (segmentReason(segment, agentDir, at, creds)) return true;
+    if (segmentReason(segment, agentDir, at, creds, seen)) return true;
   }
   return false;
 }
@@ -285,8 +311,26 @@ const SECRET_FIELD = /^(?:token|key|api_?key|drive_?key|secret|client_?secret|pa
 
 /**
  * The secret values in free-pi's credential files (credentials.json, auth.json), read fresh each time: secret fields (SECRET_FIELD, at any depth).
+ * Cached by file stat signature so a rotated token is picked up immediately without re-reading and parsing both files on every tool result.
  */
+const secretCache = new Map<string, { sig: string; values: string[] }>();
+function secretCacheSignature(files: readonly string[]): string {
+  let sig = "";
+  for (const f of files) {
+    try {
+      const st = statSync(f);
+      sig += `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs};`;
+    } catch {
+      sig += "missing;";
+    }
+  }
+  return sig;
+}
 function secretValues(agentDir: string): string[] {
+  const files = credentialFiles(agentDir);
+  const sig = secretCacheSignature(files);
+  const hit = secretCache.get(agentDir);
+  if (hit && hit.sig === sig) return hit.values;
   const out: string[] = [];
   const add = (v: unknown) => {
     if (typeof v === "string" && v.length >= 8 && !/^https?:\/\//i.test(v)) out.push(v);
@@ -298,14 +342,15 @@ function secretValues(agentDir: string): string[] {
       else if (x && typeof x === "object") collect(x);
     }
   };
-  const [credentials, auth] = credentialFiles(agentDir);
-  for (const f of [credentials!, auth!]) {
+  for (const f of files) {
     try {
       collect(JSON.parse(readFileSync(f, "utf8")));
     } catch {
       // missing or unreadable: nothing to redact from it
     }
   }
+  if (secretCache.size > 32) secretCache.clear();
+  secretCache.set(agentDir, { sig, values: out });
   return out;
 }
 
@@ -321,10 +366,15 @@ export function credentialOutputFilter(agentDir: string): (text: string) => stri
   });
   const tailRe = new RegExp(`(?:^|[\\s/\\\\"'])(?:${tails.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("/", "[\\\\/]")).join("|")})(?=$|[\\s:"',])`, "i");
   return (text: string) => {
-    const secrets = secretValues(agentDir);
-    const kept = text.split("\n").filter((line) => !tailRe.test(line));
-    let out = kept.join("\n");
-    for (const v of secrets) out = out.split(v).join("[redacted]");
+    let out = text;
+    // Preserve the original line-drop behavior, but avoid split/join allocations when no credential path appears.
+    if (tailRe.test(out)) {
+      out = out.split("\n").filter((line) => !tailRe.test(line)).join("\n");
+    }
+    for (const v of secretValues(agentDir)) {
+      // Most outputs contain no credential value: includes() avoids split/join copies on every tool result.
+      if (out.includes(v)) out = out.split(v).join("[redacted]");
+    }
     return out;
   };
 }
@@ -374,6 +424,31 @@ async function confirmDestructiveOsCommand(
   }
 }
 
+function structuredNeedsRedaction(value: unknown, clean: (text: string) => string): boolean {
+  const seen = new Set<object>();
+  const stack: unknown[] = [value];
+  let visited = 0;
+  while (stack.length > 0) {
+    const v = stack.pop();
+    if (typeof v === "string") {
+      if (clean(v) !== v) return true;
+      continue;
+    }
+    if (v === null || typeof v === "boolean" || typeof v === "number" || v === "undefined") continue;
+    if (typeof v !== "object") return true; // bigint/symbol/function: JSON.stringify would fail/drop it
+    if (++visited > 20000) return true; // unexpectedly large: fall back to dropping structuredContent
+    if (seen.has(v)) return true; // cyclic: JSON.stringify would throw
+    seen.add(v);
+    if (typeof (v as { toJSON?: unknown }).toJSON === "function") return true;
+    if (Array.isArray(v)) {
+      for (const item of v) stack.push(item);
+    } else {
+      for (const item of Object.values(v as Record<string, unknown>)) stack.push(item);
+    }
+  }
+  return false;
+}
+
 export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineExtension {
   return {
     name: "free-pi-tool-guard",
@@ -386,11 +461,12 @@ export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineEx
             const e = event as { toolName: string; content?: Array<{ type: string; text?: string }>; structuredContent?: unknown };
             if (!Array.isArray(e.content)) return undefined;
             const searchOrShell = ["grep", "find", "bash", "read", "bg_output", "bg_list", "bg_stop", "delegate_external_agent"].includes(e.toolName);
-            const clean = (t: string) => (searchOrShell ? filter(t) : t);
+            // Other tools were never filtered: avoid stringifying potentially large structuredContent just to compare it to itself.
+            if (!searchOrShell) return undefined;
             let changed = false;
             const content = e.content.map((part) => {
               if (part.type !== "text" || typeof part.text !== "string") return part;
-              const text = clean(part.text);
+              const text = filter(part.text);
               if (text !== part.text) changed = true;
               return { ...part, text };
             });
@@ -399,10 +475,10 @@ export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineEx
             if (e.structuredContent !== undefined) {
               let dirty = true;
               try {
-                const json = JSON.stringify(e.structuredContent);
-                dirty = clean(json) !== json;
+                // Walk string leaves directly: avoids a full JSON.stringify copy of large bash/codemode results.
+                dirty = structuredNeedsRedaction(e.structuredContent, filter);
               } catch {
-                // unserialisable: drop it
+                // unexpected shape: drop structuredContent
               }
               if (dirty) return { content } as never;
               return changed ? ({ content, structuredContent: e.structuredContent } as never) : undefined;

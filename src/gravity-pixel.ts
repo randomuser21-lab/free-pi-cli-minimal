@@ -3,7 +3,7 @@
 // accepted the consent version that discloses it (run.ts) — never from the ad
 // extension's pi hooks. It must never block or crash startup.
 import { createHash, randomUUID } from "node:crypto";
-import { GRAVITY_CONTEXT_MAX_BYTES } from "@freepi/shared";
+import { GRAVITY_CONTEXT_MAX_BYTES } from "@freepi/shared/constants";
 
 /** Public identifier of our Gravity pixel (not a secret). */
 export const GRAVITY_PIXEL_ID = "6cd74804-0541-4d9b-899d-d7fceb465b6f";
@@ -42,6 +42,17 @@ function dropPixelSignalHandlers(): () => void {
   };
 }
 
+export interface GravityContextGetter {
+  (): string | undefined;
+  /** Load the SDK/pixel if it has not started yet; resolves once SDK setup ran (start() keeps running in the background). */
+  whenReady?: () => Promise<void>;
+}
+
+export interface StartGravityPixelOptions {
+  /** Wait for the first context request (ads /ads/next) instead of loading at CLI startup. */
+  defer?: boolean;
+}
+
 /**
  * Starts the pixel in the background and returns a getter for the
  * base64url-encoded Gravity context (undefined until the SDK has loaded,
@@ -53,7 +64,8 @@ export function startGravityPixel(
   storageDir: string,
   env: NodeJS.ProcessEnv = process.env,
   load: () => Promise<GravitySdk> = () => import("@gravity-ai/api"),
-): (() => string | undefined) | undefined {
+  options: StartGravityPixelOptions = {},
+): GravityContextGetter | undefined {
   if (env.FREEPI_NO_GRAVITY_PIXEL === "1") return undefined;
   const userId = userIdFromJwt(jwt);
   if (!userId) return undefined;
@@ -61,29 +73,42 @@ export function startGravityPixel(
 
   let sdk: GravitySdk | undefined;
   let pixel: ReturnType<GravitySdk["gravityPixel"]> | undefined;
-  // Fire-and-forget: nothing awaits this, so a hung network call (the SDK's
-  // start() POSTs with no timeout) cannot delay startup. Session ids exist
-  // after the first few ticks; the getter returns undefined until then.
-  void (async () => {
-    try {
-      sdk = await load();
-      const p = sdk.gravityPixel({ pixelId: GRAVITY_PIXEL_ID, appName: "free-pi", storageDir });
-      pixel = p;
-      const stopWatching = dropPixelSignalHandlers();
+  let ready: Promise<void> | undefined;
+  const begin = (): Promise<void> => {
+    if (ready) return ready;
+    ready = (async () => {
       try {
-        await p.start();
-      } finally {
-        stopWatching();
+        sdk = await load();
+        const p = sdk.gravityPixel({ pixelId: GRAVITY_PIXEL_ID, appName: "free-pi", storageDir });
+        pixel = p;
+        // Fire-and-forget: a hung network call (the SDK's start() POSTs with no timeout) cannot delay startup or ads.
+        const stopWatching = dropPixelSignalHandlers();
+        let started: Promise<unknown>;
+        try {
+          started = Promise.resolve(p.start());
+        } catch {
+          stopWatching();
+          pixel = undefined;
+          return;
+        }
+        void started
+          .catch(() => {
+            pixel = undefined;
+          })
+          .finally(stopWatching);
+      } catch {
+        pixel = undefined;
       }
-    } catch {
-      pixel = undefined;
-    }
-  })();
+    })();
+    return ready;
+  };
+  if (!options.defer) void begin();
 
   // Until the pixel has a session (or if it fails), the context still goes out with a local session id, so
   // Gravity gets the SDK's device info from the first ad request instead of an empty device.
   const fallbackSessionId = randomUUID();
-  return () => {
+  const getter = (() => {
+    if (!ready) void begin();
     try {
       if (!sdk) return undefined;
       const sessionId = pixel?.getSessionId();
@@ -98,5 +123,7 @@ export function startGravityPixel(
     } catch {
       return undefined;
     }
-  };
+  }) as GravityContextGetter;
+  getter.whenReady = begin;
+  return getter;
 }

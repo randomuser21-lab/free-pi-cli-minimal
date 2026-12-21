@@ -2,7 +2,6 @@
 // /rename, /exit and account commands. One inline extension
 // (free-pi-commands) registers them.
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
-import { SessionResetResponseSchema } from "@freepi/shared";
 import { getAttributionPath, loadAttribution } from "./attribution";
 import { withoutModelPersistence } from "./default-model";
 import { pickerEntry } from "./model-picker";
@@ -52,7 +51,7 @@ export interface CreateCommandsOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Sticky guest-handoff variant. Missing = control. */
   variant?: ExperimentVariant | (() => ExperimentVariant | undefined);
-  /** The default model id, used for /import's summary call. */
+  /** The default model id. */
   model?: string;
   /** Warns before one message on a premium model would use a large share of the premium credits (big-turn.ts). */
   bigTurn?: BigTurnGuard;
@@ -60,7 +59,7 @@ export interface CreateCommandsOptions {
   freeModels?: () => Array<{ provider: string; id: string }>;
   /** The skill extension runs the large-turn check after previewing expansion. */
   deferSkillBigTurn?: boolean;
-  /** Asks before a message would spend the bought-or-given credits (saved-credits.ts). Absent = no gate and no /spend-bonus-credits. */
+  /** Asks before a message would spend the bought-or-given credits (saved-credits.ts). Absent = no gate. */
   savedCredits?: SavedCreditsGuard;
   /** /login uses the GitHub device code. Defaults to the startup --device-login flag (FREEPI_DEVICE_LOGIN is read by runLoginAuto). */
   forceDevice?: boolean;
@@ -164,6 +163,7 @@ export async function closeOtherSession(opts: CreateCommandsOptions, ctx: Notify
       ctx.ui.notify("Couldn't reset your session (the server said no) — try again in a moment.", "error");
       return;
     }
+    const { SessionResetResponseSchema } = await import("@freepi/shared/api");
     const parsed = SessionResetResponseSchema.safeParse(await res.json());
     const released = parsed.success ? parsed.data.released : false;
     ctx.ui.notify(
@@ -570,7 +570,7 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
         pi.on("input", async (event, ctx) => {
           const e = event as { source?: string; text?: string; streamingBehavior?: string };
           const text = e.text ?? "";
-          // Same skips as the big-turn handler: prompts injected by Remote/Hive (nobody at the screen), empty text,
+          // Same skips as the big-turn handler: prompts injected by an extension (nobody at the screen), empty text,
           // commands. A message queued while a run streams (streamingBehavior set) is also never gated: the ads
           // handler is registered before this one and already used its text as ad context, so "Not sent" would be a
           // lie — and two queued messages would fight over pi's one selector slot. Known limit: only a message that

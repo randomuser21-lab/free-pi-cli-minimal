@@ -10,8 +10,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createBashToolDefinition,
+  createGrepToolDefinition,
   createLocalPowerShellOperations,
   createReadToolDefinition,
+  createWriteToolDefinition,
   getPowerShellConfig,
   getShellConfig,
   type ExtensionAPI,
@@ -29,6 +31,8 @@ import {
   type BgShellManagerOptions,
 } from "./bg-shell";
 import type { ShellSandbox } from "./shell-sandbox";
+import { fastGrepExecute, type FastGrepParams } from "./fast-grep";
+import { fastWriteRenderCall } from "./tool-render-perf";
 import { detectShell, type ShellKind } from "./windows-shell";
 
 /** Rename the first present alias to `key`, only when `key` is absent. */
@@ -85,15 +89,14 @@ export interface ToolAliasesOptions {
 }
 
 /**
- * `sandbox` is shared with the hive extension (pi-launch builds one). While it is enabled (the session is
- * guest-tainted) a bash call runs only with the mode the host picked in the hive dialog: inside the sandbox,
- * plainly when the host chose "outside", and not at all when no choice was recorded (fail closed).
+ * `sandbox` is shared by the bash tool and its background jobs (pi-launch builds one). While it is
+ * enabled a bash call runs only inside the sandbox, and not at all when no mode was recorded (fail closed).
  */
 export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): InlineExtension {
   const { sandbox } = opts;
   const backgroundEnabled = opts.background !== false;
   // Windows without bash: run the same "bash" tool through PowerShell (see windows-shell.ts). An explicit
-  // settings shellPath still wins, and the hive sandbox is untouched.
+  // settings shellPath still wins, and the sandbox is untouched.
   // ponytail: detected once at load, so installing Git Bash needs a restart.
   const powershell = (opts.shell ?? detectShell()) === "powershell";
   const psOps = powershell ? createLocalPowerShellOperations() : undefined;
@@ -110,6 +113,8 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
       pi.on("user_bash", () => (psOps && !pi.getSettings().shellPath ? { operations: psOps } : undefined));
       const bash = createBashToolDefinition(cwd);
       const read = createReadToolDefinition(cwd);
+      const write = createWriteToolDefinition(cwd);
+      const grep = createGrepToolDefinition(cwd);
       const baseDescription = powershell ? bash.description.replaceAll("bash", "PowerShell") : bash.description;
       const baseSnippet = powershell ? bash.promptSnippet?.replaceAll("bash", "PowerShell") : bash.promptSnippet;
       const bgDescription = backgroundEnabled
@@ -232,6 +237,15 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
           aliasArgs(read.prepareArguments ? read.prepareArguments(a) : a, "path", ["file", "file_path"]) as never,
         execute: (...args) =>
           createReadToolDefinition(cwd, { autoResizeImages: pi.getSettings().images?.autoResize ?? true }).execute(...args),
+      });
+      pi.registerTool({
+        ...write,
+        renderCall: fastWriteRenderCall as never,
+      });
+      pi.registerTool({
+        ...grep,
+        execute: (id, params, signal, onUpdate, ctx) =>
+          fastGrepExecute(cwd, params as FastGrepParams, signal, ctx, () => grep.execute(id, params, signal, onUpdate, ctx)) as ReturnType<typeof grep.execute>,
       });
     },
   };

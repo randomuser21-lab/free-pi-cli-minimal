@@ -4,10 +4,11 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AdsDeps } from "./api";
 import { fetchMe } from "./api";
-import { formatLowAllowanceWarning, formatTieredFooter, formatVisibleAllowanceStatus, premiumExpiryWarning, SLOW_LANE_METER_LINE, SLOW_LANE_NOTICE, usdToCredits } from "@freepi/shared";
+import { formatLowAllowanceWarning, formatVisibleAllowanceStatus, SLOW_LANE_METER_LINE, SLOW_LANE_NOTICE, usdToCredits } from "@freepi/shared/credits";
+import { formatTieredFooter, premiumExpiryWarning } from "@freepi/shared/credit-tiers";
 import { inferErrorFromRemainingBudget, mapErrorCode } from "./errors";
 import { truncateToWidth } from "@earendil-works/pi-tui";
-import type { EarnRewardSurface, MeResponse } from "@freepi/shared";
+import type { EarnRewardSurface, MeResponse } from "@freepi/shared/api";
 import { osc8, renderErrorLine, renderWarningLine, sanitizeText, type ThemeLike } from "./style";
 
 export const METER_WIDGET_ID = "freepi-meter";

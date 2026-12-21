@@ -16,6 +16,21 @@ const bornIn = new WeakMap<object, object | null>();
 
 type Node = Record<string, unknown>;
 
+// Cache keys must not retain rendered line arrays: long transcripts evict those lines on purpose.
+// A small token per cachedLines array keeps the identity check (invalidate()/setText drop cachedLines -> new token)
+// without keeping the array or its strings alive. The WeakMap key does not retain the array.
+const NO_LINES = {};
+const lineTokens = new WeakMap<object, object>();
+function lineToken(lines: unknown): object {
+  if (!lines || typeof lines !== "object") return NO_LINES;
+  let token = lineTokens.get(lines);
+  if (!token) {
+    token = {};
+    lineTokens.set(lines, token);
+  }
+  return token;
+}
+
 // Methods the allowlisted renders call on themselves. An instance that brings its own (a custom tool returning an exact
 // Container with an instance `render`) draws something the key does not see.
 const OWN_DRAW = ["render", "applyBg", "matchCache", "hasRendererDefinition", "getRenderShell"];
@@ -34,7 +49,7 @@ function walk(n: unknown, out: unknown[]): boolean {
     case Text:
     case Markdown:
       // Both draw from their cache while text and width match; invalidate(), setText and setCustomBgFn drop cachedLines.
-      out.push(o.text, o.cachedLines, o.cachedWidth, o.paddingX, o.paddingY);
+      out.push(o.text, lineToken(o.cachedLines), o.cachedWidth, o.paddingX, o.paddingY);
       return true;
     case MouseRegion:
       return walk(o.child, out);

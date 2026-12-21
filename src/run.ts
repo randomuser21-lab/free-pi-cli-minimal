@@ -10,12 +10,10 @@ import {
   UpgradeRequiredError,
 } from "./auth-flow";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { getAttributionPath, loadAttribution, mergeAttribution, saveAttribution } from "./attribution";
 import { parseAttributionFlags, parseModelFlag } from "./cli-args";
 import { applyStartModel } from "./default-model";
 import { splitCatalogModels } from "./provider";
-import { findLatestSession, getSessionDir } from "./pi-launch";
 import { parseResumeFlags } from "./run-flags";
 import { readOneKeypress } from "./keypress";
 import { CredentialsChangedError, loadCredentials, normalizeOrigin, saveJwt, type StoredCredentials } from "./credentials";
@@ -36,6 +34,7 @@ import {
   STARTER_EXPERIMENT,
 } from "./starter";
 import type { LaunchOptions } from "./pi-launch";
+import type { GravityContextGetter } from "./gravity-pixel";
 import { STALE_LIST_NOTE, withModelListFallback } from "./model-list-cache";
 import type { ClientVersionCheck } from "./update-check";
 import { CLI_VERSION } from "./version";
@@ -97,7 +96,7 @@ export interface RunDeps {
    * the ads extension. Called only once the user has accepted the current
    * consent version (which discloses it). Must not block; run() swallows throws.
    */
-  startGravityPixel?: (jwt: string) => (() => string | undefined) | undefined;
+  startGravityPixel?: (jwt: string) => GravityContextGetter | undefined;
 }
 
 async function resolveAttribution(agentDir: string, argv: readonly string[]) {
@@ -193,11 +192,13 @@ function loginEndLine(err: unknown): string {
 export const SIGNIN_EXPIRED_LINE = `Your Freepi sign-in has expired. ${LOGIN_REWARD_LINE}`;
 export const DECLINED_CALM_LINE = "OK, Freepi won't start. Run it again if you change your mind.";
 
-function validateSessionId(value: string): string | undefined {
+async function validateSessionId(value: string): Promise<string | undefined> {
   try {
     // The public SDK entry point does not re-export assertValidSessionId in
     // 0.84.2, but SessionManager's public constructor invokes that exact SDK
     // validator. In-memory keeps this validation side-effect free.
+    // Load the SDK only for --session, so normal startup and sign-in stay light.
+    const { SessionManager } = await import("@earendil-works/pi-coding-agent");
     SessionManager.inMemory(process.cwd(), { id: value });
     return undefined;
   } catch (err) {
@@ -235,6 +236,8 @@ async function handleStartupUpgradeRequired(
 }
 
 async function defaultFindLatestSession(cwd: string, agentDir: string): Promise<RecentSession | undefined> {
+  // Import pi-launch lazily: it pulls in the whole pi SDK and TUI modules.
+  const { findLatestSession, getSessionDir } = await import("./pi-launch");
   return findLatestSession(cwd, getSessionDir(cwd, agentDir));
 }
 
@@ -286,7 +289,7 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     return 1;
   }
   if (resumeFlags.session) {
-    const invalid = validateSessionId(resumeFlags.session);
+    const invalid = await validateSessionId(resumeFlags.session);
     if (invalid) {
       deps.log(invalid);
       return 1;
@@ -668,7 +671,7 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       deps.log("\nCouldn't finish sign-in. Continuing as a guest.\n");
     }
   }
-  let getGravityContext: (() => string | undefined) | undefined;
+  let getGravityContext: GravityContextGetter | undefined;
   if (consentCurrent) {
     try {
       getGravityContext = deps.startGravityPixel?.(jwt);

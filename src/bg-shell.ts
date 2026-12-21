@@ -2,8 +2,8 @@
 // (bg_output, bg_stop, bg_list), and the /jobs slash command (#1896).
 //
 // Security: launching a background command still goes through the `bash` tool
-// (`tool-aliases.ts`) so `tool-guard.ts`, `hive-guard.ts`, `hive.ts`, and
-// `shell-sandbox.ts` apply identically to foreground and background runs. When
+// (`tool-aliases.ts`) so `tool-guard.ts` and `shell-sandbox.ts` apply
+// identically to foreground and background runs. When
 // sandboxed, `taken.finish()` is held until the background process exits or is
 // stopped (never run prematurely while the child is alive).
 import type { AgentToolResult, BashSpawnHook, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -72,8 +72,21 @@ function sliceUtf8Safe(buf: Buffer, maxLen: number): Buffer {
  */
 export class OutputRingBuffer {
   private chunks: Buffer[] = [];
+  // Index of the first live chunk: advancing it avoids O(n) Array.shift() on every append once full.
+  private head = 0;
   private _bufferedBytes = 0;
   private _totalBytes = 0;
+
+  private activeChunks(): Buffer[] {
+    return this.head === 0 ? this.chunks : this.chunks.slice(this.head);
+  }
+
+  private compactChunks(): void {
+    if (this.head > 64 && this.head * 2 >= this.chunks.length) {
+      this.chunks = this.chunks.slice(this.head);
+      this.head = 0;
+    }
+  }
 
   constructor(readonly maxBytes: number = DEFAULT_BG_MAX_BUFFER_BYTES) {
     if (!Number.isFinite(maxBytes) || maxBytes < 1) {
@@ -101,6 +114,7 @@ export class OutputRingBuffer {
     if (buf.length >= this.maxBytes) {
       const kept = trimLeadingUtf8Continuations(buf.subarray(buf.length - this.maxBytes));
       this.chunks = kept.length > 0 ? [Buffer.from(kept)] : [];
+      this.head = 0;
       this._bufferedBytes = kept.length;
       return;
     }
@@ -108,32 +122,38 @@ export class OutputRingBuffer {
     this.chunks.push(buf);
     this._bufferedBytes += buf.length;
 
-    while (this._bufferedBytes > this.maxBytes && this.chunks.length > 0) {
+    while (this._bufferedBytes > this.maxBytes && this.head < this.chunks.length) {
       const excess = this._bufferedBytes - this.maxBytes;
-      const head = this.chunks[0]!;
+      const head = this.chunks[this.head]!;
       if (head.length <= excess) {
-        this.chunks.shift();
+        this.head++;
         this._bufferedBytes -= head.length;
       } else {
         const trimmed = trimLeadingUtf8Continuations(head.subarray(excess));
         this._bufferedBytes -= head.length - trimmed.length;
-        if (trimmed.length === 0) this.chunks.shift();
-        else this.chunks[0] = trimmed;
+        if (trimmed.length === 0) this.head++;
+        else this.chunks[this.head] = trimmed;
         break;
       }
     }
 
-    // If shifting a whole chunk exposed a split multi-byte UTF-8 sequence, trim the orphan continuations.
-    while (this.chunks.length > 0) {
-      const head = this.chunks[0]!;
+    // If dropping a whole chunk exposed a split multi-byte UTF-8 sequence, trim the orphan continuations.
+    while (this.head < this.chunks.length) {
+      const head = this.chunks[this.head]!;
       const cleaned = trimLeadingUtf8Continuations(head);
       if (cleaned.length === head.length) break;
       this._bufferedBytes -= head.length - cleaned.length;
-      if (cleaned.length === 0) this.chunks.shift();
+      if (cleaned.length === 0) this.head++;
       else {
-        this.chunks[0] = cleaned;
+        this.chunks[this.head] = cleaned;
         break;
       }
+    }
+    if (this.head === this.chunks.length) {
+      this.chunks = [];
+      this.head = 0;
+    } else {
+      this.compactChunks();
     }
   }
 
@@ -143,7 +163,7 @@ export class OutputRingBuffer {
     const startOffset = Math.max(requested, availableFrom);
     const truncatedBefore = requested < availableFrom;
 
-    if (startOffset >= this._totalBytes || this.chunks.length === 0) {
+    if (startOffset >= this._totalBytes || this.head >= this.chunks.length) {
       return {
         text: "",
         startOffset: this._totalBytes,
@@ -156,7 +176,7 @@ export class OutputRingBuffer {
       };
     }
 
-    const combined = Buffer.concat(this.chunks, this._bufferedBytes);
+    const combined = Buffer.concat(this.activeChunks(), this._bufferedBytes);
     const relStart = startOffset - availableFrom;
     const cleanStart = trimLeadingUtf8Continuations(combined.subarray(relStart));
     const actualStartOffset = startOffset + (combined.length - relStart - cleanStart.length);
@@ -187,7 +207,7 @@ export class OutputRingBuffer {
         truncatedByBytes: false,
       };
     }
-    const combined = Buffer.concat(this.chunks, this._bufferedBytes);
+    const combined = Buffer.concat(this.activeChunks(), this._bufferedBytes);
     const truncatedByBytes = combined.length > maxReturnBytes;
     const rawTail = truncatedByBytes
       ? trimLeadingUtf8Continuations(combined.subarray(combined.length - maxReturnBytes))

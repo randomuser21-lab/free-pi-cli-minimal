@@ -1,0 +1,186 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { performance } from "node:perf_hooks";
+import { AssistantMessageComponent, getMarkdownTheme, initTheme } from "@earendil-works/pi-coding-agent";
+import { Markdown, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { newBlockCache, renderStreamingMarkdown, UpdateThrottle, installStreamingRenderPatch } from "../src/stream-perf";
+import { FastWriteCallComponent, fastWriteRenderCall } from "../src/tool-render-perf";
+import { createToolAliasesExtension } from "../src/tool-aliases";
+
+beforeAll(() => {
+  initTheme("dark");
+});
+
+describe("streaming update throttle", () => {
+  test("flushes once immediately, coalesces updates, and forces the final update", () => {
+    let now = 1000;
+    let nextId = 1;
+    const timers = new Map<number, { fn: () => void; ms: number }>();
+    let cleared = 0;
+    const throttle = new UpdateThrottle({
+      intervalMs: 80,
+      now: () => now,
+      setTimer: (fn, ms) => {
+        const id = nextId++;
+        timers.set(id, { fn, ms });
+        return { unref() {}, id } as unknown as { unref(): void };
+      },
+      clearTimer: (timer) => {
+        const id = (timer as unknown as { id?: number }).id;
+        if (id !== undefined && timers.delete(id)) cleared++;
+      },
+    });
+    const component = {};
+    const calls: Array<{ message: string; streaming: boolean }> = [];
+    const original = function (this: unknown, message: unknown, streaming?: boolean) {
+      expect(this).toBe(component);
+      calls.push({ message: message as string, streaming: Boolean(streaming) });
+    };
+
+    throttle.update(component, original, "m1", true);
+    expect(calls).toEqual([{ message: "m1", streaming: true }]);
+
+    now = 1010;
+    throttle.update(component, original, "m2", true);
+    expect(calls).toHaveLength(1);
+    expect(timers.size).toBe(1);
+    expect([...timers.values()][0]!.ms).toBe(70);
+
+    now = 1020;
+    throttle.update(component, original, "m3", true);
+    expect(calls).toHaveLength(1);
+    expect(timers.size).toBe(1); // one pending timer, latest message wins
+
+    now = 1080;
+    for (const [id, timer] of [...timers]) {
+      timers.delete(id);
+      timer.fn();
+    }
+    expect(calls).toEqual([
+      { message: "m1", streaming: true },
+      { message: "m3", streaming: true },
+    ]);
+    expect(timers.size).toBe(0);
+
+    now = 1090;
+    throttle.update(component, original, "m2b", true);
+    expect(timers.size).toBe(1);
+    throttle.update(component, original, "final", false);
+    expect(calls.at(-1)).toEqual({ message: "final", streaming: false });
+    expect(timers.size).toBe(0);
+    expect(cleared).toBe(1);
+  });
+});
+
+describe("streaming markdown renderer", () => {
+  test("caches completed blocks and keeps the active tail fast within budget", () => {
+    const theme = getMarkdownTheme();
+    const paragraph = "Voici une explication détaillée du problème et de la solution. ";
+    const text =
+      Array.from({ length: 300 }, (_, i) => `## Section ${i}\n\n${paragraph.repeat(3)}`).join("\n\n") +
+      "\n\n```ts\n" +
+      Array.from({ length: 120 }, (_, i) => `const value_${i} = computeSomething(${i});`).join("\n") +
+      "\n```\n";
+    const source = text;
+    const cache = newBlockCache();
+    const options = { transform: (t: string) => t };
+    let maxWidth = 0;
+    const started = performance.now();
+    let last: string[] = [];
+    for (let i = 0; i < source.length; i += 100) {
+      const part = source.slice(0, i + 100);
+      last = renderStreamingMarkdown(
+        new Markdown(part, 1, 0, theme, undefined, options) as never,
+        100,
+        cache,
+      );
+      for (const line of last) maxWidth = Math.max(maxWidth, visibleWidth(line));
+    }
+    const ms = performance.now() - started;
+    expect(last.length).toBeGreaterThan(1);
+    expect(maxWidth).toBeLessThanOrEqual(100);
+    expect(cache.lines.size).toBeGreaterThan(1);
+    const plain = stripTerminalSequences(last.join("\n"));
+    expect(plain).toContain("```ts");
+    expect(ms).toBeLessThan(2500); // the uncached per-token renderer takes tens of seconds here
+  });
+
+  test("long single-line paragraphs use the fast tail path", () => {
+    const theme = getMarkdownTheme();
+    const text = "Voici une explication détaillée du problème et de la solution. ".repeat(1000);
+    const cache = newBlockCache();
+    const lines = renderStreamingMarkdown(new Markdown(text, 1, 0, theme) as never, 100, cache);
+    expect(lines.every((l) => visibleWidth(l) <= 100)).toBe(true);
+    expect(stripTerminalSequences(lines.join("\n"))).toContain("Voici une explication");
+  });
+
+  test("installed patch renders streaming content and forces the final text", () => {
+    installStreamingRenderPatch();
+    const component = new AssistantMessageComponent(undefined, false, undefined, "Thinking…", 1);
+    component.updateContent(
+      { role: "assistant", content: [{ type: "text", text: "bonjour" }], stopReason: "stop" } as never,
+      true,
+    );
+    expect(stripTerminalSequences(component.render(80).join("\n"))).toContain("bonjour");
+    // A throttled update does not replace the visible text immediately.
+    component.updateContent(
+      { role: "assistant", content: [{ type: "text", text: "bonjour le monde" }], stopReason: "stop" } as never,
+      true,
+    );
+    expect(stripTerminalSequences(component.render(80).join("\n"))).not.toContain("monde");
+    // The final update flushes immediately and restores pi's exact renderer.
+    component.updateContent(
+      { role: "assistant", content: [{ type: "text", text: "bonjour le monde" }], stopReason: "stop" } as never,
+      false,
+    );
+    expect(stripTerminalSequences(component.render(80).join("\n"))).toContain("bonjour le monde");
+  });
+});
+
+describe("fast write renderer", () => {
+  const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t };
+  const textOf = (component: FastWriteCallComponent) => (component as unknown as { text: string }).text;
+  const content = Array.from({ length: 5000 }, (_, i) => `const value_${i} = computeSomething(${i}, "str"); // c`).join("\n");
+
+  test("collapsed streaming of a 270KB file stays well under budget and reports the line count", () => {
+    const args: Record<string, unknown> = { path: "big.ts", content: "" };
+    const ctx = { cwd: process.cwd(), expanded: false, isPartial: true, lastComponent: undefined as unknown };
+    const started = performance.now();
+    for (let i = 0; i < content.length; i += 256) {
+      args.content = content.slice(0, i + 256);
+      ctx.lastComponent = fastWriteRenderCall(args, theme, ctx);
+    }
+    const ms = performance.now() - started;
+    expect(ms).toBeLessThan(1500); // the SDK renderer takes several seconds with full highlighting
+    const component = ctx.lastComponent as FastWriteCallComponent;
+    expect(component).toBeInstanceOf(FastWriteCallComponent);
+    const rendered = textOf(component);
+    expect(rendered).toContain("write big.ts");
+    expect(rendered).toContain("more lines, 5000 total");
+    // The first 10 lines are shown, not the whole file.
+    expect(rendered).toContain("const value_0 =");
+    expect(rendered).not.toContain("const value_4999 =");
+  });
+
+  test("tool aliases registers the fast write renderer", () => {
+    const tools: Record<string, { name: string; renderCall?: unknown }> = {};
+    const pi = {
+      registerTool: (tool: { name: string }) => (tools[tool.name] = tool),
+      getSettings: () => ({}),
+      on: () => {},
+    };
+    (createToolAliasesExtension() as unknown as { factory: (p: never) => void }).factory(pi as never);
+    expect(tools.write?.renderCall).toBe(fastWriteRenderCall);
+  });
+
+  test("final collapsed render highlights only the visible preview", () => {
+    const args = { path: "big.ts", content };
+    const ctx = { cwd: process.cwd(), expanded: false, isPartial: false, lastComponent: undefined as unknown };
+    const started = performance.now();
+    const component = fastWriteRenderCall(args, theme, ctx);
+    const ms = performance.now() - started;
+    expect(ms).toBeLessThan(500);
+    const rendered = textOf(component);
+    expect(rendered).toContain("... (4990 more lines, 5000 total,");
+    expect(rendered).toContain("ctrl+o to expand");
+  });
+});

@@ -10,7 +10,6 @@ import { CLI_VERSION } from "../src/version";
 import { checkClientVersion } from "../src/update-check";
 import { CONSENT_TEXT, CONSENT_VERSION, REPROMPT_CONSENT_TEXT } from "../src/consent";
 import { run, type RunDeps } from "../src/run";
-import { getLastSeenUpdateOfferPath } from "../src/paths";
 import { parseCliArgs } from "../src/cli-args";
 import { pollForToken, startDeviceFlow } from "../src/auth-flow";
 import {

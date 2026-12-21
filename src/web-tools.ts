@@ -6,7 +6,8 @@
 import type { ExtensionAPI, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { MICROS_PER_CREDIT, usdToMicros } from "@freepi/shared";
+import { MICROS_PER_CREDIT } from "@freepi/shared/credits";
+import { usdToMicros } from "@freepi/shared/money";
 import { friendlyStatus, friendlyThrown } from "./friendly-error";
 
 export const WEB_SEARCH_TOOL_NAME = "web_search";

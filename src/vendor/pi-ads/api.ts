@@ -6,7 +6,8 @@ import { arch } from "node:os";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { currentTurnId } from "./turn";
 import { isByoProvider } from "./byo";
-import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT, AD_CONTEXT_MAX_CHARS, GRAVITY_CONTEXT_HEADER, type AdNextResponse, type AdSlot, type MeResponse } from "@freepi/shared";
+import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT, AD_CONTEXT_MAX_CHARS, GRAVITY_CONTEXT_HEADER } from "@freepi/shared/constants";
+import type { AdNextResponse, AdSlot, MeResponse } from "@freepi/shared/api";
 
 /** What made the client ask for an ad; sent as x-ad-trigger so the server can compare click-through by trigger. */
 export type AdTrigger = "launch" | "user_message" | "turn_end";
@@ -19,6 +20,8 @@ export interface AdsDeps {
   fetchImpl?: typeof fetch;
   /** Base64url Gravity context (already size-checked); sent on /ads/next only. Undefined = send nothing. */
   getGravityContext?: () => string | undefined;
+  /** Optional lazy Gravity SDK loader, awaited before building /ads/next headers. Never blocks other paths. */
+  waitForGravityContext?: () => Promise<void> | void;
   /**
    * Present only after the user accepted the current consent version (the same gate as the Gravity pixel). When set,
    * /ads/next carries the session's latest user and assistant text. `redact` is applied to each text before it is sent.
@@ -39,6 +42,13 @@ export interface AdsDeps {
 const REQUEST_TIMEOUT_MS = 6_500;
 
 async function authedFetch(deps: AdsDeps, path: string, init?: RequestInit): Promise<Response> {
+  if (path.startsWith("/ads/next") && deps.waitForGravityContext) {
+    try {
+      await deps.waitForGravityContext();
+    } catch {
+      // Gravity is optional; /ads/next still works without its context header.
+    }
+  }
   const token = await deps.getToken();
   const doFetch = deps.fetchImpl ?? fetch;
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);

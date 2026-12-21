@@ -1,4 +1,4 @@
-// One-keypress TTY read shared by startup prompts (import confirmation, starter menu).
+// One-keypress TTY read shared by startup prompts (starter menu, guest sign-in).
 export async function readOneKeypress(
   prompt: string,
   stdin: NodeJS.ReadStream = process.stdin,

@@ -8,7 +8,8 @@
 // and writes mcp.json and connects only to the MCP servers the user names.
 // --session is not one of them: it maps to { kind: "run" } (the id is validated
 // in run.ts). Only { kind: "run" } proceeds into the consent-gated flow.
-import { parseReferralCode, parseSignupSrc } from "@freepi/shared";
+import { parseReferralCode } from "@freepi/shared/referral-code";
+import { parseSignupSrc } from "@freepi/shared/signup-src";
 import { HELP_TEXT, versionLine } from "./cli-text";
 
 export { HELP_TEXT, versionLine };

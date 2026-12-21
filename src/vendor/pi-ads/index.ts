@@ -11,7 +11,8 @@ import { renderMeter } from "./meter";
 import { isByoModel, isFreePiRequest } from "./byo";
 import { BYO_INPUT_ENTRY, byoInputData, latestPairIsPrivate } from "./api";
 import { TURN_HEADER, createTurnHeaderExtension, currentTurnId, setByoRun, startTurn, takeRenderedAdToken } from "./turn";
-import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT, AD_TOKEN_HEADER, type MeResponse } from "@freepi/shared";
+import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT, AD_TOKEN_HEADER } from "@freepi/shared/constants";
+import type { MeResponse } from "@freepi/shared/api";
 
 export { createTurnHeaderExtension };
 export { BYO_PROVIDER_IDS, freePiRequestScope, isByoModel, isByoProvider, isFreePiRequest } from "./byo";
@@ -35,6 +36,8 @@ export interface CreateAdsExtensionOptions {
   fetchImpl?: typeof fetch;
   /** Base64url Gravity context for the /ads/next header; undefined result = header omitted. */
   getGravityContext?: () => string | undefined;
+  /** Optional lazy loader: awaited before the first /ads/next request when the Gravity SDK is deferred. */
+  waitForGravityContext?: () => Promise<void> | void;
   /** Set only when the user accepted the current consent; enables sending the latest user+assistant text on /ads/next. */
   adContext?: AdsDeps["adContext"];
   /** Mirrors the currently-shown banner ad's click URL to the caller;
@@ -79,6 +82,7 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
     clientVersion: opts.clientVersion,
     fetchImpl: opts.fetchImpl,
     getGravityContext: opts.getGravityContext,
+    waitForGravityContext: opts.waitForGravityContext,
     adContext: opts.adContext,
     onMe: opts.onMe,
   };

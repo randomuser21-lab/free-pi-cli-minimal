@@ -77,6 +77,26 @@ describe("x-gravity-context header", () => {
     expect(t.calls.find((c) => c.url.includes("/ads/next"))!.headers["x-gravity-context"]).toBe("abc");
   });
 
+  test("awaits the lazy Gravity loader before building /ads/next headers", async () => {
+    let waited = 0;
+    let ready = false;
+    const t = net({ banner: ad() });
+    await createBannerRenderer().render(
+      t.deps({
+        getGravityContext: () => (ready ? "late" : undefined),
+        waitForGravityContext: async () => {
+          await new Promise((r) => setTimeout(r, 1));
+          waited++;
+          ready = true;
+        },
+      }),
+      ctx().c,
+      config,
+    );
+    expect(waited).toBe(1);
+    expect(t.calls.find((c) => c.url.includes("/ads/next"))!.headers["x-gravity-context"]).toBe("late");
+  });
+
   test("not sent when the getter returns undefined, throws, or is absent; never on /ads/impression", async () => {
     for (const getGravityContext of [() => undefined, () => { throw new Error("x"); }, undefined]) {
       const t = net({ banner: ad() });

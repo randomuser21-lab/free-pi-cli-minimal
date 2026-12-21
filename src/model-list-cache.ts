@@ -5,11 +5,9 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ClientVersionResponseSchema } from "@freepi/shared";
 import { atomicRenameSync } from "./atomic-rename";
-import type { ClientVersionCheck } from "./update-check";
+import { parseModelsPayload, type ClientVersionCheck } from "./update-check";
 
-const ListSchema = ClientVersionResponseSchema.pick({ models: true });
 type SavedList = { models: NonNullable<ClientVersionCheck["models"]> };
 
 export const STALE_LIST_NOTE = "Could not refresh the model list, so this is the last saved one. Prices may have changed.";
@@ -41,8 +39,8 @@ function load(agentDir: string, key: string): SavedList | undefined {
     if (f.key !== key || typeof f.saved_at !== "number") return undefined;
     const age = Date.now() - f.saved_at;
     if (age < 0 || age > MAX_AGE_MS) return undefined;
-    const parsed = ListSchema.safeParse(f);
-    return parsed.success && parsed.data.models?.length ? { models: parsed.data.models } : undefined;
+    const models = parseModelsPayload(f);
+    return models?.length ? { models } : undefined;
   } catch {
     return undefined;
   }

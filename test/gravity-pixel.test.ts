@@ -120,6 +120,30 @@ describe("startGravityPixel", () => {
     expect(get()).toBeUndefined();
   });
 
+  test("deferred mode loads only when whenReady() or the getter needs it", async () => {
+    let loads = 0;
+    const { sdk } = fakeSdk();
+    const get = startGravityPixel(jwtFor("u"), "/x", {}, async () => {
+      loads++;
+      return sdk;
+    }, { defer: true })!;
+    await tick();
+    expect(loads).toBe(0);
+    await get.whenReady!();
+    expect(loads).toBe(1);
+    expect(get()).toBeString();
+
+    let getterLoads = 0;
+    const other = startGravityPixel(jwtFor("u"), "/x", {}, async () => {
+      getterLoads++;
+      return sdk;
+    }, { defer: true })!;
+    expect(other()).toBeUndefined();
+    await tick();
+    expect(getterLoads).toBe(1);
+    expect(other()).toBeString();
+  });
+
   test("a JWT without a sub does not start", () => {
     expect(startGravityPixel("garbage", "/x", {}, async () => fakeSdk().sdk)).toBeUndefined();
   });

@@ -1,15 +1,11 @@
 import { readChoicePrompts } from "./cli-config";
 import { getConfigPath } from "./paths";
-import {
-  AuthTokenResponseSchema,
-  ConnectStartResponseSchema,
-  type ConnectStartResponse,
-  GuestStartResponseSchema,
-  GithubDeviceResponseSchema,
-  type AuthTokenResponse,
-  type FunnelEventName,
-  type GithubDeviceResponse,
-} from "@freepi/shared";
+import type {
+  ConnectStartResponse,
+  AuthTokenResponse,
+  FunnelEventName,
+  GithubDeviceResponse,
+} from "@freepi/shared/api";
 import type { Attribution } from "./attribution";
 
 export class UnauthorizedError extends Error {
@@ -53,6 +49,15 @@ async function parseReply<T>(res: Response, schema: { parse(v: unknown): T }): P
   } catch (err) {
     throw new Error(UNEXPECTED_REPLY_TEXT, { cause: err });
   }
+}
+
+/** Loads the zod-backed shared API schemas only when a sign-in/auth request actually runs. */
+async function parseReplyFromApi<T>(
+  res: Response,
+  pick: (api: typeof import("@freepi/shared/api")) => { parse(v: unknown): T },
+): Promise<T> {
+  const api = await import("@freepi/shared/api");
+  return parseReply(res, pick(api));
 }
 
 /**
@@ -153,7 +158,7 @@ export async function startDeviceFlow(
     throwIfUpgradeRequired(res.status, body);
     throw new Error(failureText(res.status, body));
   }
-  return parseReply(res, GithubDeviceResponseSchema);
+  return parseReplyFromApi(res, (api) => api.GithubDeviceResponseSchema);
 }
 
 /**
@@ -179,7 +184,7 @@ export async function startConnect(
     throwIfUpgradeRequired(res.status, body);
     throw new Error(failureText(res.status, body));
   }
-  return parseReply(res, ConnectStartResponseSchema);
+  return parseReplyFromApi(res, (api) => api.ConnectStartResponseSchema);
 }
 
 export async function submitConsent(
@@ -270,7 +275,7 @@ export async function startGuestSession(
     throwIfUpgradeRequired(res.status, body);
     throw new Error(failureText(res.status, body));
   }
-  const parsed = await parseReply(res, GuestStartResponseSchema);
+  const parsed = await parseReplyFromApi(res, (api) => api.GuestStartResponseSchema);
   return {
     token: parsed.token,
     allowance_usd: parsed.allowance_usd,
@@ -470,6 +475,7 @@ export async function pollForToken(
     // Read failures already counted as network failures inside the try above; this only parses.
     let parsed: AuthTokenResponse;
     try {
+      const { AuthTokenResponseSchema } = await import("@freepi/shared/api");
       parsed = AuthTokenResponseSchema.parse(JSON.parse(bodyText ?? ""));
     } catch (err) {
       throw new Error(UNEXPECTED_REPLY_TEXT, { cause: err });

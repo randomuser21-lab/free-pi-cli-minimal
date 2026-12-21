@@ -78,9 +78,52 @@ fs.writeFileSync(p, s);
 ' "$selector_js"
 grep -q 'id: "theme"' "$selector_js" && die "failed to remove the theme setting"
 
+# The SDK eagerly imports all highlight.js languages in the background after the first
+# render (~180 ms CPU and ~10 MB RSS under Bun). The 21 common languages are already
+# registered eagerly; keep those and drop the all-languages call for this minimal fork.
+interactive_js="$pi_dist_dir/interactive-mode.js"
+bun -e '
+const fs = require("fs");
+const p = process.argv[1];
+const s = fs.readFileSync(p, "utf8");
+const re = /\n\s*void loadAllHighlightLanguages\(\)\.then\(\(\) => \{[\s\S]*?\}\);/;
+const out = s.replace(re, "\n        // loadAllHighlightLanguages disabled in free-pi-cli minimal build");
+if (out !== s) fs.writeFileSync(p, out);
+' "$interactive_js"
+
+# Gravity's pixel SDK imports axios at module load only for its unused GravityClient ad API;
+# the terminal pixel itself uses fetch. Stubbing that import removes ~90 ms and the axios
+# module graph from every compiled startup while keeping the Gravity SDK pixel intact.
+gravity_dist="$SRC_DIR/node_modules/@gravity-ai/api/dist"
+bun -e '
+const fs = require("fs");
+const path = require("path");
+const dir = process.argv[1];
+const stub = "const axios = { create() { throw new Error(\"GravityClient is not used by free-pi-cli\"); }, isAxiosError() { return false; } };";
+const mjs = path.join(dir, "index.mjs");
+if (fs.existsSync(mjs)) {
+  const s = fs.readFileSync(mjs, "utf8");
+  if (s.includes("import axios from \"axios\";")) fs.writeFileSync(mjs, s.replace("import axios from \"axios\";", stub));
+}
+const cjs = path.join(dir, "index.js");
+if (fs.existsSync(cjs)) {
+  const s = fs.readFileSync(cjs, "utf8");
+  const needle = "var import_axios = __toESM(require(\"axios\"));";
+  if (s.includes(needle)) {
+    fs.writeFileSync(cjs, s.replace(needle, "var import_axios = { default: { create() { throw new Error(\"GravityClient is not used by free-pi-cli\"); }, isAxiosError() { return false; } } };"));
+  }
+}
+' "$gravity_dist"
+
 echo "Building standalone binary..."
-(cd "$SRC_DIR" && bun build src/index.ts --compile --outfile "$tmp" >/dev/null) \
-  || die "build failed"
+# --aot compiles to machine code at build time: startup drops from ~400 ms to ~30 ms.
+# Older Bun versions without --aot fall back to a minified standalone build.
+if ! (cd "$SRC_DIR" && bun build src/index.ts --compile --aot --outfile "$tmp" >/dev/null); then
+  rm -f "$tmp"
+  echo "Bun --aot unavailable; retrying with --minify..."
+  (cd "$SRC_DIR" && bun build src/index.ts --compile --minify --outfile "$tmp" >/dev/null) \
+    || die "build failed"
+fi
 # Copy the pi SDK runtime assets (themes, export templates, images) next to the user's data dir.
 pi_pkg="$SRC_DIR/node_modules/@earendil-works/pi-coding-agent"
 pi_dist="$pi_pkg/dist"
@@ -98,6 +141,66 @@ cp "$SRC_DIR/node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm" "$dir/ph
 chmod 755 "$tmp"
 mv -f "$tmp" "$target"
 trap - EXIT
+
+# Preinstall fd and rg into the agent's tool dir. The pi SDK checks this dir first,
+# so the first grep/find needs no GitHub download and later calls skip a PATH probe.
+tools_bin="$HOME/.free-pi/agent/bin"
+mkdir -p "$tools_bin"
+arch_str=""
+case "$(uname -m)" in
+  x86_64|amd64) arch_str="x86_64" ;;
+  arm64|aarch64) arch_str="aarch64" ;;
+esac
+case "$os" in
+  Linux) platform_suffix="unknown-linux-musl" ;;
+  Darwin) platform_suffix="apple-darwin" ;;
+esac
+
+install_rust_tool() {
+  local tool="$1" repo="$2" candidates="$3"
+  local asset="${repo##*/}"
+  local dest="$tools_bin/$tool"
+  if [ -x "$dest" ]; then return 0; fi
+  local candidate system
+  for candidate in $candidates; do
+    if system="$(command -v "$candidate" 2>/dev/null)"; then
+      [ -n "$system" ] || continue
+      if ln -sf "$system" "$dest"; then
+        echo "Linked $tool -> $system"
+        return 0
+      fi
+    fi
+  done
+  if [ -z "$arch_str" ] || [ -z "$platform_suffix" ]; then
+    return 1
+  fi
+  local tag url tmpdir found
+  tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest" 2>/dev/null | sed -n 's#.*/tag/##p')" || true
+  [ -n "$tag" ] || return 1
+  url="https://github.com/$repo/releases/download/$tag/${asset}-${tag}-${arch_str}-${platform_suffix}.tar.gz"
+  tmpdir="$(mktemp -d)"
+  if ! curl -fsSL -o "$tmpdir/archive.tar.gz" "$url" 2>/dev/null; then
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  if ! tar -xzf "$tmpdir/archive.tar.gz" -C "$tmpdir" 2>/dev/null; then
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  found="$(find "$tmpdir" -type f -name "$tool" -print -quit 2>/dev/null || true)"
+  if [ -z "$found" ] || ! cp "$found" "$dest.tmp" 2>/dev/null; then
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  chmod 755 "$dest.tmp" && mv -f "$dest.tmp" "$dest"
+  rm -rf "$tmpdir"
+  echo "Installed $tool -> $dest"
+}
+
+install_rust_tool rg BurntSushi/ripgrep "rg" \
+  || echo "Note: could not preinstall rg; free-pi-cli will download it on first use."
+install_rust_tool fd sharkdp/fd "fd fdfind" \
+  || echo "Note: could not preinstall fd; free-pi-cli will download it on first use."
 
 case ":$PATH:" in
   *":$dir:"*) ;;

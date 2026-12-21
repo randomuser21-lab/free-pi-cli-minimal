@@ -27,7 +27,7 @@
 // combining `status` with the meter's last-known remaining budget to
 // disambiguate the shared 429 (remaining <= 0 -> daily_cap, else ->
 // concurrent). Deferred rather than guessed.
-import { assertExhaustiveErrorCode, type ErrorCode } from "@freepi/shared";
+import { assertExhaustiveErrorCode, type ErrorCode } from "@freepi/shared/errors";
 
 export function mapErrorCode(code: ErrorCode): string {
   switch (code) {

@@ -15,7 +15,7 @@
 // gate pins its hook surface; this is a separate, closed-listed extension.
 import { withoutModelPersistence } from "./default-model";
 import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
-import { formatLimitNotice } from "@freepi/shared";
+import { formatLimitNotice } from "@freepi/shared/credits";
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
 import { createFreeFallbackPromptComponent, type FreeFallbackChoice } from "./free-fallback-prompt";

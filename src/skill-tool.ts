@@ -5,7 +5,6 @@ import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-
 import { hasCredential } from "@freepi/shared/secret-patterns";
 import { scanCryptoSpans } from "./secret-bip39";
 import { SKILL_HELPERS } from "./skill-helper-files";
-import { SKILL_HELPER_DATA } from "./skill-helper-data";
 import { getFreePiAgentDir } from "./paths";
 import { Type } from "typebox";
 import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
@@ -88,10 +87,15 @@ async function readBounded(response: Response): Promise<unknown> {
 
 // Resolve only reviewed local utilities. Returned content is displayed as text.
 // Tool execution and shell approval still go through the ordinary harness.
-function localHelpers(content: string) {
+async function localHelpers(content: string): Promise<string> {
+  const compiled = import.meta.url.includes("/$bunfs/");
+  // Embedded helper sources are ~80 KB and only needed in the single-file binary when a skill actually uses one.
+  let data: Record<string, string> | undefined;
+  if (compiled && content.includes("{{helper:")) {
+    data = (await import("./skill-helper-data")).SKILL_HELPER_DATA;
+  }
   return content.replace(/\{\{helper:([^{}]+)\}\}/g, (_, name) => {
     if (!SKILL_HELPERS.includes(name)) throw Error("Unsupported helper");
-    const compiled = import.meta.url.includes("/$bunfs/");
     let path: string;
     if (compiled) {
       // Single-file binary: no files next to the module, so write the embedded copy once to the agent dir.
@@ -99,7 +103,7 @@ function localHelpers(content: string) {
       path = join(dir, name);
       try {
         mkdirSync(dir, { recursive: true });
-        writeFileSync(path, SKILL_HELPER_DATA[name]!, { mode: 0o600 });
+        writeFileSync(path, data![name]!, { mode: 0o600 });
       } catch {
         // An existing readable copy is enough; the token below still resolves to its path.
       }
@@ -273,7 +277,7 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
             privateNames.set(releaseKey, new Set(value.names));
             while (privateNames.size > 16) privateNames.delete(privateNames.keys().next().value!);
           }
-          if (value.kind === "skill" || value.kind === "resource") value.content = localHelpers(value.content);
+          if (value.kind === "skill" || value.kind === "resource") value.content = await localHelpers(value.content);
           return value;
         } finally {
           clearTimeout(timeout);

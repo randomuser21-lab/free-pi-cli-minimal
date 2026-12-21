@@ -3,7 +3,7 @@
 // this file only needs the "tool_call" hook.
 import { describe, expect, test } from "bun:test";
 import type { ExtensionAPI, ToolCallEvent, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { generateDriveKey } from "@dennisonbertram/agent-drive";
@@ -113,6 +113,70 @@ describe("createToolGuardExtension", () => {
 
     const result = await handlers.get("tool_call")![0]!(toolCallEvent("subagent"));
     expect(result?.block).toBe(true);
+  });
+
+  test("bash guard blocks a symlinked credential path even when the token repeats", () => {
+    const agentDir = mkdtempSync(join(tmpdir(), "freepi-guard-agent-"));
+    const cwd = mkdtempSync(join(tmpdir(), "freepi-guard-cwd-"));
+    try {
+      writeFileSync(join(agentDir, "credentials.json"), "{}");
+      symlinkSync(join(agentDir, "credentials.json"), join(cwd, "leak"));
+      const place = { cwd, home: cwd, platform: process.platform };
+      expect(credentialAccessReason(agentDir, "bash", { command: "cat leak && cat leak" }, place)).toContain("off limits");
+      expect(credentialAccessReason(agentDir, "bash", { command: "cat leak && echo ok && cat leak" }, place)).toContain("off limits");
+      expect(credentialAccessReason(agentDir, "bash", { command: "ls -la && echo ok" }, place)).toBeUndefined();
+    } finally {
+      rmSync(agentDir, { recursive: true, force: true });
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("tool_result redacts rotated credentials and only inspects filtered tools' structuredContent", async () => {
+    const agentDir = mkdtempSync(join(tmpdir(), "freepi-guard-result-"));
+    try {
+      const secretA = "sk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+      const secretB = "sk-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+      writeFileSync(join(agentDir, "credentials.json"), JSON.stringify({ token: secretA }));
+      const { pi, handlers } = createFakePi();
+      const ext = createToolGuardExtension({
+        baseUrl: "https://api.test",
+        getToken: () => "jwt",
+        allowedTools: ["bash", "edit"],
+        agentDir,
+      }) as { factory: (pi: ExtensionAPI) => void };
+      ext.factory(pi);
+      const onResult = handlers.get("tool_result")![0]! as unknown as (event: unknown, ctx: unknown) => unknown;
+
+      const first = (await onResult({
+        type: "tool_result",
+        toolName: "bash",
+        content: [{ type: "text", text: `token=${secretA}` }],
+        structuredContent: { output: `token=${secretA}` },
+      }, {})) as { content: Array<{ text: string }>; structuredContent?: unknown };
+      expect(first.content[0]!.text).not.toContain(secretA);
+      expect(first.structuredContent).toBeUndefined();
+
+      // The cache signature must notice a rewritten credentials file immediately.
+      writeFileSync(join(agentDir, "credentials.json"), JSON.stringify({ token: secretB }));
+      const second = (await onResult({
+        type: "tool_result",
+        toolName: "bash",
+        content: [{ type: "text", text: `token=${secretB}\nclean line` }],
+      }, {})) as { content: Array<{ text: string }> };
+      expect(second.content[0]!.text).not.toContain(secretB);
+      expect(second.content[0]!.text).toContain("clean line");
+
+      // edit is not a search/shell tool: unchanged behavior and no full JSON.stringify of its diff.
+      const untouched = await onResult({
+        type: "tool_result",
+        toolName: "edit",
+        content: [{ type: "text", text: `token=${secretB}` }],
+        structuredContent: { diff: `+${secretB}` },
+      }, {});
+      expect(untouched).toBeUndefined();
+    } finally {
+      rmSync(agentDir, { recursive: true, force: true });
+    }
   });
 });
 

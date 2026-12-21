@@ -2,7 +2,7 @@
 // /ads/next call and on every completion request the turn makes (tool-call follow-ups, subagents), as x-turn-id.
 // Module state, not per-extension: subagent sessions run in this process and must report their parent's current turn.
 import { isFreePiRequest } from "./byo";
-import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT, AD_TOKEN_HEADER } from "@freepi/shared";
+import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT, AD_TOKEN_HEADER } from "@freepi/shared/constants";
 import type { ExtensionAPI, InlineExtension } from "@earendil-works/pi-coding-agent";
 
 export const TURN_HEADER = "x-turn-id";

@@ -4,7 +4,7 @@
 // published package's real ProviderConfig/ProviderModelConfig
 // (@earendil-works/pi-coding-agent@1.2.0, dist/core/extensions/types.d.ts).
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
-import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT } from "@freepi/shared";
+import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT } from "@freepi/shared/constants";
 import { CLI_VERSION } from "./version";
 import { MAX_OUTPUT_TOKENS } from "./output-limit";
 

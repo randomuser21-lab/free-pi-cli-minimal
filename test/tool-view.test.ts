@@ -158,6 +158,18 @@ describe("renderer by mode", () => {
     expect(redraws).toBe(2);
   });
 
+  test("session shutdown releases row redraw closures and pinned ids", () => {
+    const s = setup();
+    const r = s.resolver("bash", () => undefined);
+    r.renderCall({}, theme, rctx({ toolCallId: "t1", invalidate: () => {} }));
+    r.renderResult(out("boom"), { expanded: false, isPartial: false }, theme, rctx({ toolCallId: "t2", isError: true, invalidate: () => {} }));
+    expect(s.view.redraws.size).toBe(2);
+    expect(s.view.isPinned("t2")).toBe(true);
+    s.handlers.get("session_shutdown")!({}, s.ctx);
+    expect(s.view.redraws.size).toBe(0);
+    expect(s.view.isPinned("t2")).toBe(false);
+  });
+
   test("a tool with no renderer of its own still shows its text on ctrl+o", () => {
     const s = setup();
     const r = s.resolver("free_pi_buy_credits", () => undefined);

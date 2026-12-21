@@ -1,8 +1,8 @@
-// OS sandbox for a shell command the host approved in a guest-tainted hive session.
+// OS sandbox for a shell command.
 //
 // macOS: /usr/bin/sandbox-exec with an inline SBPL profile. Linux: bubblewrap.
 // Elsewhere, and whenever per-call preparation fails, `prepare` says why and the caller
-// offers only "outside the sandbox" or deny. The CLI uses it (via pi-launch.ts) only for shell commands a host approves in a hive session.
+// offers only "outside the sandbox" or deny.
 //
 // What the sandbox guarantees without depending on any file name: no network, no reads
 // outside the project, a per-call scratch dir and a short system runtime list, no writes
@@ -589,7 +589,7 @@ export type TakenRun =
 export interface ShellSandbox {
   /** Static per process, cached. */
   capability(): Capability;
-  /** Follows the hive taint. */
+  /** Whether the sandbox is enabled for this session. */
   enabled: boolean;
   prepare(toolCallId: string, cwd: string): Prepared;
   mark(toolCallId: string, mode: "sandboxed" | "unsandboxed"): void;
