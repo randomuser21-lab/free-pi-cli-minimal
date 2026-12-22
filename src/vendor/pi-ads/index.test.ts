@@ -4,10 +4,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { adContextHeader, BYO_INPUT_ENTRY, byoInputData, latestPairIsPrivate, privateMessageIndexes } from "./api";
 import { BANNER_WIDGET_ID } from "./banner";
-import { createAdsExtension, freePiRequestScope, REFRESH_ON_TURN_END } from "./index";
-
-const whenTurnEndRefreshes = REFRESH_ON_TURN_END ? test : test.skip;
-const whenNoTurnEndRefresh = REFRESH_ON_TURN_END ? test.skip : test;
+import { createAdsExtension, freePiRequestScope } from "./index";
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 const realSetInterval = globalThis.setInterval;
@@ -203,49 +200,7 @@ describe("one ad request per user message", () => {
     t.shutdown();
   });
 
-  whenTurnEndRefreshes(
-    "turn_end refreshes at most once a minute inside a turn, all under the turn's id; a new message always requests",
-    async () => {
-      const t = await setup();
-      await t.userMessage();
-      await t.userMessage(); // request 2, turn T
-      const turn = t.completionTurn();
-      for (let i = 0; i < 5; i++) {
-        t.advance(10_000);
-        await t.toolStep(); // 10..50 s after the message's request: throttled
-      }
-      expect(t.adRequests).toHaveLength(2);
-      t.advance(15_000); // 65 s since the last request
-      await t.toolStep();
-      expect(t.adRequests).toHaveLength(3);
-      expect(t.adRequests[2]!.turn).toBe(turn);
-      t.advance(1_000);
-      await t.toolStep(); // 1 s after that refresh
-      expect(t.adRequests).toHaveLength(3);
-      t.advance(1_000);
-      await t.userMessage(); // a new message goes out even inside the minute, with a fresh id
-      expect(t.adRequests).toHaveLength(4);
-      expect(t.adRequests[3]!.turn).not.toBe(turn);
-      expect(t.completionTurn()).toBe(t.adRequests[3]!.turn!);
-      t.shutdown();
-    },
-  );
-
-  whenTurnEndRefreshes("a 40-minute run of model turns refreshes about once a minute, never inline", async () => {
-    const t = await setup();
-    await t.userMessage();
-    await t.userMessage();
-    for (let i = 0; i < 40 * 6; i++) {
-      t.advance(10_000);
-      await t.toolStep();
-    }
-    expect(t.adRequests.length).toBeGreaterThanOrEqual(38);
-    expect(t.adRequests.length).toBeLessThanOrEqual(42);
-    expect(new Set(t.adRequests.map((r) => r.slot))).toEqual(new Set(["banner"]));
-    t.shutdown();
-  });
-
-  whenNoTurnEndRefresh("with the turn_end refresh off, model turns make no ad request (an idle hour too)", async () => {
+  test("with the turn_end refresh off, model turns make no ad request (an idle hour too)", async () => {
     const t = await setup();
     await t.userMessage();
     await t.userMessage();
