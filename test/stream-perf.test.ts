@@ -3,11 +3,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { AssistantMessageComponent, getMarkdownTheme } from "@earendil-works/pi-coding-agent";
-import { Markdown, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
+import { Markdown, MouseRegion, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import {
+  installMermaidFastPath,
   installStreamingRenderPatch,
   newBlockCache,
   renderStreamingMarkdown,
+  setStreamingDeferredRender,
   UpdateThrottle,
 } from "../src/stream-perf";
 import { createToolAliasesExtension } from "../src/tool-aliases";
@@ -220,5 +222,76 @@ describe("fast write renderer", () => {
     const rendered = textOf(component);
     expect(rendered).toContain("... (4990 more lines, 5000 total,");
     expect(rendered).toContain("ctrl+o to expand");
+  });
+});
+
+describe("phase 2 streaming and markdown fixes", () => {
+  test("a deferred throttle flush requests a render so paused text appears", () => {
+    let now = 1000;
+    let nextId = 1;
+    const timers = new Map<number, () => void>();
+    let requested = 0;
+    const throttle = new UpdateThrottle({
+      intervalMs: 80,
+      now: () => now,
+      setTimer: (fn) => {
+        const id = nextId++;
+        timers.set(id, fn);
+        return { id } as unknown as { unref(): void };
+      },
+      clearTimer: (timer) => void timers.delete((timer as unknown as { id: number }).id),
+    });
+    setStreamingDeferredRender(() => requested++);
+    try {
+      const component = {};
+      const original = () => {};
+      throttle.update(component, original, "a", true);
+      expect(requested).toBe(0);
+      now = 1010;
+      throttle.update(component, original, "b", true);
+      expect(requested).toBe(0);
+      for (const fn of [...timers.values()]) fn();
+      expect(requested).toBe(1);
+    } finally {
+      setStreamingDeferredRender(undefined);
+    }
+  });
+
+  test("mermaid transformer fast path skips the SDK transformer when there is no mermaid block", () => {
+    let calls = 0;
+    const mode: { mermaidMarkdownTransformer?: (md: string, context: unknown) => string } = {
+      mermaidMarkdownTransformer: (md, _context) => {
+        calls++;
+        return `T:${md}`;
+      },
+    };
+    installMermaidFastPath(mode);
+    installMermaidFastPath(mode);
+    expect(mode.mermaidMarkdownTransformer!("plain\r\ntext", {})).toBe("plain\r\ntext");
+    expect(calls).toBe(0);
+    expect(mode.mermaidMarkdownTransformer!("```Mermaid\ngraph TD\n```", {})).toBe("T:```Mermaid\ngraph TD\n```");
+    expect(calls).toBe(1);
+    expect(() => installMermaidFastPath({})).not.toThrow();
+  });
+
+  test("thinking markdown inside a MouseRegion is wrapped with its own streaming cache", () => {
+    const theme = getMarkdownTheme();
+    const text = `thinking ${"détail ".repeat(1000)}`;
+    const original = new Markdown(text, 1, 0, theme, { italic: true } as never);
+    const expected = renderStreamingMarkdown(original as never, 120, newBlockCache());
+    const region = new MouseRegion(original as never, () => undefined);
+    const component = { contentContainer: { children: [region] } };
+    const throttle = new UpdateThrottle({
+      intervalMs: 80,
+      now: () => 1000,
+      setTimer: () => ({ unref() {} }),
+      clearTimer: () => {},
+    });
+    throttle.update(component, () => {}, "message", true);
+    expect((region as unknown as { child: unknown }).child).not.toBe(original);
+    const first = region.render(120);
+    const second = region.render(120);
+    expect(second).toBe(first);
+    expect(first).toEqual(expected);
   });
 });

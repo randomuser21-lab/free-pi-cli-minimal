@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { foldAssistantLines, newTurn, recordTurnTool, summaryText, toolRowVisible } from "../src/thinking-fold";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import {
+  foldAssistantLines,
+  newTurn,
+  recordTurnTool,
+  summaryText,
+  THINKING_LABEL,
+  toolRowVisible,
+} from "../src/thinking-fold";
 import { toolLines } from "../src/tool-view";
 
 const out = (text: string) => ({ content: [{ type: "text", text }] });
@@ -34,6 +42,15 @@ describe("thinking fold", () => {
     expect(summaryText(t2, 10_000)).toBe(
       "Thought ×1 · Called look_at_image 4 times · 3 failed · 10s · ctrl+t to expand",
     );
+  });
+
+  test("a styled thinking label still folds without decoding every line", () => {
+    const t = newTurn(0);
+    const self = {};
+    const lines = foldAssistantLines(["\x1b[2m Thinking…\x1b[22m"], t, self, () => "S");
+    expect(stripTerminalSequences(lines.join(""))).toContain("S");
+    expect(lines.join("")).not.toContain(THINKING_LABEL);
+    expect(t.thinking).toEqual([self]);
   });
 
   test("only the first thinking line of a turn survives, as the summary", () => {
@@ -86,7 +103,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AssistantMessageComponent, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { registerToolView } from "../src/tool-view";
 import { installTestTheme } from "./test-theme";
 

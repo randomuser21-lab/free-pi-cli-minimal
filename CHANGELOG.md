@@ -90,3 +90,13 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   invalidated on token change, bounded by timeouts). The SDK patch also throttles
   intermediate streaming tool-argument JSON parses to 80 ms / 2% growth (final
   arguments still parse completely); `CACHE_VERSION` is now 4.
+- TUI rendering: streaming `message_update` events are coalesced to one frame per
+  80 ms (flushed in order before any other event, bounded timer) and a throttled
+  component flush that lands during a model pause now requests a repaint. The
+  transcript cache reuses the offscreen prefix on message/tool updates (tail-only
+  dirty), only clears width memoization when cached lines are actually freed,
+  checks the thinking label without stripping ANSI from every line, skips the SDK
+  mermaid lexer when there is no mermaid block, raises streaming markdown caches
+  to 8 000 blocks / 20 000 fence lines, and wraps visible thinking markdown in
+  `MouseRegion` with its own block cache. A plain click (selection anchor equal
+  to focus) no longer disables the viewport window.

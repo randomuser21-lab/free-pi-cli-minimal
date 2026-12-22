@@ -7,14 +7,17 @@
 //    or wake the event loop while idle on Termux/Android/WSL); refresh branch on turn_end instead.
 import { Loader, TuiAltScreen, TuiMainScreen } from "@earendil-works/pi-tui";
 import type { RetryCollapseHandle } from "./retry-failed-line";
+import { setStreamingDeferredRender } from "./stream-perf";
 
 const LOADER_PATCHED = Symbol.for("free-pi.loader-perf");
 const TUI_PATCHED = Symbol.for("free-pi.tui-perf");
+const MESSAGE_UPDATE_COALESCE_MS = 80;
 
 let statusOnlyDepth = 0;
-const dirtyListeners = new WeakMap<object, Set<() => void>>();
+let tailDepth = 0;
+const dirtyListeners = new WeakMap<object, Set<(tailOnly?: boolean) => void>>();
 
-function registerDirtyListener(tui: object | undefined, markDirty: () => void): void {
+function registerDirtyListener(tui: object | undefined, markDirty: (tailOnly?: boolean) => void): void {
   if (!tui || typeof tui !== "object") return;
   let set = dirtyListeners.get(tui);
   if (!set) {
@@ -24,11 +27,11 @@ function registerDirtyListener(tui: object | undefined, markDirty: () => void): 
   set.add(markDirty);
 }
 
-function notifyDirty(tui: object | undefined): void {
+function notifyDirty(tui: object | undefined, tailOnly = tailDepth > 0): void {
   if (!tui || typeof tui !== "object") return;
   const set = dirtyListeners.get(tui);
   if (!set) return;
-  for (const fn of set) fn();
+  for (const fn of set) fn(tailOnly);
 }
 
 function patchLoaderPrototype(): void {
@@ -84,7 +87,7 @@ function patchTuiBasePrototypes(): void {
 
     const origRequestRender = p.requestRender;
     p.requestRender = function (this: object, force = false) {
-      if (force || statusOnlyDepth === 0) notifyDirty(this);
+      if (force || statusOnlyDepth === 0) notifyDirty(this, !force && tailDepth > 0);
       return origRequestRender.call(this, force);
     };
 
@@ -118,7 +121,7 @@ interface ModePerfShape {
   session?: { isStreaming?: boolean; isCompacting?: boolean };
   activeStatusIndicator?: { kind?: string };
   clearStatusIndicator?: (kind?: string) => void;
-  ui?: { terminal?: { clearProgressInterval?: () => boolean } };
+  ui?: { requestRender?: () => void; terminal?: { clearProgressInterval?: () => boolean } };
 }
 
 /**
@@ -130,19 +133,29 @@ export function installTuiPerfGuards(mode: object, collapse?: RetryCollapseHandl
   patchTuiBasePrototypes();
 
   const m = mode as ModePerfShape;
+  const markDirty = (tailOnly?: boolean) => collapse?.markDirty(tailOnly);
   if (collapse && m.renderer) {
-    registerDirtyListener(m.renderer, collapse.markDirty);
+    registerDirtyListener(m.renderer, markDirty);
     collapse.enableCleanTracking();
     if (typeof m.switchTuiMode === "function") {
       const origSwitch = m.switchTuiMode.bind(mode);
       m.switchTuiMode = (...args: unknown[]) => {
         const res = origSwitch(...args);
         collapse.markDirty();
-        registerDirtyListener(m.renderer, collapse.markDirty);
+        registerDirtyListener(m.renderer, markDirty);
         return res;
       };
     }
   }
+  // A component update deferred by stream-perf after handleEvent returned must still request a frame.
+  setStreamingDeferredRender(() => {
+    tailDepth++;
+    try {
+      m.ui?.requestRender?.();
+    } finally {
+      tailDepth--;
+    }
+  });
 
   // Stop FooterDataProvider's watchFile stat-polling (250ms/1000ms) and infinite 5s fs.watch error retries;
   // refresh git branch on turn_end instead (matching header.ts).
@@ -156,8 +169,16 @@ export function installTuiPerfGuards(mode: object, collapse?: RetryCollapseHandl
 
   if (typeof m.handleEvent === "function") {
     const origHandleEvent = m.handleEvent.bind(mode);
-    m.handleEvent = async (event: { type?: string }) => {
-      const res = await origHandleEvent(event);
+    const dispatch = async (event: { type?: string }) => {
+      const tail = event?.type === "message_update" || event?.type === "tool_execution_update";
+      if (tail) tailDepth++;
+      let pendingResult: Promise<unknown> | unknown;
+      try {
+        pendingResult = origHandleEvent(event);
+      } finally {
+        if (tail) tailDepth--;
+      }
+      const res = await pendingResult;
       if (event?.type === "turn_end") {
         void Promise.resolve(fdp?.refreshGitBranchAsync?.()).catch(() => {});
       } else if (event?.type === "agent_end" || event?.type === "agent_settled") {
@@ -169,6 +190,48 @@ export function installTuiPerfGuards(mode: object, collapse?: RetryCollapseHandl
         }
       }
       return res;
+    };
+    // Coalesce streaming message updates to one frame per 80 ms, keeping only the latest full message.
+    // Any other event flushes the pending update first so ordering with message_end/tool events is preserved.
+    let pendingUpdate: { type?: string } | undefined;
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastUpdateFlush = -Infinity;
+    const clearFlushTimer = () => {
+      if (flushTimer !== undefined) {
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+      }
+    };
+    const flushUpdate = () => {
+      clearFlushTimer();
+      const event = pendingUpdate;
+      pendingUpdate = undefined;
+      if (!event) return undefined;
+      lastUpdateFlush = performance.now();
+      return dispatch(event);
+    };
+    m.handleEvent = (event: { type?: string }) => {
+      if (event?.type !== "message_update") {
+        if (!pendingUpdate) return dispatch(event);
+        const flushed = flushUpdate();
+        const result = dispatch(event);
+        return Promise.resolve(flushed).then(
+          () => result,
+          () => result,
+        );
+      }
+      pendingUpdate = event;
+      const elapsed = performance.now() - lastUpdateFlush;
+      if (elapsed >= MESSAGE_UPDATE_COALESCE_MS) return flushUpdate();
+      if (flushTimer === undefined) {
+        flushTimer = setTimeout(() => {
+          flushTimer = undefined;
+          const work = flushUpdate();
+          if (work) void Promise.resolve(work).catch(() => {});
+        }, MESSAGE_UPDATE_COALESCE_MS - elapsed);
+        (flushTimer as unknown as { unref?: () => void }).unref?.();
+      }
+      return undefined;
     };
   }
 }

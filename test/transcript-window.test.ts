@@ -17,7 +17,13 @@ function setup(children: Text[], opts: { followEnd?: boolean; scrollTop?: number
     chatContainer: Container;
     transcriptScrollView: typeof scrollView;
     ui: { terminal: { rows: number } };
-    renderer?: { mode?: string; activeSearch?: unknown; selectionAnchor?: unknown };
+    renderer?: {
+      mode?: string;
+      activeSearch?: unknown;
+      selectionAnchor?: unknown;
+      selectionFocus?: unknown;
+      hasActiveSelection?: () => boolean;
+    };
   } = {
     chatContainer: chat,
     transcriptScrollView: scrollView,
@@ -189,5 +195,68 @@ describe("windowed transcript rendering", () => {
     expect(custom.cache.highlightedLines).toEqual([]);
     expect(custom.cache.highlighted).toBeUndefined();
     expect(custom.cache.highlightKey).toBeUndefined();
+  });
+});
+
+describe("phase 2 viewport and click fixes", () => {
+  test("a single click (anchor equals focus) keeps the window; a real range renders the full transcript", () => {
+    const rows = makeRows(200);
+    const { chat, mode, handle } = setup(rows);
+    const baseline = chat.render(80);
+    expect(baseline[0]).toBe("");
+    const point = { row: 0, col: 1 };
+    mode.renderer = { selectionAnchor: point, selectionFocus: point };
+    handle.markDirty();
+    const clicked = chat.render(80);
+    expect(clicked[0]).toBe("");
+    expect(clicked.length).toBe(baseline.length);
+    mode.renderer = { selectionAnchor: point, selectionFocus: { ...point, col: 5 } };
+    handle.markDirty();
+    const dragged = chat.render(80);
+    expect(plain(dragged[0]!)).toContain("row-0-0");
+    mode.renderer = {
+      selectionAnchor: point,
+      selectionFocus: { ...point, col: 5 },
+      hasActiveSelection: () => false,
+    };
+    handle.markDirty();
+    const methodClick = chat.render(80);
+    expect(methodClick[0]).toBe("");
+  });
+
+  test("tail-only dirty renders match a full render through streaming and appended rows", () => {
+    const rows = Array.from({ length: 80 }, (_, i) => new Text(`row-${i}`, 0, 0));
+    const { chat, handle } = setup(rows, { viewport: 10 });
+    const fullRender = () => {
+      const refChat = new Container();
+      for (const child of chat.children) {
+        const text = (child as unknown as { text?: string }).text;
+        refChat.addChild((text !== undefined ? new Text(text, 0, 0) : child) as never);
+      }
+      const refMode = { chatContainer: refChat };
+      installRetryErrorCollapse(refMode, () => false, visibleWidth, { key: chatCacheKey, same: sameKey });
+      const lines = refChat.render(80);
+      const layout = (refChat as unknown as { mouseLayout: { children: Array<{ height: number }> } }).mouseLayout;
+      return { lines, heights: layout.children.map((c) => c.height) };
+    };
+    const check = () => {
+      const out = chat.render(80);
+      const full = fullRender();
+      expect(out.length).toBe(full.lines.length);
+      expect(out.slice(-10).map(plain)).toEqual(full.lines.slice(-10).map(plain));
+      const layout = (chat as unknown as { mouseLayout: { children: Array<{ height: number }> } }).mouseLayout;
+      expect(layout.children.map((c) => c.height)).toEqual(full.heights);
+    };
+    check();
+    (rows.at(-1) as Text).setText("stream-0");
+    handle.markDirty(true);
+    check();
+    const appended = new Text("appended", 0, 0);
+    chat.addChild(appended as never);
+    handle.markDirty(true);
+    check();
+    appended.setText("appended stream-1");
+    handle.markDirty(true);
+    check();
   });
 });

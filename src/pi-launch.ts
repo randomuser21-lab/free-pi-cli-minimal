@@ -106,7 +106,7 @@ import { createSharedMeFetcher, withTimeout } from "./shared-me";
 import { createShellSandbox, type ShellSandbox } from "./shell-sandbox";
 import { createSkillToolExtension, SKILL_TOOL_NAME } from "./skill-tool";
 import { detectStackSkills } from "./stack-skills";
-import { installStreamingRenderPatch } from "./stream-perf";
+import { installMermaidFastPath, installStreamingRenderPatch } from "./stream-perf";
 import { createToolAliasesExtension } from "./tool-aliases";
 import { createToolGuardExtension } from "./tool-guard";
 import { createToolOutcomesExtension } from "./tool-outcomes";
@@ -1157,6 +1157,7 @@ export function installPiPatches(mode: object, p: InstallPiPatchesOptions): { mo
   );
   installEditorPlaceholder(mode, inputPlaceholderForFolder(cwd));
   installPastePolish(mode);
+  installMermaidFastPath(mode);
   installStreamingRenderPatch();
   installStartupNewlineGuard(mode);
   installCompactUserMessages(UserMessageComponent);

@@ -88,6 +88,9 @@ export function summaryText(t: Turn, now = Date.now(), opts: { colorFailures?: b
     .join(" · ");
 }
 
+const isLabel = (l: string): boolean =>
+  l.includes(THINKING_LABEL) && stripTerminalSequences(l).trim() === THINKING_LABEL;
+
 /** Puts `text` where the label was; pi pads that line to the full width, so the padding is dropped (it would overflow a longer text). */
 const swap = (l: string, text: string): string => {
   const at = l.indexOf(THINKING_LABEL);
@@ -102,12 +105,12 @@ const swap = (l: string, text: string): string => {
 
 /** Lines of one assistant message: its first thinking line becomes the summary (if it opens the turn), other thinking lines go. */
 export function foldAssistantLines(lines: string[], t: Turn, self: object, summary: (t: Turn) => string): string[] {
-  if (!lines.some((l) => stripTerminalSequences(l).trim() === THINKING_LABEL)) return lines;
+  if (!lines.some((l) => isLabel(l))) return lines;
   if (!t.thinking.includes(self)) t.thinking.push(self);
   const text = summary(t);
   const first = t.thinking[0] === self;
   const out = lines.flatMap((l) => {
-    if (stripTerminalSequences(l).trim() !== THINKING_LABEL) return [l];
+    if (!isLabel(l)) return [l];
     // keep pi's left padding and italic dim styling: only the words change
     return first ? [swap(l, text)] : [];
   });
@@ -188,19 +191,13 @@ export function installThinkingFold(host: FoldHost): { startTurn(): void; endTur
       state.hidden = (this as { hideThinkingBlock?: boolean }).hideThinkingBlock ?? state.hidden;
       if (!state.hidden) return lines;
       if (state.host.mode() === "full")
-        return lines.map((l) =>
-          stripTerminalSequences(l).trim() === THINKING_LABEL
-            ? l.replace(THINKING_LABEL, "Thinking… (ctrl+t to show)")
-            : l,
-        );
+        return lines.map((l) => (isLabel(l) ? l.replace(THINKING_LABEL, "Thinking… (ctrl+t to show)") : l));
       // Only a turn that is still running adopts new components; one rebuilt later (compaction, resume) is history.
       if (!owner.has(this)) owner.set(this, open() ?? HISTORY);
       const t = owner.get(this);
       if (!t || t === HISTORY)
         return lines.map((l) =>
-          stripTerminalSequences(l).trim() === THINKING_LABEL
-            ? swap(l, truncateToWidth("Thought · ctrl+t to expand", Math.max(1, w - 2), "…"))
-            : l,
+          isLabel(l) ? swap(l, truncateToWidth("Thought · ctrl+t to expand", Math.max(1, w - 2), "…")) : l,
         );
       return foldAssistantLines(lines, t, this, (tt) => fitSummary(tt, w));
     };

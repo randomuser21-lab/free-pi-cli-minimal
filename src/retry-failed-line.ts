@@ -114,8 +114,8 @@ export function withCount(lines: string[], count: number, width: number, fits: (
 export type CacheKey = { key(child: object): unknown[] | undefined; same(a: unknown[], b: unknown[]): boolean };
 
 export interface RetryCollapseHandle {
-  /** Marks the cached transcript snapshot dirty so the next render re-evaluates children. */
-  markDirty(): void;
+  /** Marks the cached transcript snapshot dirty so the next render re-evaluates children (tail-only keeps the offscreen prefix). */
+  markDirty(tailOnly?: boolean): void;
   /** Enables O(1) reuse of the last rendered chat transcript while clean (spinner-only frames). */
   enableCleanTracking(): void;
 }
@@ -201,14 +201,19 @@ export function installRetryErrorCollapse(
   const windowEnabled = Boolean(windowOpts?.window);
   const windowMargin = Math.max(0, windowOpts?.margin ?? 64);
   const headerSlack = Math.max(windowMargin, windowOpts?.headerSlack ?? 512);
-  const markDirty = () => {
+  let fullDirty = true;
+  let skipBefore = 0;
+  let prevLayout: Array<{ component: unknown; height: number }> = [];
+  const markDirty = (tailOnly = false) => {
     clean = false;
+    if (!tailOnly) fullDirty = true;
   };
   for (const fn of ["invalidate", "addChild", "removeChild", "clear"] as const) {
     const orig = c[fn];
     if (typeof orig === "function") {
       c[fn] = function (this: unknown, ...args: unknown[]) {
         clean = false;
+        if (fn !== "addChild") fullDirty = true;
         return (orig as (...a: unknown[]) => unknown).apply(this, args);
       } as never;
     }
@@ -223,7 +228,13 @@ export function installRetryErrorCollapse(
         followingEnd?: boolean;
       };
       ui?: { terminal?: { rows?: number } };
-      renderer?: { mode?: string; activeSearch?: unknown; selectionAnchor?: unknown; selectionFocus?: unknown };
+      renderer?: {
+        mode?: string;
+        activeSearch?: unknown;
+        selectionAnchor?: unknown;
+        selectionFocus?: unknown;
+        hasActiveSelection?: () => boolean;
+      };
     };
     const sv = m.transcriptScrollView;
     if (!sv) return undefined;
@@ -231,7 +242,18 @@ export function installRetryErrorCollapse(
     // Only the fullscreen viewport renderer scrolls a window; regular mode draws the whole transcript in its own buffer.
     if (renderer && renderer.mode !== undefined && renderer.mode !== "fullscreen") return undefined;
     // Search indexes and copied selections need the complete transcript; fall back to full rendering while they are active.
-    if (renderer && (renderer.activeSearch || renderer.selectionAnchor || renderer.selectionFocus)) return undefined;
+    // A single click leaves anchor and focus on the same point without selecting anything; only a real range disables
+    // the viewport window (a click used to force a full transcript render and leave it off until the selection cleared).
+    const selectionActive = (() => {
+      if (!renderer) return false;
+      if (typeof renderer.hasActiveSelection === "function") return renderer.hasActiveSelection();
+      const anchor = renderer.selectionAnchor as { row?: number; col?: number; scrollView?: unknown } | undefined;
+      const focus = renderer.selectionFocus as { row?: number; col?: number; scrollView?: unknown } | undefined;
+      if (!anchor || !focus) return Boolean(anchor || focus);
+      if (anchor === focus) return false;
+      return anchor.row !== focus.row || anchor.col !== focus.col || anchor.scrollView !== focus.scrollView;
+    })();
+    if (renderer && (renderer.activeSearch || selectionActive)) return undefined;
     const rows = m.ui?.terminal?.rows ?? process.stdout.rows ?? 24;
     const height =
       typeof sv.currentViewportHeight === "number" && sv.currentViewportHeight > 0
@@ -275,20 +297,20 @@ export function installRetryErrorCollapse(
       metrics = new WeakMap();
       renderedChildren = new WeakSet();
       clearClamp();
+      fullDirty = true;
     }
     lastWidth = w;
     const beforeLen = all.length;
-    const plan = collapseRepeatedErrors(all, isSpacer);
-    // Children folded into a later row of their run. A child added while the chat draws is not in the plan and is drawn.
-    const counts = new Map(plan.map((p) => [p.child, p.count]));
-    const hidden = new Set(all.filter((x) => !counts.has(x)));
-    const layout: Array<{ component: unknown; height: number }> = [];
     const viewport = readViewport();
+    const layout: Array<{ component: unknown; height: number }> = [];
     let lines: string[];
 
     if (!viewport) {
       // Full render: draw like pi's Container.render over the live child list. A hidden child takes no rows; the mouse
       // layout keeps every child, so clicks still reach the right one.
+      const plan = collapseRepeatedErrors(all, isSpacer);
+      const counts = new Map(plan.map((p) => [p.child, p.count]));
+      const hidden = new Set(all.filter((x) => !counts.has(x)));
       lines = [];
       for (const child of all) {
         let out: string[] = [];
@@ -315,10 +337,35 @@ export function installRetryErrorCollapse(
         layout.push({ component: child, height: out.length });
         for (const l of out) lines.push(l);
       }
+      prevLayout = layout;
+      skipBefore = 0;
+      fullDirty = true;
     } else {
       // Windowed render: keep only rows near the viewport. Offscreen children keep their raw component (for
       // scrolling, selection, re-rendering) and a cached height, but their rendered line strings and line caches
       // are released. New/stale children are measured first, then only the visible window is materialized.
+      const sameViewport = !windowEnabled || currentViewportKey === lastViewportKey;
+      // Reuse the heights of the unchanged offscreen prefix on streaming/tail updates: only the last rows can change,
+      // and the last 32 children are always re-checked. Any invalidate/remove/clear/scroll/resize disables the skip.
+      let skip = !fullDirty && sameViewport ? Math.min(skipBefore, prevLayout.length, Math.max(0, all.length - 32)) : 0;
+      // A repeated-error run may cross the skip boundary; start that run from its first child so its count stays exact.
+      if (skip > 0) {
+        const atBoundary = (i: number) => bareError(all[i]) !== undefined || isSpacer(all[i]);
+        if (atBoundary(skip - 1) || atBoundary(skip)) {
+          let start = skip;
+          while (start > 0 && atBoundary(start - 1)) start--;
+          const boundaryErr = bareError(all[skip]) ?? bareError(all[skip - 1]);
+          if (boundaryErr !== undefined) {
+            while (start > 0 && (isSpacer(all[start - 1]) || bareError(all[start - 1]) === boundaryErr)) start--;
+          }
+          skip = start;
+        }
+      }
+      const tailChildren = skip > 0 ? all.slice(skip) : all;
+      const plan = collapseRepeatedErrors(tailChildren, isSpacer);
+      // Children folded into a later row of their run. A child added while the chat draws is not in the plan and is drawn.
+      const counts = new Map(plan.map((p) => [p.child, p.count]));
+      const hidden = new Set(tailChildren.filter((x) => !counts.has(x)));
       interface Entry {
         child: object;
         hidden: boolean;
@@ -326,11 +373,12 @@ export function installRetryErrorCollapse(
         height: number;
         beforeKey?: unknown[];
         tempLines?: string[];
+        drawnKey?: unknown[];
       }
       const entries: Entry[] = [];
       const nowMs = Date.now();
       const keepTempFrom = Math.max(0, all.length - 32);
-      for (let idx = 0; idx < all.length; idx++) {
+      for (let idx = skip; idx < all.length; idx++) {
         const child = all[idx]!;
         if (hidden.has(child)) {
           entries.push({ child, hidden: true, count: 0, height: 0 });
@@ -357,7 +405,7 @@ export function installRetryErrorCollapse(
         const height = raw.length;
         if (nearEnd) {
           // Likely visible at the bottom (new message, active tool): keep its lines temporarily for phase B.
-          entries.push({ child, hidden: false, count, height, beforeKey, tempLines: raw });
+          entries.push({ child, hidden: false, count, height, beforeKey, tempLines: raw, drawnKey: cache?.key(o) });
         } else {
           // Stale offscreen row: measure its new height, then release the rendered strings immediately.
           dropRenderCaches(o);
@@ -369,6 +417,12 @@ export function installRetryErrorCollapse(
       }
 
       let totalHeight = 0;
+      for (let i = 0; i < skip; i++) {
+        const entry = prevLayout[i]!;
+        layout.push(entry);
+        totalHeight += entry.height;
+      }
+      const prefixHeight = totalHeight;
       for (const e of entries) totalHeight += e.height;
       let visTop = 0;
       let visBottom = totalHeight;
@@ -379,13 +433,15 @@ export function installRetryErrorCollapse(
         visBottom = Math.min(totalHeight, viewport.scrollTop + viewport.height + windowMargin);
       }
 
-      lines = [];
-      let y = 0;
+      lines = new Array<string>(prefixHeight).fill("");
+      let y = prefixHeight;
+      let firstVisible = -1;
       let evicted = false;
       let heightChanged = false;
       for (const e of entries) {
         const { child, count, hidden: isHidden } = e;
         const height = e.height;
+        const childIndex = layout.length;
         if (isHidden) {
           layout.push({ component: child, height: 0 });
           if (drawn.has(child)) drawn.delete(child);
@@ -403,11 +459,12 @@ export function installRetryErrorCollapse(
         }
         const visible = height > 0 && y < visBottom && y + height > visTop;
         if (visible) {
+          if (firstVisible < 0) firstVisible = childIndex;
           const o = child as object & Drawable;
           let out: string[];
           if (e.tempLines) {
             out = clamp(e.tempLines, w);
-            const after = cache?.key(o);
+            const after = e.drawnKey;
             if (after) drawn.set(o, { key: after, count, lines: out });
             else drawn.delete(o);
             metrics.set(o, { key: after, height: out.length, checkedAt: nowMs });
@@ -435,22 +492,24 @@ export function installRetryErrorCollapse(
           const actualHeight = out.length;
           if (actualHeight !== height) heightChanged = true;
           layout.push({ component: child, height: actualHeight });
-          for (let i = 0; i < actualHeight; i++) lines.push(out[i]!);
+          for (const line of out) lines.push(line);
           y += actualHeight;
         } else {
-          if (e.tempLines || drawn.has(child) || renderedChildren.has(child)) {
+          const hadLines = drawn.has(child) || renderedChildren.has(child);
+          if (e.tempLines || hadLines) {
             // Offscreen: drop the rendered lines and component line caches; height stays cached for scrolling.
             if (drawn.has(child)) drawn.delete(child);
             dropRenderCaches(child);
             renderedChildren.delete(child);
-            evicted = true;
+            if (hadLines) evicted = true;
             const metric = metrics.get(child);
             if (metric) {
               metric.height = height;
               metric.checkedAt = nowMs;
-              if (cache) metric.key = cache.key(child);
+              if (e.tempLines) metric.key = e.drawnKey;
+              else if (cache) metric.key = cache.key(child);
             } else {
-              metrics.set(child, { key: cache?.key(child), height, checkedAt: nowMs });
+              metrics.set(child, { key: e.tempLines ? e.drawnKey : cache?.key(child), height, checkedAt: nowMs });
             }
           }
           layout.push({ component: child, height });
@@ -460,6 +519,9 @@ export function installRetryErrorCollapse(
       }
       if (evicted) clearClamp();
       if (heightChanged) clean = false;
+      prevLayout = layout;
+      skipBefore = Math.max(firstVisible, 0);
+      fullDirty = false;
     }
 
     c.mouseLayout = { width: w, children: layout };

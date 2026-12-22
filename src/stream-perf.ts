@@ -8,13 +8,40 @@
 //   (isStreaming=false) uses pi's normal Markdown renderer for exact output.
 import { AssistantMessageComponent } from "@earendil-works/pi-coding-agent";
 import type { DefaultTextStyle, MarkdownOptions, MarkdownTheme } from "@earendil-works/pi-tui";
-import { Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { Markdown, MouseRegion, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 export const STREAM_RENDER_INTERVAL_MS = 80;
 export const FAST_TAIL_CHARS = 4000;
 
 const STREAM_PATCH = Symbol.for("free-pi.stream-render-perf");
+const MERMAID_GUARD = Symbol.for("free-pi.mermaid-markdown-guard");
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+// The TUI wires this to mode.ui.requestRender(); a throttled component update that lands
+// after handleEvent returned (a model pause) must still repaint the new text.
+let deferredRenderRequest: (() => void) | undefined;
+
+/** Called by the TUI perf guard so deferred streaming flushes schedule a frame. */
+export function setStreamingDeferredRender(render: (() => void) | undefined): void {
+  deferredRenderRequest = render;
+}
+
+/** Skips the SDK's mermaid lexer/reconstructor when the markdown has no mermaid block (common case). */
+export function installMermaidFastPath(mode: object): void {
+  const m = mode as {
+    mermaidMarkdownTransformer?: ((md: string, context: unknown) => string) & { [MERMAID_GUARD]?: boolean };
+  };
+  const orig = m.mermaidMarkdownTransformer;
+  if (typeof orig !== "function" || orig[MERMAID_GUARD]) return;
+  const wrapped = ((md: string, context: unknown) => (/mermaid/i.test(md) ? orig.call(m, md, context) : md)) as ((
+    md: string,
+    context: unknown,
+  ) => string) & {
+    [MERMAID_GUARD]?: boolean;
+  };
+  wrapped[MERMAID_GUARD] = true;
+  m.mermaidMarkdownTransformer = wrapped;
+}
 
 interface TimerHandle {
   unref?: () => void;
@@ -52,6 +79,7 @@ interface StreamState {
   timer?: TimerHandle;
   pending?: { message: unknown };
   cache: BlockCache;
+  subCaches: Map<number, BlockCache>;
 }
 
 function splitStreamingBlocks(text: string): { blocks: string[]; tail: string } {
@@ -248,7 +276,7 @@ function cachedLines(cache: BlockCache, key: string, make: () => string[]): stri
   if (!lines) {
     lines = make();
     cache.fenceLines.set(key, lines);
-    if (cache.fenceLines.size > 1500) {
+    if (cache.fenceLines.size > 20000) {
       const oldest = cache.fenceLines.keys().next().value;
       if (oldest !== undefined) cache.fenceLines.delete(oldest);
     }
@@ -332,7 +360,7 @@ export function renderStreamingMarkdown(source: MarkdownLike, width: number, cac
     if (!lines) {
       lines = renderWithMarkdown(block, source, width);
       cache.lines.set(key, lines);
-      if (cache.lines.size > 800) {
+      if (cache.lines.size > 8000) {
         const oldest = cache.lines.keys().next().value;
         if (oldest !== undefined) cache.lines.delete(oldest);
       }
@@ -371,6 +399,7 @@ export class UpdateThrottle {
   private readonly setTimer: (fn: () => void, ms: number) => TimerHandle;
   private readonly clearTimer: (timer: TimerHandle) => void;
   private readonly states = new WeakMap<object, StreamState>();
+  private readonly onDeferredFlush: () => void = () => deferredRenderRequest?.();
 
   constructor(opts: StreamThrottleOptions = {}) {
     this.intervalMs = opts.intervalMs ?? STREAM_RENDER_INTERVAL_MS;
@@ -388,18 +417,30 @@ export class UpdateThrottle {
   private stateFor(component: object): StreamState {
     let state = this.states.get(component);
     if (!state) {
-      state = { lastFlush: 0, hasFlushed: false, cache: newBlockCache() };
+      state = { lastFlush: 0, hasFlushed: false, cache: newBlockCache(), subCaches: new Map() };
       this.states.set(component, state);
     }
     return state;
   }
 
-  private wrapChildren(component: object, cache: BlockCache): void {
+  private wrapChildren(component: object, state: StreamState): void {
     const children = (component as { contentContainer?: { children?: unknown[] } }).contentContainer?.children;
     if (!Array.isArray(children)) return;
     for (let i = 0; i < children.length; i++) {
       const child = children[i];
-      if (child instanceof Markdown) children[i] = new StreamingMarkdown(child, cache);
+      if (child instanceof Markdown) {
+        children[i] = new StreamingMarkdown(child, state.cache);
+      } else if (child instanceof MouseRegion) {
+        const inner = (child as unknown as { child?: unknown }).child;
+        if (inner instanceof Markdown) {
+          let sub = state.subCaches.get(i);
+          if (!sub) {
+            sub = newBlockCache();
+            state.subCaches.set(i, sub);
+          }
+          (child as unknown as { child: unknown }).child = new StreamingMarkdown(inner, sub);
+        }
+      }
     }
   }
 
@@ -418,11 +459,12 @@ export class UpdateThrottle {
     original.call(component, message, isStreaming);
     state.lastFlush = this.now();
     state.hasFlushed = true;
-    if (isStreaming) this.wrapChildren(component, state.cache);
+    if (isStreaming) this.wrapChildren(component, state);
     else {
       state.cache.lines.clear();
       state.cache.fenceLines.clear();
       state.cache.last = undefined;
+      state.subCaches.clear();
     }
   }
 
@@ -444,7 +486,10 @@ export class UpdateThrottle {
       state.timer = this.setTimer(() => {
         state.timer = undefined;
         const pending = state.pending;
-        if (pending) this.flush(component, original, state, pending.message, true);
+        if (pending) {
+          this.flush(component, original, state, pending.message, true);
+          this.onDeferredFlush();
+        }
       }, remaining);
     }
   }

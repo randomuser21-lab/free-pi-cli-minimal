@@ -257,3 +257,93 @@ describe("TUI idle CPU and spinner dirty-rect isolation (#1932, #2283)", () => {
     expect(messages.length).toBe(countAfterSettled);
   });
 });
+
+describe("phase 2 streaming event coalescing", () => {
+  test("coalesces message_update events and flushes the pending one before any other event", async () => {
+    const seen: string[] = [];
+    const mode = {
+      ui: { requestRender: () => {} },
+      handleEvent: async (event: { type?: string; seq?: number }) => {
+        seen.push(`${event.type}:${event.seq ?? ""}`);
+      },
+    };
+    installTuiPerfGuards(mode, undefined);
+    await mode.handleEvent({ type: "message_update", seq: 1 });
+    expect(seen).toEqual(["message_update:1"]);
+    mode.handleEvent({ type: "message_update", seq: 2 });
+    mode.handleEvent({ type: "message_update", seq: 3 });
+    expect(seen).toEqual(["message_update:1"]);
+    await mode.handleEvent({ type: "message_end", seq: 4 });
+    expect(seen).toEqual(["message_update:1", "message_update:3", "message_end:4"]);
+  });
+
+  test("flushes the last delta within 80 ms after a pause and bounds frames for 100 deltas", async () => {
+    const delivered: number[] = [];
+    let renders = 0;
+    const mode = {
+      ui: {
+        requestRender: () => {
+          renders++;
+        },
+      },
+      handleEvent: async (event: { type?: string; seq?: number }) => {
+        if (event.type === "message_update") {
+          delivered.push(event.seq!);
+          mode.ui.requestRender();
+        }
+      },
+    };
+    installTuiPerfGuards(mode, undefined);
+    const started = performance.now();
+    for (let i = 0; i < 100; i++) mode.handleEvent({ type: "message_update", seq: i });
+    expect(delivered).toEqual([0]);
+    expect(renders).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(delivered).toEqual([0, 99]);
+    expect(renders).toBe(2);
+    expect(performance.now() - started).toBeLessThan(400);
+  });
+
+  test("streaming requests mark the transcript tail-only; other events stay full", async () => {
+    const dirty: Array<boolean | undefined> = [];
+    const term = fakeTerminal();
+    const renderer = new TuiAltScreen(term as never, false);
+    const chat = {
+      children: [] as unknown[],
+      invalidate() {},
+      addChild(child: unknown) {
+        this.children.push(child);
+      },
+      removeChild(child: unknown) {
+        const index = this.children.indexOf(child);
+        if (index >= 0) this.children.splice(index, 1);
+      },
+      clear() {
+        this.children = [];
+      },
+      render: () => [] as string[],
+    };
+    const mode = {
+      renderer,
+      ui: { requestRender: (force?: boolean) => renderer.requestRender(force) },
+      chatContainer: chat,
+      handleEvent: async (_event: { type?: string }) => {
+        mode.ui.requestRender();
+      },
+    };
+    const collapse = installRetryErrorCollapse(mode as never, () => false, visibleWidth, {
+      key: chatCacheKey,
+      same: sameKey,
+    })!;
+    const originalMarkDirty = collapse.markDirty;
+    collapse.markDirty = (tailOnly?: boolean) => {
+      dirty.push(tailOnly);
+      originalMarkDirty(tailOnly);
+    };
+    installTuiPerfGuards(mode as never, collapse);
+    await mode.handleEvent({ type: "message_update" });
+    expect(dirty.at(-1)).toBe(true);
+    await mode.handleEvent({ type: "message_end" });
+    expect(dirty.at(-1)).toBe(false);
+  });
+});

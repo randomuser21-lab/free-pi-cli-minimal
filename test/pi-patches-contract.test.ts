@@ -305,6 +305,14 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
 
       // Install every patch through the exact production installer used by launchPi()
       installModelPicker();
+      let mermaidCalls = 0;
+      const modeWithMermaid = mode as unknown as {
+        mermaidMarkdownTransformer?: (md: string, context: unknown) => string;
+      };
+      modeWithMermaid.mermaidMarkdownTransformer = (md) => {
+        mermaidCalls++;
+        return md;
+      };
       const openedUrls: string[] = [];
       const auth = createSessionAuth({ jwt: opts.jwt, guest: false });
       const { modelAllowanceInstalled } = installPiPatches(mode, {
@@ -318,6 +326,10 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
         bottomPin: true,
       });
       expect(modelAllowanceInstalled).toBe(true);
+      expect(modeWithMermaid.mermaidMarkdownTransformer?.("plain text", {})).toBe("plain text");
+      expect(mermaidCalls).toBe(0);
+      expect(modeWithMermaid.mermaidMarkdownTransformer?.("```mermaid\ngraph TD\n```", {})).toContain("mermaid");
+      expect(mermaidCalls).toBe(1);
       const settings = (mode as unknown as { settingsManager?: { setLastChangelogVersion?: (v: string) => void } })
         .settingsManager;
       settings?.setLastChangelogVersion?.("0.0.1");
