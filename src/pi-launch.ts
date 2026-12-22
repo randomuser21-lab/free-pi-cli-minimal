@@ -19,7 +19,7 @@ import {
 import { Spacer, visibleWidth } from "@earendil-works/pi-tui";
 import { createAdsExtension, isFreePiRequest } from "@freepi/pi-ads";
 import type { ExperimentVariant, MeResponse } from "@freepi/shared";
-import { type ActiveShell, activeShellPromptLine, detectActiveShell, type ShellKind } from "./active-shell";
+import { type ActiveShell, activeShellPromptLine, detectActiveShell } from "./active-shell";
 import { agentRulesFor } from "./agent-rules";
 import {
   allowanceLine,
@@ -67,6 +67,7 @@ import {
   installModelStatus,
   installWidthGuard,
 } from "./footer-align";
+import type { GravityContextGetter } from "./gravity-pixel";
 import { createGuestNotesExtension } from "./guest-handoff";
 import { createHeaderExtension, FREE_LABEL, freeModelBase } from "./header";
 import { ensureManagedToolsBinaries } from "./managed-tools";
@@ -157,12 +158,12 @@ export interface LaunchOptions {
    * would otherwise default to trusted.
    */
   projectTrusted?: boolean;
-  /** Test seam: which shell the bash tool runs. */
-  shell?: ShellKind;
-  /** Test seam: detailed active shell variant (zsh/bash/posix). */
+  /** Test seam: detailed active shell variant (zsh/bash/posix/wsl). */
   activeShell?: ActiveShell;
   /** First-session refill/return-bonus card. Absent = no card (guests, day 2+). */
   refillCard?: RefillCardSession;
+  /** Called on the real TUI shutdown path before process.exit (exit card, telemetry, closing line). */
+  onSessionEnd?: (sessionId: string) => void | Promise<void>;
   /** Startup results to show inside the TUI under the header (the TUI clears the screen, so run.ts queues them). */
   startupNotes?: string[];
   /** Shared JWT/guest flag so /login can keep the conversation. */
@@ -339,6 +340,7 @@ export function buildSettingsManager(
   models: CatalogModel[],
   projectTrusted: boolean,
   onUnavailableSavedModel?: (saved: { provider: string; model: string }, fallbackId: string) => void,
+  cwd?: string,
 ): SettingsManager {
   // /model and /thinking persist to default-model.json (default-model.ts). Restore the saved model only while
   // it is still available in the catalog, and fall back with a single notice when it is not.
@@ -428,9 +430,13 @@ export function buildSettingsManager(
     httpIdleTimeoutMs: HTTP_IDLE_TIMEOUT_MS,
     // Cost A/B: only the compact100 arm sets this; otherwise pi's defaults apply.
   };
-  const storage = new DefaultModelStorage(opts.agentDir);
+  const storage = new DefaultModelStorage(opts.agentDir, cwd, projectTrusted);
   storage.withLock("global", () => JSON.stringify(settings, null, 2));
   const manager = SettingsManager.fromStorage(storage, { projectTrusted });
+  if (projectTrusted) {
+    // Re-apply fork-pinned security settings after the project layer is merged.
+    manager.getThemeSetting = () => "dark";
+  }
   // Theme switching is disabled: always dark.json, ignore saved or user-picked themes.
   manager.getThemeSetting = () => "dark";
   manager.getTheme = () => "dark";
@@ -472,7 +478,13 @@ export function settingsForRuntime(
   rtCwd: string,
   launch: { cwd: string; trusted: boolean },
 ): SettingsManager {
-  return buildSettingsManager(opts, catalogModelsFor(opts), projectTrustForCwd(rtCwd, launch, opts.agentDir));
+  return buildSettingsManager(
+    opts,
+    catalogModelsFor(opts),
+    projectTrustForCwd(rtCwd, launch, opts.agentDir),
+    undefined,
+    rtCwd,
+  );
 }
 
 /** free-pi's own providers and the API base their requests must go to: the only requests that get the JWT. */
@@ -560,7 +572,12 @@ export function buildRuntimeOptions(
   const adsExtension = createAdsExtension({
     initialMe: startupMeOnce(),
     // After /login the footer would keep the guest's credits until the next turn; re-poll /me at once.
-    registerMeterRefresh: (refresh) => auth.setOnSignedIn(() => void refresh().catch(() => {})),
+    registerMeterRefresh: (refresh) =>
+      auth.setOnSignedIn((token) => {
+        void refresh().catch(() => {});
+        const getter = opts.getGravityContext as (GravityContextGetter & { reset?: (jwt: string) => void }) | undefined;
+        getter?.reset?.(token);
+      }),
     baseUrl: opts.baseUrl,
     getToken: () => auth.getJwt(),
     sessionId,
@@ -676,7 +693,7 @@ export function buildRuntimeOptions(
   // (`free-pi-cli mcp add`, ~/.free-pi/agent/mcp.json).
   // Codemode runs with `models: false`: scripts get no `models` global, so a
   // script can never start a model request of its own (one agent per user, SB2).
-  const activeShell = opts.activeShell ?? (opts.shell ? undefined : detectActiveShell());
+  const activeShell = opts.activeShell ?? detectActiveShell();
   const shellLine = activeShell ? activeShellPromptLine(activeShell) : undefined;
   const toolAliasesExtension: InlineExtension = createToolAliasesExtension({
     background: true,
@@ -763,11 +780,21 @@ export function buildRuntimeOptions(
   }
 
   let unavailableNotified = false;
-  const settingsManager = buildSettingsManager(opts, models, opts.projectTrusted === true, (saved, fallbackId) => {
-    if (unavailableNotified || !opts.startupNotes) return;
-    unavailableNotified = true;
-    opts.startupNotes.push(`Saved model "${saved.model}" is no longer available; using ${modelDisplayName(fallbackId)}.`);
-  });
+  const settingsManager = buildSettingsManager(
+    opts,
+    models,
+    opts.projectTrusted === true,
+    (saved, fallbackId) => {
+      if (unavailableNotified || !opts.startupNotes) return;
+      unavailableNotified = true;
+      const fallbackName =
+        opts.models?.find((m) => m.id === fallbackId)?.display_name ??
+        pickerModelName(opts, fallbackId, PROVIDER_NAME) ??
+        fallbackId;
+      opts.startupNotes.push(`Saved model "${saved.model}" is no longer available; using ${fallbackName}.`);
+    },
+    process.cwd(),
+  );
 
   return {
     settingsManager,
@@ -1336,6 +1363,8 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
   process.env.PI_CODING_AGENT_DIR = opts.agentDir;
   await brandMcpSignIn();
   ensureManagedToolsBinaries(opts.agentDir);
+  // Brand OAuth registration for in-session /mcp login as well as the CLI command.
+  await brandMcpSignIn();
   installSessionResilience();
   const cwd = process.cwd();
   const sessionDir = getSessionDir(cwd, opts.agentDir);
@@ -1434,6 +1463,34 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
   // Load Gravity after the SDK/runtime are set up, overlapping TUI init; /ads/next still
   // awaits whenReady before building headers if this has not finished yet.
   void opts.getGravityContext?.whenReady?.();
+  // InteractiveMode.shutdown() calls process.exit(0) directly; run the end-of-session card and
+  // telemetry before the real exit, after the TUI has restored the terminal.
+  if (opts.onSessionEnd) {
+    const modeShutdown = (mode as unknown as { shutdown?: (options?: unknown) => Promise<void> }).shutdown;
+    if (typeof modeShutdown === "function") {
+      const originalShutdown = modeShutdown.bind(mode);
+      const realExit = process.exit.bind(process);
+      let endHandled = false;
+      (mode as unknown as { shutdown?: (options?: unknown) => Promise<void> }).shutdown = async (options?: unknown) => {
+        process.exit = ((code?: number) => {
+          if (endHandled) return realExit(code);
+          endHandled = true;
+          process.exit = realExit;
+          const finish = () => realExit(code);
+          void Promise.resolve()
+            .then(() => opts.onSessionEnd?.(sm.getSessionId()))
+            .catch(() => {})
+            .finally(finish);
+        }) as typeof process.exit;
+        try {
+          await originalShutdown(options);
+        } catch (err) {
+          process.exit = realExit;
+          throw err;
+        }
+      };
+    }
+  }
   await mode.run();
   return sm.getSessionId();
 }

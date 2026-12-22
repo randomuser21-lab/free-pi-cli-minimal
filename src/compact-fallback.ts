@@ -343,6 +343,10 @@ export const BRIEF_INSTRUCTIONS =
 export const NEXT_STEP =
   "Start a fresh session with /new, or run /compact with a short focus, for example: /compact keep only the open task and the files changed.";
 
+function isUserCancelError(aborted: boolean | undefined, message: string): boolean {
+  return aborted === true || /\b(?:compaction|retry) cancel(?:l)?ed\b/i.test(message);
+}
+
 export interface CompactFallbackOptions {
   /** Free models from the catalog, best first. Used to compact when the current model is blocked by a limit. */
   freeModels?: () => Array<{ provider: string; id: string }>;
@@ -574,11 +578,14 @@ export function installCompactionRecovery(proto: object = AgentSession.prototype
     reason: string,
   ): Promise<CompactionResult> {
     let bestPartial = "";
+    let recordPartials = true;
     const recordPartial = (text: string) => {
+      if (!recordPartials) return;
       if (cleanPartialSummary(text).length > cleanPartialSummary(bestPartial).length) {
         bestPartial = text;
       }
     };
+    const isUserCancel = isUserCancelError;
 
     let activePrep = stripImagesFromPreparation(preparation, false);
     let activeInstructions =
@@ -610,7 +617,7 @@ export function installCompactionRecovery(proto: object = AgentSession.prototype
     }
 
     let msg = primaryError instanceof Error ? primaryError.message : String(primaryError);
-    if (signal?.aborted || /cancel/i.test(msg)) {
+    if (isUserCancel(signal?.aborted, msg)) {
       throw primaryError;
     }
 
@@ -629,7 +636,7 @@ export function installCompactionRecovery(proto: object = AgentSession.prototype
         primaryError = retryErr;
       }
       msg = primaryError instanceof Error ? primaryError.message : String(primaryError);
-      if (signal?.aborted || /cancel/i.test(msg)) {
+      if (isUserCancel(signal?.aborted, msg)) {
         throw primaryError;
       }
     }
@@ -688,13 +695,15 @@ export function installCompactionRecovery(proto: object = AgentSession.prototype
         }
       } catch (retryErr) {
         const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
-        if (signal?.aborted || /cancel/i.test(retryMsg)) throw retryErr;
+        if (isUserCancel(signal?.aborted, retryMsg)) throw retryErr;
         const retryEnv = parseCompactionEnvelope(retryMsg);
         if (retryEnv && COMPACT_LIMIT_CODES.has(retryEnv.code)) throw retryErr;
       }
     }
 
-    // Stage 2: Bounded chunked summarization over dropped messages.
+    // Stage 2: Bounded chunked summarization over dropped messages. Chunk results cover only
+    // part of the preparation and must never become the stage-3 "partial summary" for the whole session.
+    recordPartials = false;
     if (activePrep.messagesToSummarize.length >= 2) {
       const chunks = splitMessagesIntoChunks(activePrep.messagesToSummarize, MAX_SUMMARY_CHUNKS);
       if (chunks.length >= 2) {
@@ -725,7 +734,7 @@ export function installCompactionRecovery(proto: object = AgentSession.prototype
             rollingSummary = res.text.trim();
           } catch (chunkErr) {
             const chunkMsg = chunkErr instanceof Error ? chunkErr.message : String(chunkErr);
-            if (signal?.aborted || /cancel/i.test(chunkMsg)) throw chunkErr;
+            if (isUserCancel(signal?.aborted, chunkMsg)) throw chunkErr;
             const chunkEnv = parseCompactionEnvelope(chunkMsg);
             if (chunkEnv && COMPACT_LIMIT_CODES.has(chunkEnv.code)) throw chunkErr;
             chunkedOk = false;
@@ -856,7 +865,7 @@ export function createCompactFallbackExtension(opts: CompactFallbackOptions = {}
                 if (errEnv) opts.limitTracker?.record(errEnv, true, now());
                 void restore().finally(() => {
                   retrying = false;
-                  if (/cancel/i.test(error.message)) return;
+                  if (isUserCancelError(false, error.message)) return;
                   ctx.ui.notify(`The session could not be compacted. ${NEXT_STEP}`, "warning");
                 });
               },
@@ -935,7 +944,7 @@ export function createCompactFallbackExtension(opts: CompactFallbackOptions = {}
           },
           onError: (error) => {
             retrying = false;
-            if (/cancel/i.test(error.message)) return;
+            if (isUserCancelError(false, error.message)) return;
             ctx.ui.notify(`The session could not be compacted. ${NEXT_STEP}`, "warning");
           },
         });

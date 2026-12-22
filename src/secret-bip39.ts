@@ -6,7 +6,7 @@
 //   - Context-gated EVM 32-byte hex private keys (never touches git SHAs or file hashes).
 //   - Context-gated 12/15/18/21/24-word mnemonic / seed phrases (never touches ordinary prose).
 import { createHash } from "node:crypto";
-import type { SecretSpan } from "@freepi/shared/secret-patterns";
+import { registerCryptoSpanScanner, type SecretSpan } from "@freepi/shared/secret-patterns";
 
 const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const BASE58_MAP = new Map<string, number>();
@@ -127,18 +127,30 @@ export function scanCryptoSpans(text: string): SecretSpan[] {
     }
   }
 
-  // 6. Context-gated 12/15/18/21/24-word mnemonic / seed phrases
+  // 6. Context-gated 12/15/18/21/24-word mnemonic / seed phrases. A longer lowercase run can
+  // contain a valid phrase at any window, so scan every window size inside each run.
   if (MNEMONIC_CONTEXT.test(text)) {
     MNEMONIC_RUN.lastIndex = 0;
     while ((m = MNEMONIC_RUN.exec(text)) !== null) {
-      const words = m[0].trim().split(/[ \t]+/);
-      if (![12, 15, 18, 21, 24].includes(words.length)) continue;
       const before = text.slice(Math.max(0, m.index - 80), m.index);
-      if (MNEMONIC_CONTEXT.test(before)) {
-        spans.push({ type: "seed_phrase", start: m.index, end: m.index + m[0].length });
+      if (!MNEMONIC_CONTEXT.test(before)) continue;
+      const wordMatches = [...m[0].matchAll(/[a-z]{3,8}/g)];
+      for (let startIndex = 0; startIndex < wordMatches.length; startIndex++) {
+        for (const count of [12, 15, 18, 21, 24]) {
+          const endWord = wordMatches[startIndex + count - 1];
+          if (!endWord) continue;
+          const startWord = wordMatches[startIndex]!;
+          const spanStart = m.index + startWord.index!;
+          const spanEnd = m.index + endWord.index! + endWord[0].length;
+          if (!spans.some((s) => s.start === spanStart && s.end === spanEnd)) {
+            spans.push({ type: "seed_phrase", start: spanStart, end: spanEnd });
+          }
+        }
       }
     }
   }
 
   return spans;
 }
+
+registerCryptoSpanScanner(scanCryptoSpans);

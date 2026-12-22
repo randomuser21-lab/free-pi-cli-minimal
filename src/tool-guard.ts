@@ -126,7 +126,7 @@ const PATH_KEYS = ["path", "file_path", "file", "filePath"];
 // The `security` tool run as a command (first word, or after sudo/env/exec/xargs) to read or dump Keychain items. Text that only
 // mentions it (`rg "security find-generic-password" src`) is not a read.
 const KEYCHAIN_READ =
-  /^\s*(?:(?:sudo|env|exec|xargs|command)\s+)*(?:\S*\/)?security\s+(?:find-(?:generic|internet)-password|dump-keychain|export|-i)\b/;
+  /^\s*(?:(?:sudo|env|exec|xargs|command|nohup|time|nice|timeout|stdbuf|setsid)\s+(?:\S+\s+)*)*(?:\S*\/)?security\s+(?:find-(?:generic|internet)-password|dump-keychain|export|-i)\b/;
 // Commands whose last path argument is where they write (a destination is not read).
 const WRITES_TO_LAST = /^\s*(?:(?:sudo|env|exec|command)\s+)*(?:cp|mv|rsync|scp|install|ln)\b/;
 
@@ -244,6 +244,9 @@ function segmentReason(
   // `--file=x` and `VAR=x`: the value is a word too.
   const tokens = words
     .flatMap((w) => (w.includes("=") ? [w, w.slice(w.indexOf("=") + 1)] : [w]))
+    // A quoted path can sit inside a longer expression: readFileSync('<cred>', 'utf8'). Split
+    // on common argument/expression delimiters so the embedded path is still examined.
+    .flatMap((w) => [w, ...w.split(/["'`,;=()+\[\]{}]+/)])
     .filter((t) => t && !t.startsWith("-"));
   if (WRITES_TO_LAST.test(segment) && tokens.length > 2) {
     // cp a b ~/  : ~/ is written to, and so is ~/a when ~/ is a folder (the file keeps its source name).
@@ -258,7 +261,21 @@ function segmentReason(
   if (dests.some((t) => wordTargetsCredential(t, agentDir, place, creds, seen))) return true;
   // A quoted path with spaces ("my backup.txt") is a word too (a quoted destination is then checked as well: refusing more is safe).
   tokens.push(...[...reads.matchAll(/"([^"]+)"|'([^']+)'/g)].map((m) => m[1] ?? m[2]!));
-  return [...new Set(tokens)].some((t) => wordTargetsCredential(t, agentDir, place, creds, seen));
+  if ([...new Set(tokens)].some((t) => wordTargetsCredential(t, agentDir, place, creds, seen))) return true;
+  // find/xargs/tar can read credential contents through -exec or archive creation without naming a credential file.
+  if (/\b(?:find|xargs|tar)\b/.test(segment)) {
+    const platform = place.platform ?? process.platform;
+    for (const t of new Set(tokens)) {
+      try {
+        const abs = resolveLikePi(expandHomeAndAgentDir(t, agentDir), place.cwd, place.home);
+        if (!isNetworkPath(abs) && creds.some((c) => covers(abs, c, platform) || covers(abs, agentDir, platform)))
+          return true;
+      } catch {
+        // unparseable token
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -268,6 +285,11 @@ function segmentReason(
  * credentialOutputFilter.
  */
 function bashReason(cmd: string, agentDir: string, place: GuardPlace, creds: readonly string[]): boolean {
+  // Unwrap shell eval and `su -c` payloads: they are executed as commands and must face the same guard.
+  for (const m of cmd.matchAll(/(?:^|[;&|\n])\s*(?:eval|(?:sudo\s+)?su\s+-c)\s+(?:"([^"]+)"|'([^']+)'|(\S+))/g)) {
+    const inner = m[1] ?? m[2] ?? m[3];
+    if (inner && inner !== cmd && bashReason(inner, agentDir, place, creds)) return true;
+  }
   let at = place;
   const seen = new Map<string, boolean>();
   for (const segment of cmd.split(/\n|;|&&|\|\||\||&/)) {
@@ -305,8 +327,6 @@ export function credentialAccessReason(
       const cmd = typeof args.command === "string" ? args.command : "";
       return bashReason(cmd, agentDir, at, creds) ? reason : undefined;
     }
-    // The write tool only writes; overwriting a credential file is not a read (pi's edit reads the file, so it stays refused).
-    const checked = toolName === "write" ? [] : creds;
     const why = reason;
     const paths = PATH_KEYS.map((k) => args[k]).filter((v): v is string => typeof v === "string" && v.length > 0);
     for (const v of paths) {
@@ -316,7 +336,7 @@ export function credentialAccessReason(
       } catch {
         continue; // file://host/x and the like: pi cannot open it either, and it is not a credential path
       }
-      if (touchesCredential(abs, checked, false, at.platform ?? process.platform)) return why;
+      if (touchesCredential(abs, creds, false, at.platform ?? process.platform)) return why;
     }
     return undefined;
   } catch {
@@ -411,7 +431,18 @@ export function credentialOutputFilter(agentDir: string): (text: string, values?
     }
     for (const v of values) {
       // Most outputs contain no credential value: includes() avoids split/join copies on every tool result.
-      if (out.includes(v)) out = out.split(v).join("[redacted]");
+      const variants = new Set<string>([v]);
+      try {
+        const buf = Buffer.from(v, "utf8");
+        variants.add(buf.toString("base64"));
+        variants.add(buf.toString("base64url"));
+        variants.add(buf.toString("hex"));
+        variants.add(buf.toString("hex").toUpperCase());
+        variants.add(buf.toString("base64").replace(/=+$/, ""));
+      } catch {}
+      for (const encoded of variants) {
+        if (encoded.length >= 8 && out.includes(encoded)) out = out.split(encoded).join("[redacted]");
+      }
     }
     return out;
   };
@@ -512,9 +543,10 @@ export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineEx
             const details = stripDetailsTruncationContent(e.details);
             const detailsChanged = details !== e.details;
             const detailsResult = detailsChanged ? { details } : {};
-            const searchOrShell = ["grep", "find", "bash", "read", "bg_output", "bg_list", "bg_stop"].includes(
-              e.toolName,
-            );
+            const searchOrShell =
+              ["grep", "find", "bash", "read", "bg_output", "bg_list", "bg_stop"].includes(e.toolName) ||
+              e.toolName.startsWith("mcp__") ||
+              MCP_RESOURCE_TOOLS.includes(e.toolName);
             // Other tools were never filtered: avoid stringifying potentially large structuredContent just to compare it to itself.
             if (!searchOrShell) return detailsChanged ? (detailsResult as never) : undefined;
             // O10: read and stat the credential files once per tool result, not once per text part/value.

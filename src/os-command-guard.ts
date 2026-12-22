@@ -321,8 +321,13 @@ function matchSegmentTokens(
   const cmdName = normalizeCommandName(clean[0]!);
   const args = clean.slice(1);
 
-  // Unwrap nested POSIX shell invocations (`bash -c "..."`).
+  // Unwrap nested POSIX shell invocations (`bash -c "..."`), eval and su -c.
   if (depth < MAX_WRAPPER_DEPTH) {
+    if (cmdName === "eval" && args.length > 0) return inspectCommand(args.join(" "), depth + 1);
+    if (cmdName === "su") {
+      const cIdx = args.findIndex((a) => a === "-c" || a === "--command");
+      if (cIdx !== -1 && args[cIdx + 1]) return inspectCommand(args[cIdx + 1]!, depth + 1);
+    }
     if (
       cmdName === "sh" ||
       cmdName === "bash" ||

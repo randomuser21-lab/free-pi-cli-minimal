@@ -13,6 +13,7 @@
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
+  chmodSync,
   closeSync,
   existsSync,
   mkdirSync,
@@ -288,7 +289,8 @@ function writeSidecarFromEntries(file: string, entries: unknown[]): void {
     const target = sidecarPathFor(resolved);
     const tmp = `${target}.tmp.${process.pid}.${Math.random().toString(36).slice(2)}`;
     try {
-      writeFileSync(tmp, `${lines.join("\n")}\n`);
+      writeFileSync(tmp, `${lines.join("\n")}\n`, { mode: 0o600 });
+      chmodSync(tmp, 0o600);
       renameSync(tmp, target);
     } catch {
       try {
@@ -554,7 +556,10 @@ function writeEntriesAtomicallyTo(sessionFile: string, entries: unknown[]): Map<
   const offsets = new Map<string, EntryOffset>();
   // Materialize cached lazy values before replacing the file the lazy reader points at.
   materializeLazyFields(entries);
-  mkdirSync(dirname(sessionFile), { recursive: true });
+  mkdirSync(dirname(sessionFile), { recursive: true, mode: 0o700 });
+  try {
+    chmodSync(dirname(sessionFile), 0o700);
+  } catch {}
   const tmp = `${sessionFile}.tmp.${process.pid}.${Math.random().toString(36).slice(2)}`;
   let offset = 0;
   const chunks: string[] = [];
@@ -649,12 +654,18 @@ export function patchSessionManagerPrototype(
   p._rewriteFile = function (this: SessionManagerLike) {
     if (!this.persist || !this.sessionFile) return;
     try {
-      mkdirSync(dirname(this.sessionFile), { recursive: true });
-      // _rewriteFile truncates the transcript in place: materialize lazy fields before that and
-      // close any lazy descriptor that pointed at the old inode.
-      closeLazyFileState(this);
+      mkdirSync(dirname(this.sessionFile), { recursive: true, mode: 0o700 });
+      try {
+        chmodSync(dirname(this.sessionFile), 0o700);
+      } catch {}
+      // _rewriteFile truncates the transcript in place: materialize lazy fields while the old
+      // descriptor is still open, then close any lazy descriptor that pointed at the old inode.
       materializeLazyFields(this.fileEntries);
+      closeLazyFileState(this);
       origRewrite.call(this);
+      try {
+        chmodSync(this.sessionFile, 0o600);
+      } catch {}
       removeSidecar(this.sessionFile);
       appendedOffsets.delete(this);
       if (Array.isArray(this.fileEntries)) {
@@ -697,11 +708,15 @@ export function patchSessionManagerPrototype(
     try {
       if (!this.flushed) {
         if (typeof this._hasConversation === "function" && !this._hasConversation()) return;
-        mkdirSync(dirname(file), { recursive: true });
+        mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+        try {
+          chmodSync(dirname(file), 0o700);
+        } catch {}
         if (existsSync(file)) {
           // If an empty placeholder file exists before first flush, populate it cleanly rather than failing on O_EXCL ("wx").
           const size = statSync(file).size;
           if (size === 0) {
+            materializeLazyFields(entries);
             closeLazyFileState(this);
             appendedOffsets.set(this, writeEntriesAtomicallyTo(file, entries));
             this.flushed = true;
@@ -711,6 +726,9 @@ export function patchSessionManagerPrototype(
         }
         const beforeSize = fileSize(file);
         origPersist.call(this, entry);
+        try {
+          chmodSync(file, 0o600);
+        } catch {}
         trackAppendedEntry(this, entry, beforeSize, fileSize(file));
         appendedOffsets.set(this, offsetsMapFromFile(file, entries));
         syncSidecarFromEntries(file, entries);
@@ -719,6 +737,7 @@ export function patchSessionManagerPrototype(
 
       if (!existsSync(file)) {
         // Transcript file or directory was removed mid-session: recreate directory and full header+history cleanly.
+        materializeLazyFields(entries);
         closeLazyFileState(this);
         appendedOffsets.set(this, writeEntriesAtomicallyTo(file, entries));
         syncSidecarFromEntries(file, entries);
@@ -727,6 +746,9 @@ export function patchSessionManagerPrototype(
 
       const startOffset = fileSize(file);
       origPersist.call(this, entry);
+      try {
+        chmodSync(file, 0o600);
+      } catch {}
       trackAppendedEntry(this, entry, startOffset, fileSize(file));
       appendSidecarEntry(file, entry, startOffset ?? 0, entries);
     } catch (err) {
@@ -743,6 +765,7 @@ export function patchSessionManagerPrototype(
         })();
       if (code === "ENOENT" || canOverwriteEmpty) {
         try {
+          materializeLazyFields(entries);
           closeLazyFileState(this);
           appendedOffsets.set(this, writeEntriesAtomicallyTo(file, entries));
           this.flushed = true;

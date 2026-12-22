@@ -29,12 +29,25 @@ const SECRET_PATTERNS: [string, RegExp, string?][] = [
   // The boundary is a consumed char, not \b: '-' is a non-word char, so \beyJ made every
   // '-eyJ' inside one giant run a fresh candidate start (~750K starts x ~500 give-backs =
   // ~0.5s per 5 MB). Consuming the boundary lets the engine fail each position on one char.
-  ["jwt", /(?:^|[^\w-])eyJ[A-Za-z0-9_-]{8,512}\.[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,1024}(?![A-Za-z0-9_-])/g],
+  ["jwt", /(?:^|(?<=[^\w-]))eyJ[A-Za-z0-9_-]{8,512}\.[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,1024}(?![A-Za-z0-9_-])/g],
   ["url_credentials", /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s\/:@]{0,100}:[^\s\/@]{3,200}@/gi, "://"],
   ["basic_auth", /\bBasic\s+[A-Za-z0-9+\/=]{8,}/g],
   ["hf_token", /\bhf_[A-Za-z0-9]{30,}/g],
   ["discord_webhook", /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/g],
   ["bearer", /\bBearer\s+[A-Za-z0-9._~+/=-]{16,512}/gi],
+  ["npm_token", /\bnpm_[A-Za-z0-9]{36,255}/g],
+  ["pypi_token", /\bpypi-(?:AgEI)?[A-Za-z0-9_-]{20,255}/g],
+  ["xai_key", /\bxai-[A-Za-z0-9]{40,255}/g],
+  ["groq_key", /\bgsk_[A-Za-z0-9]{40,255}/g],
+  ["sendgrid_key", /\bSG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g],
+  ["replicate_token", /\br8_[A-Za-z0-9]{30,255}/g],
+  ["digitalocean_token", /\bdop_v1_[a-f0-9]{64}\b|\bdo[or]_v1_[a-f0-9]{64}\b/g],
+  ["ethereum_private_key", /\b0x[0-9a-fA-F]{64}\b/g],
+  // 12/24-word recovery phrases are only redacted when they follow a wallet/seed label (avoids prose false positives).
+  [
+    "seed_phrase",
+    /(?:^|[^A-Za-z0-9_.-])(?:mnemonic|seed[_-]?phrase|recovery[_-]?phrase|wallet[_-]?seed)\s*[:=]\s*["']?(?:[a-z]{3,12}\s+){11,23}[a-z]{3,12}["']?/gi,
+  ],
 ];
 // NAME=value, name: "value", "name": "value", 'name': 'value with spaces'. A quoted value is
 // redacted whatever it contains; a bare value needs 8+ characters.
@@ -48,10 +61,24 @@ const SECRET_PATTERNS: [string, RegExp, string?][] = [
 //    cannot make the engine enumerate every split of it (the start position is already pinned
 //    by the boundary char — each attempted match explores a bounded ~130-char window).
 const ASSIGNMENT =
-  /(?:^|[^A-Za-z0-9_.-])(["']?)([A-Za-z0-9_.-]{0,64}(?:api[_-]?key|secret|token|passwd|password|private[_-]?key|authorization)[A-Za-z0-9_.-]{0,64})\1?(\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']{8,})/gi;
+  /(?:^|[^A-Za-z0-9_.-])(["']?)([A-Za-z0-9_.-]{0,64}(?:api[_-]?key|secret|token|passwd|password|private[_-]?key|authorization|mnemonic|seed[_-]?phrase|recovery[_-]?phrase)[A-Za-z0-9_.-]{0,64})\1?(\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"']{8,})/gi;
+
+let cryptoSpanScanner: ((text: string) => SecretSpan[]) | undefined;
+
+/** Wired by src/secret-bip39.ts so redaction covers crypto keys/mnemonics without making this shared module Node-only. */
+export function registerCryptoSpanScanner(scanner: (text: string) => SecretSpan[]): void {
+  cryptoSpanScanner = scanner;
+}
 
 export function redactSecrets(text: string): string {
   let out = text;
+  if (cryptoSpanScanner) {
+    const spans = cryptoSpanScanner(out);
+    for (let i = spans.length - 1; i >= 0; i--) {
+      const s = spans[i]!;
+      out = `${out.slice(0, s.start)}[REDACTED:${s.type}]${out.slice(s.end)}`;
+    }
+  }
   for (const [type, re, lit] of SECRET_PATTERNS)
     if (!lit || out.includes(lit)) out = out.replace(re, `[REDACTED:${type}]`);
   return out.replace(ASSIGNMENT, (m: string, _q: string, _name: string, _sep: string, value: string) => {
@@ -77,6 +104,7 @@ const ASSIGNMENT_TEST = new RegExp(ASSIGNMENT.source, "i");
  * allocation, early exit on the first match.
  */
 export function hasCredential(text: string): boolean {
+  if (cryptoSpanScanner && cryptoSpanScanner(text).length > 0) return true;
   for (const { re, lit } of SECRET_TESTS) if ((!lit || text.includes(lit)) && re.test(text)) return true;
   return ASSIGNMENT_TEST.test(text);
 }

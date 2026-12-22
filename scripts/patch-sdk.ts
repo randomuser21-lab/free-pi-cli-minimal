@@ -1708,7 +1708,7 @@ export function patchEditDiffFast(piDist: string): void {
     "        return out;",
     '    let end = text.endsWith("\\n") ? text.length - 1 : text.length;',
     "    while (out.length < limit && end >= 0) {",
-    '        const start = end === 0 ? -1 : text.lastIndexOf("\\n", end - 1);', (fix: harden runtime packaging, install locks and lockfile checks)
+    '        const start = end === 0 ? -1 : text.lastIndexOf("\\n", end - 1);',
     "        out.push(text.slice(start + 1, end));",
     "        if (start === -1)",
     "            break;",

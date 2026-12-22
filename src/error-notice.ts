@@ -20,12 +20,14 @@ import { formatLimitNotice } from "@freepi/shared/credits";
 import { createFreeFallbackPromptComponent, type FreeFallbackChoice } from "./free-fallback-prompt";
 import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
 import { INSTALL_COMMAND } from "./update-message";
+import { sanitizeText } from "./vendor/pi-ads/style";
 
 export interface FreeModelCandidate {
   provider: string;
   id: string;
   name?: string;
   unavailable?: boolean;
+  healthy?: boolean;
 }
 
 export interface CreateErrorNoticeOptions {
@@ -268,6 +270,7 @@ export function formatLimitEnvelope(env: ParsedEnvelope, opts?: { timeZone?: str
     ].join("\n");
   }
   // The credit-only wall says "credit users"; say which credits and how to get them, unless the server already does.
+  env = { ...env, message: sanitizeText(env.message) };
   if (env.code === "model_requires_credits" && !/premium credit/i.test(env.message)) return PREMIUM_MODEL_NOTICE;
   // concurrent_session carries a recovery hint (/close-other-session) that the generic line would drop.
   // Guest hourly_ceiling carries the GitHub sign-in prompt the same way.
@@ -278,7 +281,7 @@ export function formatLimitEnvelope(env: ParsedEnvelope, opts?: { timeZone?: str
     env.copy_variant === "treatment" ||
     typeof env.remaining_credits_today !== "number"
   ) {
-    return env.message;
+    return sanitizeText(env.message);
   }
   return formatLimitNotice(
     {
@@ -469,7 +472,8 @@ export function selectFreeFallbackTarget(
   const isCurrent = (m: FreeModelCandidate) => m.provider === currentModel?.provider && m.id === currentModel?.id;
   const pickFrom = (list: FreeModelCandidate[]) => {
     if (list.length === 0 || list.some(isCurrent)) return undefined;
-    const available = list.filter((m) => !m.unavailable);
+    // Never resend into a model the catalog marks unavailable or unhealthy; other candidates remain valid.
+    const available = list.filter((m) => !m.unavailable && m.healthy !== false && !isCurrent(m));
     if (available.length === 0) return undefined;
     if (!modelRegistry) return available[0];
     return available.find((m) => Boolean(modelRegistry.find(m.provider, m.id))) ?? available[0];
@@ -499,7 +503,7 @@ export function selectNoServingTarget(
   if (!suggested) return undefined;
   const isCurrent = (m: FreeModelCandidate) => m.provider === currentModel?.provider && m.id === currentModel?.id;
   const listed = [...(opts.freeModels?.() ?? []), ...(opts.allowanceFreeModels?.() ?? [])];
-  const match = listed.find((m) => m.id === suggested && !m.unavailable && !isCurrent(m));
+  const match = listed.find((m) => m.id === suggested && !m.unavailable && m.healthy !== false && !isCurrent(m));
   if (!match) return undefined;
   if (modelRegistry && !modelRegistry.find(match.provider, match.id)) return undefined;
   const unlimited = (opts.freeModels?.() ?? []).some((m) => m.id === match.id);
@@ -532,14 +536,17 @@ function envelopeOf(raw: unknown): ParsedEnvelope | undefined {
 }
 
 // The server's overloaded text (a free request with no paid fallback, outside US/CA/AU/NZ) is shown as sent; other upstream_error text stays generic.
-const friendlyText = (env: ParsedEnvelope, timeZone?: string): string =>
-  env.code === "upstream_error"
-    ? /\boverloaded\b/i.test(env.message)
-      ? env.message
-      : PROVIDER_FAILING_NOTICE
-    : env.code === "unauthorized"
-      ? SIGNIN_EXPIRED_NOTICE
-      : formatLimitEnvelope(env, { timeZone });
+const friendlyText = (env: ParsedEnvelope, timeZone?: string): string => {
+  const text =
+    env.code === "upstream_error"
+      ? /\boverloaded\b/i.test(env.message)
+        ? env.message
+        : PROVIDER_FAILING_NOTICE
+      : env.code === "unauthorized"
+        ? SIGNIN_EXPIRED_NOTICE
+        : formatLimitEnvelope(env, { timeZone });
+  return sanitizeText(text);
+};
 
 /** True for the providers that talk to the free-pi server; another provider's errors (FREEPI_KEEP_ENV_PROVIDERS) stay raw. */
 export const isFreePiProvider = (provider: unknown): boolean =>
@@ -644,7 +651,7 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
     opts.terminal === true && ctx?.mode === "tui" && ctx?.hasUI === true;
 
   const displayText = (env: ParsedEnvelope): string =>
-    treatment && env.reason ? noServingReasonLine(env.reason) : friendlyText(env, timeZone);
+    sanitizeText(treatment && env.reason ? noServingReasonLine(env.reason) : friendlyText(env, timeZone));
 
   const nonInteractiveHintFor = (
     env: ParsedEnvelope,

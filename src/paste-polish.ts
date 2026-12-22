@@ -184,6 +184,7 @@ export function installPastePolish(mode: object, opts: PastePolishOptions = {}):
     editor.handlePaste = (pastedText: string) => {
       const cleaned = sanitizePastedText(pastedText);
       // Collapse 4+ lines or >400 chars into pi-tui's exact [paste #N ...] marker when pi-tui's internal paste map is available.
+      // sanitizePastedText above already matches pi-tui's CSI-u decoding, so tmux newlines survive.
       if (
         shouldCollapsePaste(cleaned) &&
         editor.pastes instanceof Map &&

@@ -88,7 +88,8 @@ function ensureFffNativeLib(): void {
   const runtimeDir = process.env.PI_PACKAGE_DIR;
   if (!runtimeDir) return;
   const dirs = [runtimeDir, join(runtimeDir, "fff-native")];
-  const names = process.platform === "darwin" ? ["libfff_c.dylib", "fff_c.dll"] : ["libfff_c.so", "libfff_c.dll", "fff_c.dll"];
+  const names =
+    process.platform === "darwin" ? ["libfff_c.dylib", "fff_c.dll"] : ["libfff_c.so", "libfff_c.dll", "fff_c.dll"];
   for (const dir of dirs) {
     for (const name of names) {
       const candidate = join(dir, name);

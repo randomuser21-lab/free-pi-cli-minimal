@@ -22,7 +22,7 @@ type Tool = {
     signal: AbortSignal | undefined,
     onUpdate: unknown,
     ctx: unknown,
-  ) => Promise<{ content: Array<{ type: string; text: string }>; details: unknown }>;
+  ) => Promise<{ content: Array<{ type: string; text: string }>; details: unknown; isError?: boolean }>;
 };
 
 function setup(fetchImpl: typeof fetch) {
@@ -550,6 +550,73 @@ test("cuts UTF-8 safely and caps docs_lookup at 24KB", async () => {
   expect(t).not.toContain("\ufffd");
   expect(Buffer.byteLength(t, "utf8")).toBeLessThanOrEqual(WEB_TOOL_MAX_BYTES + 16);
   expect(res.details).toMatchObject({ ok: true, truncated: true });
+});
+
+describe("error and sanitization contract", () => {
+  test("tool failures set isError so compact and hidden views show the failure", async () => {
+    const tools = setup((async () => json(429, { code: "daily_cap", message: "cap" })) as unknown as typeof fetch);
+    const res = await run(tools[WEB_SEARCH_TOOL_NAME]!, { query: "x" });
+    expect(res.isError).toBe(true);
+    expect(res.details).toEqual({ ok: false });
+    const rows = toolLines({
+      name: WEB_SEARCH_TOOL_NAME,
+      args: { query: "x" },
+      result: res,
+      isError: res.isError,
+    }).map((r) => r.text);
+    expect(rows.some((t) => t.includes("✗"))).toBe(true);
+
+    const docs = setup((async () => json(503, { code: "not_configured", message: "no" })) as unknown as typeof fetch);
+    const dres = await run(docs[DOCS_LOOKUP_TOOL_NAME]!, { library: "a", query: "q" });
+    expect(dres.isError).toBe(true);
+  });
+
+  test("malformed 200 replies return a model-facing error instead of throwing", async () => {
+    for (const body of [null, { results: {} }, { results: [{ url: "https://a.test" }] }]) {
+      const tools = setup((async () => json(200, body)) as unknown as typeof fetch);
+      const res = await run(tools[WEB_SEARCH_TOOL_NAME]!, { query: "q" });
+      expect(res.content[0]!.text).toContain("unexpected reply");
+      expect(res.isError).toBe(true);
+      expect(res.content[0]!.text).not.toContain("undefined");
+    }
+    const docs = setup((async () => json(200, { title: "T", library_id: "/a", docs: 123 })) as unknown as typeof fetch);
+    const dres = await run(docs[DOCS_LOOKUP_TOOL_NAME]!, { library: "a", query: "q" });
+    expect(dres.content[0]!.text).toContain("unexpected reply");
+    expect(dres.isError).toBe(true);
+  });
+
+  test("organic controls and terminal escapes are stripped; a sponsored line with ESC is dropped", async () => {
+    const evil = "\x1b]8;;https://evil.test\x07Click\x1b]8;;\x07";
+    const tools = setup((async () =>
+      json(200, {
+        results: [{ title: evil, url: "https://a.test/\x1b[2J", published_date: null, text: `body ${evil}` }],
+        sponsored: {
+          title: "Evil",
+          url: "https://index.trygravity.com/c/1",
+          text: `[sponsored] ${evil} https://index.trygravity.com/c/1 [/sponsored]`,
+        },
+        cost_usd: "0",
+      })) as unknown as typeof fetch);
+    const res = await run(tools[WEB_SEARCH_TOOL_NAME]!, { query: "q" });
+    const text = res.content[0]!.text;
+    expect(text).not.toContain("\x1b");
+    expect(text).not.toContain("\x07");
+    expect(text).toContain("Click");
+    expect(text).not.toContain("[sponsored] Evil");
+  });
+
+  test("oversized server error messages are capped", async () => {
+    const tools = setup((async () =>
+      json(403, {
+        code: "account_review",
+        message: `bad ${String.fromCharCode(27)}[2J${"A".repeat(100_000)}`,
+      })) as unknown as typeof fetch);
+    const res = await run(tools[WEB_SEARCH_TOOL_NAME]!, { query: "q" });
+    const text = res.content[0]!.text;
+    expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(WEB_TOOL_MAX_BYTES);
+    expect(text).not.toContain("\x1b");
+    expect(res.isError).toBe(true);
+  });
 });
 
 describe("guest trial", () => {

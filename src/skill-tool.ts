@@ -223,9 +223,10 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
         if (scope !== generation) throw new StaleLookupError("Skill lookup belongs to an earlier session or model.");
       };
       const local = (id: string) => pi.getCommands().some((c) => c.name === `skill:${id}`);
-      const providerPrivate = (ctx: ExtensionContext): boolean | undefined => (ctx.model?.provider ? false : undefined);
       const freepi = (ctx: ExtensionContext) =>
         ctx.model?.provider === PROVIDER_NAME || ctx.model?.provider === DEFENSE_PROVIDER_NAME;
+      // A session on a non-FreePi model must never send raw queries/ids/stacks to api.freepi.ai.
+      const providerPrivate = (ctx: ExtensionContext): boolean | undefined => (ctx.model ? !freepi(ctx) : undefined);
       const privateForToolCall = (toolCallId: string): boolean => toolCallPrivate.get(toolCallId) ?? true;
 
       pi.on("message_start", (event) => {

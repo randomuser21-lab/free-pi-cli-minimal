@@ -21,6 +21,8 @@ export function capToolText(
   const fullBytes = Buffer.byteLength(text, "utf8");
   if (fullBytes <= maxBytes) return { text, truncated: false };
   const noticeBytes = Buffer.byteLength(notice, "utf8");
+  if (maxBytes <= 0) return { text: "", truncated: true };
+  if (noticeBytes >= maxBytes) return { text: utf8PrefixBytes(notice, maxBytes), truncated: true };
   const content = utf8PrefixBytes(text, Math.max(0, maxBytes - noticeBytes));
   return { text: `${content}${notice}`, truncated: true };
 }

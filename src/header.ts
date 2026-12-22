@@ -98,9 +98,18 @@ export function freeModelBase(pickerName: string | undefined): string | undefine
 
 function truncate(text: string, maxWidth: number): string {
   if (maxWidth <= 0) return "";
-  if (text.length <= maxWidth) return text;
-  if (maxWidth <= 1) return text.slice(0, maxWidth);
-  return `${text.slice(0, maxWidth - 1)}…`;
+  if (visibleWidth(text) <= maxWidth) return text;
+  if (maxWidth <= 1) return "…".slice(0, maxWidth);
+  const parts = [...graphemes.segment(text)].map((g) => g.segment);
+  let out = "";
+  let used = 0;
+  for (const part of parts) {
+    const w = visibleWidth(part);
+    if (used + w > maxWidth - 1) break;
+    out += part;
+    used += w;
+  }
+  return `${out}…`;
 }
 
 /**
@@ -122,7 +131,7 @@ export function headerLines(
   const head = `${mark} Freepi v${version} · `;
   const plain = free ? `${head}🔥 ${free} · ${FREE_LABEL}` : `${head}${modelName}`;
   const line =
-    plain.length > inner
+    visibleWidth(plain) > inner
       ? theme.fg("dim", truncate(plain, inner))
       : `${theme.fg("accent", mark)}${plain.slice(mark.length)}`.replace(
           FREE_LABEL,
@@ -265,7 +274,9 @@ export function createHeaderExtension(opts: CreateHeaderExtensionOptions): Inlin
             const active = ctx.model?.id;
             // A model on the user's own key has its own title; it must not fall back to the startup (free) model's name.
             const titled = active ? opts.modelNameFor?.(active, ctx.model?.provider) : undefined;
-            const name = titled || opts.modelName;
+            // A model on the user's own key has its own title; it must not fall back to the startup (free) model's name.
+            const name =
+              titled ?? (active ? ((ctx.model as { name?: string } | undefined)?.name ?? active) : opts.modelName);
             return headerLines(theme, name, width, CLI_VERSION, place);
           },
           invalidate(): void {},

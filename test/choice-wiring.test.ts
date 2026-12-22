@@ -10,6 +10,7 @@ import {
   createAgentSessionServices,
   SessionManager,
 } from "@earendil-works/pi-coding-agent";
+import { type ActiveShell, activeShellPromptLine } from "../src/active-shell";
 import { AGENT_RULES } from "../src/agent-rules";
 import { ASK_USER_TOOL_NAME, CHOICE_RULES } from "../src/choice-tool";
 import { ALLOWED_TOOL_NAMES, buildRuntimeOptions, type LaunchOptions } from "../src/pi-launch";
@@ -24,13 +25,15 @@ afterEach(() => {
   process.env = { ...saved };
 });
 
+const testShell: ActiveShell = { kind: "posix", variant: "posix", executable: "/bin/sh" };
+const testShellLine = activeShellPromptLine(testShell);
 const base = (extra: Partial<LaunchOptions> = {}): LaunchOptions => ({
   baseUrl: "http://example.test",
   jwt: "t",
   agentDir: tmp("choice-agent-"),
   choiceConfigPath: join(tmp("choice-cfg-"), "config.json"),
   tty: { stdin: true, stdout: true },
-  shell: "posix",
+  activeShell: testShell,
   ...extra,
 });
 
@@ -39,7 +42,7 @@ describe("disabled (default): nothing changes", () => {
     const o = buildRuntimeOptions(base(), "s");
     expect(o.tools).not.toContain(ASK_USER_TOOL_NAME);
     expect(o.extensionNames).not.toContain("free-pi-choice-tool");
-    expect(o.resourceLoaderOptions.appendSystemPromptOverride(["a"])).toEqual(["a", AGENT_RULES]);
+    expect(o.resourceLoaderOptions.appendSystemPromptOverride(["a"])).toEqual(["a", AGENT_RULES, testShellLine]);
     expect(ALLOWED_TOOL_NAMES).not.toContain(ASK_USER_TOOL_NAME);
   });
   test("a control arm is disabled", () => {
@@ -55,7 +58,7 @@ describe("disabled (default): nothing changes", () => {
     writeFileSync(cfg, '{"choicePrompts":false}');
     const o = buildRuntimeOptions(base({ choiceConfigPath: cfg, choiceArm: "treatment" }), "s");
     expect(o.tools).not.toContain(ASK_USER_TOOL_NAME);
-    expect(o.resourceLoaderOptions.appendSystemPromptOverride(["a"])).toEqual(["a", AGENT_RULES]);
+    expect(o.resourceLoaderOptions.appendSystemPromptOverride(["a"])).toEqual(["a", AGENT_RULES, testShellLine]);
   });
 });
 
