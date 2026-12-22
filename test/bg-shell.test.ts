@@ -5,7 +5,6 @@ import { join } from "node:path";
 import type { ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 import { OutputRingBuffer } from "../src/bg-shell";
 import { ALLOWED_TOOL_NAMES } from "../src/pi-launch";
-import type { ShellSandbox, TakenRun } from "../src/shell-sandbox";
 import { createToolAliasesExtension } from "../src/tool-aliases";
 import { createToolGuardExtension, credentialAccessReason } from "../src/tool-guard";
 
@@ -343,57 +342,7 @@ describe("background shell tools & lifecycle", () => {
   });
 });
 
-describe("security: sandbox and tool-guard enforcement for background shell", () => {
-  test("sandboxed background command defers taken.finish() until job stops or exits", async () => {
-    let finished = 0;
-    const hookCalls: string[] = [];
-    const taken: TakenRun = {
-      mode: "sandboxed",
-      shell: "/bin/bash",
-      hook: (c) => {
-        hookCalls.push(c.command);
-        return { ...c, command: `echo HOOKED_BG; ${c.command}` };
-      },
-      finish: () => {
-        finished++;
-      },
-    };
-    const sandbox = {
-      enabled: true,
-      capability: () => ({ supported: true }),
-      prepare: () => ({ ready: true }),
-      mark: () => undefined,
-      discard: () => undefined,
-      take: () => taken,
-    } as unknown as ShellSandbox;
-
-    const { tools, ctx } = setupAliases({ sandbox, bgOptions: { stopGraceMs: 100 } });
-    await tools.bash.execute("call-sbx", { command: "sleep 30", background: true }, undefined, undefined, ctx);
-
-    expect(hookCalls).toEqual(["sleep 30"]);
-    // Critically, finish() MUST NOT have run while the sandboxed background job is alive!
-    expect(finished).toBe(0);
-
-    await tools.bg_stop.execute("call-stop", { job_id: "bg-1" }, undefined, undefined, ctx);
-    expect(finished).toBe(1);
-  });
-
-  test("sandbox enabled with mode 'none' refuses background bash just like foreground", async () => {
-    const sandbox = {
-      enabled: true,
-      capability: () => ({ supported: true }),
-      prepare: () => ({ ready: true }),
-      mark: () => undefined,
-      discard: () => undefined,
-      take: () => ({ mode: "none" }),
-    } as unknown as ShellSandbox;
-
-    const { tools, ctx } = setupAliases({ sandbox });
-    await expect(
-      tools.bash.execute("call-none", { command: "echo nope", background: true }, undefined, undefined, ctx),
-    ).rejects.toThrow(/no approval was recorded/);
-  });
-
+describe("security: tool-guard enforcement for background shell", () => {
   test("tool-guard blocks credential access on background bash and redacts secrets from bg_output", async () => {
     const agentDir = tempDir("bg-guard-agent-");
     const secret = "sk-super-secret-token-1234567890";

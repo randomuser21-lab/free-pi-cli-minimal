@@ -2,15 +2,13 @@
 // (bg_output, bg_stop, bg_list), and the /jobs slash command (#1896).
 //
 // Security: launching a background command still goes through the `bash` tool
-// (`tool-aliases.ts`) so `tool-guard.ts` and `shell-sandbox.ts` apply
-// identically to foreground and background runs. When
-// sandboxed, `taken.finish()` is held until the background process exits or is
-// stopped (never run prematurely while the child is alive).
+// (`tool-aliases.ts`) so `tool-guard.ts` applies identically to foreground and
+// background runs.
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import type { AgentToolResult, BashSpawnHook, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { AgentToolResult, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { getFreePiAgentDir } from "./paths";
 
@@ -269,8 +267,6 @@ export interface StartBgJobSpec {
   cwd: string;
   env: NodeJS.ProcessEnv;
   timeoutSeconds?: number;
-  /** Invoked once when the process exits or is terminated (used for sandbox cleanup). */
-  onFinish?: () => void;
 }
 
 export interface BgShellManagerOptions {
@@ -303,8 +299,6 @@ interface InternalJob {
   stopping: boolean;
   settled: boolean;
   timeoutTimer?: ReturnType<typeof setTimeout>;
-  onFinish?: () => void;
-  finishCalled: boolean;
   exitPromise: Promise<void>;
   resolveExit: () => void;
 }
@@ -389,16 +383,6 @@ export function buildShellEnv(
   return env;
 }
 
-export function applySpawnHook(
-  command: string,
-  cwd: string,
-  env: NodeJS.ProcessEnv,
-  spawnHook?: BashSpawnHook,
-): { command: string; cwd: string; env: NodeJS.ProcessEnv } {
-  const base = { command, cwd, env };
-  return spawnHook ? spawnHook(base) : base;
-}
-
 export class BgShellManager {
   private readonly maxBufferBytes: number;
   private readonly maxOutputReturnBytes: number;
@@ -476,48 +460,26 @@ export class BgShellManager {
     }
   }
 
-  private invokeFinish(job: InternalJob): void {
-    if (job.finishCalled) return;
-    job.finishCalled = true;
-    try {
-      job.onFinish?.();
-    } catch {
-      // best effort cleanup
-    }
-  }
-
   async start(spec: StartBgJobSpec): Promise<BgJobSnapshot> {
     const timeoutMs = resolveTimeoutMs(spec.timeoutSeconds);
     if (this.runningCount() >= this.maxConcurrentJobs) {
-      spec.onFinish?.();
       throw new Error(
         `Too many background jobs running (${this.maxConcurrentJobs} max). Stop a running job with ${BG_STOP_TOOL_NAME} first.`,
       );
     }
     if (!existsSync(spec.cwd)) {
-      spec.onFinish?.();
       throw new Error(`Working directory does not exist: ${spec.cwd}`);
     }
 
     this.evictFinishedIfNeeded();
 
     const id = `bg-${this.nextSeq++}`;
-    let child: ChildProcess;
-    try {
-      child = spawn(spec.executable, spec.args, {
-        cwd: spec.cwd,
-        env: spec.env,
-        detached: true,
-        stdio: [spec.stdinText !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
-      });
-    } catch (err) {
-      try {
-        spec.onFinish?.();
-      } catch {
-        // ignore cleanup error
-      }
-      throw err;
-    }
+    const child: ChildProcess = spawn(spec.executable, spec.args, {
+      cwd: spec.cwd,
+      env: spec.env,
+      detached: true,
+      stdio: [spec.stdinText !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
+    });
 
     let resolveExit!: () => void;
     const exitPromise = new Promise<void>((r) => {
@@ -539,8 +501,6 @@ export class BgShellManager {
       child,
       stopping: false,
       settled: false,
-      onFinish: spec.onFinish,
-      finishCalled: false,
       exitPromise,
       resolveExit,
     };
@@ -560,7 +520,6 @@ export class BgShellManager {
         job.error = errMsg;
         job.buffer.append(`[spawn error: ${errMsg}]\n`);
       }
-      this.invokeFinish(job);
       this.notifyChange();
       job.resolveExit();
     };
@@ -671,7 +630,6 @@ export class BgShellManager {
         ]);
       }
     }
-    this.invokeFinish(job);
     return { found: true, alreadyStopped: false, job: toSnapshot(job) };
   }
 
@@ -689,7 +647,6 @@ export class BgShellManager {
       job.stopping = true;
       const pid = job.pid ?? job.child.pid;
       if (pid) killProcessGroup(pid, "SIGKILL");
-      this.invokeFinish(job);
     }
   }
 

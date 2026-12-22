@@ -69,6 +69,7 @@ import {
 } from "./footer-align";
 import { createGuestNotesExtension } from "./guest-handoff";
 import { createHeaderExtension, FREE_LABEL, freeModelBase } from "./header";
+import { createLoopGuardExtension } from "./loop-guard";
 import { ensureManagedToolsBinaries } from "./managed-tools";
 import { seedModelHealthCache } from "./model-health-cache";
 import { installModelPicker, orderPicker, setPickerEntries } from "./model-picker";
@@ -108,7 +109,6 @@ import { createSavedCreditsGuard, fetchSavedCreditBalances, type SavedCreditsGua
 import { createSessionAuth, type SessionAuth } from "./session-auth";
 import { installSessionResilience } from "./session-resilience";
 import { createSharedMeFetcher, withTimeout } from "./shared-me";
-import { createShellSandbox, type ShellSandbox } from "./shell-sandbox";
 import { createSkillToolExtension, SKILL_TOOL_NAME } from "./skill-tool";
 import { detectStackSkills } from "./stack-skills";
 import { installMermaidFastPath, installStreamingRenderPatch } from "./stream-perf";
@@ -157,8 +157,6 @@ export interface LaunchOptions {
    * would otherwise default to trusted.
    */
   projectTrusted?: boolean;
-  /** Test seam: the OS sandbox used by the bash tool. Default: the real one for this machine. */
-  shellSandbox?: ShellSandbox;
   /** Test seam: which shell the bash tool runs. */
   shell?: ShellKind;
   /** Test seam: detailed active shell variant (zsh/bash/posix). */
@@ -673,12 +671,9 @@ export function buildRuntimeOptions(
   // (`free-pi-cli mcp add`, ~/.free-pi/agent/mcp.json).
   // Codemode runs with `models: false`: scripts get no `models` global, so a
   // script can never start a model request of its own (one agent per user, SB2).
-  // One sandbox object shared by the bash tool and its background jobs.
-  const shellSandbox = opts.shellSandbox ?? createShellSandbox();
   const activeShell = opts.activeShell ?? (opts.shell ? undefined : detectActiveShell());
   const shellLine = activeShell ? activeShellPromptLine(activeShell) : undefined;
   const toolAliasesExtension: InlineExtension = createToolAliasesExtension({
-    sandbox: shellSandbox,
     background: true,
   });
   const mcpExtension: InlineExtension = { name: "pi-mcp", factory: createMcpExtension() };
@@ -743,6 +738,7 @@ export function buildRuntimeOptions(
     // Reacts to a compaction that failed at the token cap (retries once with a brevity instruction)
     // or on a model limit/credit refusal (temporarily compacts on a free model, then restores).
     createCompactFallbackExtension({ freeModels: () => compactFreeModels(opts), limitTracker }),
+    createLoopGuardExtension({ terminal: tty.stdin && tty.stdout }),
     headerExtension,
     toolAliasesExtension,
     createRtkRewriteExtension(),

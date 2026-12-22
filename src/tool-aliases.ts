@@ -20,7 +20,6 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
-  applySpawnHook,
   BG_LIST_TOOL_NAME,
   BG_OUTPUT_TOOL_NAME,
   BG_STOP_TOOL_NAME,
@@ -31,7 +30,6 @@ import {
 } from "./bg-shell";
 import { type FastGrepParams, fastGrepExecute } from "./fast-grep";
 import { type FastFindParams, fffGlob, fffGrep } from "./fff-search";
-import type { ShellSandbox } from "./shell-sandbox";
 import { fastWriteRenderCall } from "./tool-render-perf";
 
 /** Rename the first present alias to `key`, only when `key` is absent. */
@@ -67,19 +65,13 @@ const BASH_BG_PARAMS = Type.Object({
 });
 
 export interface ToolAliasesOptions {
-  sandbox?: ShellSandbox;
   /** Enable background shell support (bash `background: true`, bg_output/bg_stop/bg_list, /jobs). Default: true. */
   background?: boolean;
   /** Optional configuration/test overrides for BgShellManager. */
   bgOptions?: BgShellManagerOptions;
 }
 
-/**
- * `sandbox` is shared by the bash tool and its background jobs (pi-launch builds one). While it is
- * enabled a bash call runs only inside the sandbox, and not at all when no mode was recorded (fail closed).
- */
 export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): InlineExtension {
-  const { sandbox } = opts;
   const backgroundEnabled = opts.background !== false;
   return {
     name: "free-pi-tool-aliases",
@@ -117,98 +109,61 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
         execute: async (id, params, signal, onUpdate, ctx) => {
           const s = pi.getSettings();
           const shellPath = s.shellPath ? normalizeShellPath(s.shellPath) : s.shellPath;
-          const taken = sandbox?.enabled ? sandbox.take(id) : ({ mode: "unsandboxed" } as const);
-          if (taken.mode === "none")
-            throw new Error("Freepi: no approval was recorded for this shell command, so it did not run.");
           const runInBackground = Boolean((params as { background?: unknown })?.background);
           if (runInBackground) {
-            if (!bgManager) {
-              if (taken.mode === "sandboxed") taken.finish();
-              throw new Error("Background shell execution is not enabled in this session.");
-            }
-            if (signal?.aborted) {
-              if (taken.mode === "sandboxed") taken.finish();
-              throw new Error("aborted");
-            }
+            if (!bgManager) throw new Error("Background shell execution is not enabled in this session.");
+            if (signal?.aborted) throw new Error("aborted");
             const resolvedCommand = s.shellCommandPrefix
               ? `${s.shellCommandPrefix}\n${params.command}`
               : params.command;
             const runCwd = ctx?.cwd || cwd;
             const baseEnv = buildShellEnv(ctx);
-            try {
-              const spawnCtx =
-                taken.mode === "sandboxed"
-                  ? applySpawnHook(resolvedCommand, runCwd, baseEnv, taken.hook)
-                  : { command: resolvedCommand, cwd: runCwd, env: baseEnv };
-              let executable: string;
-              let args: string[];
-              let stdinText: string | undefined;
-              if (taken.mode === "sandboxed") {
-                executable = taken.shell;
-                args = ["-c", spawnCtx.command];
-              } else {
-                const shCfg = getShellConfig(shellPath) as { shell: string; args: string[]; commandTransport?: string };
-                executable = shCfg.shell;
-                if (shCfg.commandTransport === "stdin") {
-                  args = shCfg.args;
-                  stdinText = spawnCtx.command;
-                } else {
-                  args = [...shCfg.args, spawnCtx.command];
-                }
-              }
-              if (ctx) bgUi?.setContext(ctx);
-              const job = await bgManager.start({
-                displayCommand: params.command,
-                executable,
-                args,
-                stdinText,
-                cwd: spawnCtx.cwd,
-                env: spawnCtx.env,
-                timeoutSeconds: params.timeout,
-                onFinish: taken.mode === "sandboxed" ? taken.finish : undefined,
-              });
-              return {
-                content: [
-                  {
-                    type: "text",
-                    text: `Started background job ${job.id}${job.pid ? ` (pid ${job.pid})` : ""}: ${params.command}\nUse ${BG_OUTPUT_TOOL_NAME} with job_id "${job.id}" to read output, ${BG_STOP_TOOL_NAME} to stop it, or ${BG_LIST_TOOL_NAME} to list jobs.`,
-                  },
-                ],
-                details: {
-                  jobId: job.id,
-                  pid: job.pid,
-                  command: params.command,
-                  status: job.status,
-                  background: true,
-                },
-                structuredContent: {
-                  job_id: job.id,
-                  pid: job.pid ?? 0,
-                  status: job.status,
-                  command: params.command,
-                },
-              } as never;
-            } catch (err) {
-              if (taken.mode === "sandboxed") taken.finish();
-              throw err;
+            const shCfg = getShellConfig(shellPath) as { shell: string; args: string[]; commandTransport?: string };
+            const executable = shCfg.shell;
+            let args: string[];
+            let stdinText: string | undefined;
+            if (shCfg.commandTransport === "stdin") {
+              args = shCfg.args;
+              stdinText = resolvedCommand;
+            } else {
+              args = [...shCfg.args, resolvedCommand];
             }
+            if (ctx) bgUi?.setContext(ctx);
+            const job = await bgManager.start({
+              displayCommand: params.command,
+              executable,
+              args,
+              stdinText,
+              cwd: runCwd,
+              env: baseEnv,
+              timeoutSeconds: params.timeout,
+            });
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: `Started background job ${job.id}${job.pid ? ` (pid ${job.pid})` : ""}: ${params.command}\nUse ${BG_OUTPUT_TOOL_NAME} with job_id "${job.id}" to read output, ${BG_STOP_TOOL_NAME} to stop it, or ${BG_LIST_TOOL_NAME} to list jobs.`,
+                },
+              ],
+              details: {
+                jobId: job.id,
+                pid: job.pid,
+                command: params.command,
+                status: job.status,
+                background: true,
+              },
+              structuredContent: {
+                job_id: job.id,
+                pid: job.pid ?? 0,
+                status: job.status,
+                command: params.command,
+              },
+            } as never;
           }
-          if (taken.mode === "unsandboxed") {
-            return createBashToolDefinition(cwd, {
-              commandPrefix: s.shellCommandPrefix,
-              shellPath,
-            }).execute(id, params, signal, onUpdate, ctx);
-          }
-          // pi throws on abort, timeout and spawn errors, so the scratch dir and descendants are cleaned up in a finally.
-          try {
-            return await createBashToolDefinition(cwd, {
-              commandPrefix: s.shellCommandPrefix,
-              shellPath: taken.shell,
-              spawnHook: taken.hook,
-            }).execute(id, params, signal, onUpdate, ctx);
-          } finally {
-            taken.finish();
-          }
+          return createBashToolDefinition(cwd, {
+            commandPrefix: s.shellCommandPrefix,
+            shellPath,
+          }).execute(id, params, signal, onUpdate, ctx);
         },
       });
       pi.registerTool({

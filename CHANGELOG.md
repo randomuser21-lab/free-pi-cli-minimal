@@ -28,7 +28,7 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 - Dead `fetchExactLatestVersion` helper and stale test references.
 - Theme choice and `light.json`: the CLI always uses `dark.json`, and `/settings` has no Theme row.
 - `/undo` checkpoints and `/todos` task list tool/widget.
-- Loop-guard circuit breaker and its 40-turn/3-compaction "Continue?" prompts.
+- Shell sandbox module and its tests (dead code, never activated).
 - Dead remnants of earlier removals: `npm-cli`, obsolete path helpers, unused media/visual helpers, and unused `@freepi/shared` contracts (hive, changelog, plans, video, tweets, send-to-computer).
 
 ### Kept
@@ -36,6 +36,7 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 - Sign-in, consent, credentials, provider, model picker, ads, credit allowance and the `/usage` command.
 - `ask_user` choice tools.
 - Background shell (`/jobs`).
+- Loop-guard circuit breaker (40-turn / 3-compaction "Continue?" prompts, bypass and stop).
 - Startup version check; a version below the server minimum prints a short
   message and exits 1.
 
@@ -91,9 +92,8 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   the Gravity SDK pixel and headers intact.
 - Tooling/tests: Biome 2.6.11 lint+format (`bun run lint`, `bun run lint:fix`)
   with zero diagnostics; typecheck and lint run through Bun; test theme fixtures
-  no longer depend on `PI_PACKAGE_DIR`; the shell-sandbox unit tests use a
-  private tmpdir so `bun test --parallel` passes reliably; `npm-shrinkwrap.json`
-  mirrors the new dev dependency.
+  no longer depend on `PI_PACKAGE_DIR` and `bun test --parallel` passes reliably;
+  `npm-shrinkwrap.json` mirrors the new dev dependency.
 - Loop latency: the startup/`turn_end` `/me` meter refresh and the launch
   `/ads/next` ad are fired without blocking the TUI, set up, or `turn_end`; meter
   responses render in request order and are dropped after shutdown/session
