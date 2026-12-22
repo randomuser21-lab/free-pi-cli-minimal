@@ -72,6 +72,9 @@ SRC_MARKER="$SRC_DIR/.free-pi-cli-src"
 if [ -e "$SRC_DIR" ] || [ -L "$SRC_DIR" ]; then
   # Only ever update a source folder this installer created. An arbitrary existing folder is never removed or reset.
   [ -d "$SRC_DIR/.git" ] || die "refusing to use $SRC_DIR: it exists but is not a free-pi-cli git checkout (set FREEPI_SRC_DIR to another folder)"
+  if [ -n "$(git -C "$SRC_DIR" status --porcelain 2>/dev/null || true)" ]; then
+    die "refusing to reset $SRC_DIR: it has uncommitted changes (use the default SRC_DIR or commit/stash them)"
+  fi
   origin_url="$(git -C "$SRC_DIR" remote get-url origin 2>/dev/null || true)"
   if [ ! -f "$SRC_MARKER" ] && [ "$origin_url" != "$REPO_URL" ]; then
     die "refusing to reset $SRC_DIR: it was not installed by this script (no $SRC_MARKER) and its origin is $origin_url, not $REPO_URL"
@@ -102,7 +105,7 @@ esac
 # The default build uses Bun --aot (faster startup, lower CPU/RAM); set FREEPI_FAST=1
 # (or FREEPI_AOT=0) to force the fast --minify --splitting fallback build.
 # Bump CACHE_VERSION when the SDK patches or the cached runtime layout change.
-CACHE_VERSION=17
+CACHE_VERSION=18
 commit="$(git -C "$SRC_DIR" rev-parse --short=12 HEAD)"
 build_kind="aot"
 if [ "${FREEPI_FAST:-0}" = "1" ] || [ "${FREEPI_AOT:-1}" = "0" ]; then
@@ -131,45 +134,91 @@ cache_ok() {
 target="$dir/free-pi-cli"
 tmp="$dir/.free-pi-cli.$$.tmp"
 build_dir=""
+runtime_tmp=""
+runtime_old=""
+photon_tmp=""
 lock_dir=""
 lock_owned=0
+lock_token=""
+lock_heartbeat_pid=""
+install_committed=0
 source_tmp=""
+stop_lock_heartbeat() {
+  if [ -n "$lock_heartbeat_pid" ]; then
+    kill "$lock_heartbeat_pid" 2>/dev/null || true
+    wait "$lock_heartbeat_pid" 2>/dev/null || true
+    lock_heartbeat_pid=""
+  fi
+}
 cleanup() {
-  rm -f "$tmp"
+  stop_lock_heartbeat
+  rm -f "$tmp" "$photon_tmp"
   if [ -n "$build_dir" ]; then rm -rf "$build_dir"; fi
   if [ -n "$source_tmp" ]; then rm -rf "$source_tmp"; fi
-  if [ "$lock_owned" = "1" ] && [ -n "$lock_dir" ]; then rm -rf "$lock_dir"; fi
+  if [ -n "$runtime_tmp" ]; then rm -rf "$runtime_tmp"; fi
+  if [ -n "$runtime_old" ]; then
+    if [ "$install_committed" != "1" ] && [ -n "${runtime:-}" ]; then
+      rm -rf "$runtime"
+      mv "$runtime_old" "$runtime" 2>/dev/null || true
+    else
+      rm -rf "$runtime_old"
+    fi
+  fi
+  if [ "$lock_owned" = "1" ] && [ -n "$lock_dir" ] \
+    && [ "$(cat "$lock_dir/owner" 2>/dev/null || true)" = "$lock_token" ]; then
+    rm -rf "$lock_dir"
+  fi
 }
 trap cleanup EXIT
 
 release_cache_lock() {
-  if [ "$lock_owned" = "1" ] && [ -n "$lock_dir" ]; then rm -rf "$lock_dir"; fi
+  stop_lock_heartbeat
+  if [ "$lock_owned" = "1" ] && [ -n "$lock_dir" ] \
+    && [ "$(cat "$lock_dir/owner" 2>/dev/null || true)" = "$lock_token" ]; then
+    rm -rf "$lock_dir"
+  fi
   lock_owned=0
+  lock_token=""
 }
 
 acquire_cache_lock() {
-  local tries=0 owner
-  mkdir -p "$cache_root"
+  local tries=0 stale owner
+  mkdir -p "$cache_root" 2>/dev/null || die "cannot create build cache directory: $cache_root"
+  [ -w "$cache_root" ] || die "build cache directory is not writable: $cache_root"
   lock_dir="$cache_root/.lock-${commit}-${cache_tag}-v${CACHE_VERSION}"
   while ! mkdir "$lock_dir" 2>/dev/null; do
+    if [ ! -d "$lock_dir" ]; then
+      die "cannot create build cache lock in $cache_root"
+    fi
     owner="$(cat "$lock_dir/pid" 2>/dev/null || true)"
     if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
       rm -rf "$lock_dir"
       continue
     fi
-    if [ -z "$owner" ]; then
-      # Old lock without a pid: only consider it stale after two minutes.
-      if [ -n "$(find "$lock_dir" -maxdepth 0 -mmin +2 -print -quit 2>/dev/null || true)" ]; then
-        rm -rf "$lock_dir"
-        continue
-      fi
+    stale="$(find "$lock_dir" -maxdepth 0 -mmin +2 -print -quit 2>/dev/null || true)"
+    if [ -n "$stale" ]; then
+      rm -rf "$lock_dir"
+      continue
     fi
     tries=$((tries + 1))
     [ "$tries" -lt 600 ] || die "timed out waiting for the build cache lock: $lock_dir"
     sleep 1
   done
-  printf '%s\n' "$$" > "$lock_dir/pid" 2>/dev/null || true
   lock_owned=1
+  lock_token="$$-$(date +%s)-${RANDOM:-0}"
+  if ! printf '%s' "$lock_token" > "$lock_dir/owner" 2>/dev/null; then
+    rm -rf "$lock_dir"
+    lock_owned=0
+    die "cannot write build cache lock owner in $cache_root"
+  fi
+  printf '%s\n' "$$" > "$lock_dir/pid" 2>/dev/null || true
+  (
+    while [ -d "$lock_dir" ] && [ "$(cat "$lock_dir/owner" 2>/dev/null || true)" = "$lock_token" ]; do
+      touch "$lock_dir" 2>/dev/null || exit 0
+      sleep 15
+    done
+  ) >/dev/null 2>&1 &
+  lock_heartbeat_pid=$!
 }
 
 prune_build_cache() {
@@ -366,75 +415,92 @@ prepare_source_tools() {
 
 prepare_source_tools
 
+acquire_cache_lock
 if cache_ok; then
   echo "Using cached build ($commit, $build_kind)..."
   touch "$cache_dir" 2>/dev/null || true
 else
-  acquire_cache_lock
-  if cache_ok; then
-    echo "Using cached build ($commit, $build_kind)..."
-    touch "$cache_dir" 2>/dev/null || true
-    release_cache_lock
-  else
-    echo "Installing build dependencies..."
-    # node_modules persists inside the reusable SRC_DIR. Remove it so stale patched SDK files
-    # from an older revision cannot bypass the patch script's pristine baseline/state checks.
-    rm -rf "$SRC_DIR/node_modules"
-    (cd "$SRC_DIR" && bun install $install_flags >/dev/null)
+  echo "Installing build dependencies..."
+  # node_modules persists inside the reusable SRC_DIR. Remove it so stale patched SDK files
+  # from an older revision cannot bypass the patch script's pristine baseline/state checks.
+  rm -rf "$SRC_DIR/node_modules"
+  (cd "$SRC_DIR" && bun install $install_flags >/dev/null)
 
-    # All SDK patches live in one idempotent, pristine-baseline-verified script (theme, settings,
-    # highlight, Gravity, image-resize worker security fix, perf patches). Run from the cloned
-    # source so it matches this commit.
-    (cd "$SRC_DIR" && bun scripts/patch-sdk.ts "$SRC_DIR") || die "failed to patch pi SDK"
+  # All SDK patches live in one idempotent, pristine-baseline-verified script (theme, settings,
+  # highlight, Gravity, image-resize worker security fix, perf patches). Run from the cloned
+  # source so it matches this commit.
+  (cd "$SRC_DIR" && bun scripts/patch-sdk.ts "$SRC_DIR") || die "failed to patch pi SDK"
 
-    build_dir="$cache_root/.tmp-$$"
-    rm -rf "$build_dir"
-    mkdir -p "$build_dir/runtime/theme" "$build_dir/runtime/assets" "$build_dir/runtime/export-html"
-    echo "Building standalone binary ($build_kind)..."
-    if [ "$build_kind" = "aot" ]; then
-      # --aot compiles to machine code at build time and --minify keeps the final
-      # artifact compact; build time is secondary to runtime efficiency. Fall back
-      # to the --minify --splitting build only if AOT itself fails.
-      if ! (cd "$SRC_DIR" && bun build src/index.ts --compile --aot --minify $autoload_flags --outfile "$build_dir/free-pi-cli" >/dev/null); then
-        echo "install.sh: AOT build failed; falling back to the fast build." >&2
-        build_fast_binary "$build_dir/free-pi-cli" || die "build failed"
-      fi
-    else
+  build_dir="$cache_root/.tmp-$$"
+  rm -rf "$build_dir"
+  mkdir -p "$build_dir/runtime/theme" "$build_dir/runtime/assets" "$build_dir/runtime/export-html"
+  echo "Building standalone binary ($build_kind)..."
+  if [ "$build_kind" = "aot" ]; then
+    # --aot compiles to machine code at build time and --minify keeps the final
+    # artifact compact; build time is secondary to runtime efficiency. Fall back
+    # to the --minify --splitting build only if AOT itself fails.
+    if ! (cd "$SRC_DIR" && bun build src/index.ts --compile --aot --minify $autoload_flags --outfile "$build_dir/free-pi-cli" >/dev/null); then
+      echo "install.sh: AOT build failed; falling back to the fast build." >&2
       build_fast_binary "$build_dir/free-pi-cli" || die "build failed"
     fi
-
-    # Cache pi SDK runtime assets, lazy provider data, quickjs.wasm and the self-contained
-    # codemode worker with the binary; photon wasm stays next to the executable.
-    (cd "$SRC_DIR" && bun scripts/build-runtime.ts "$build_dir/runtime") || die "failed to prepare runtime assets"
-    if [ -n "$fff_source_lib" ]; then
-      cp "$fff_source_lib" "$build_dir/runtime/$(basename "$fff_source_lib")"
-    fi
-    cp "$SRC_DIR/node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm" "$build_dir/photon_rs_bg.wasm"
-    chmod 755 "$build_dir/free-pi-cli"
-    rm -rf "$cache_dir"
-    mkdir -p "$cache_root"
-    mv "$build_dir" "$cache_dir"
-    build_dir=""
-    release_cache_lock
+  else
+    build_fast_binary "$build_dir/free-pi-cli" || die "build failed"
   fi
+
+  # Cache pi SDK runtime assets, lazy provider data, quickjs.wasm and the self-contained
+  # codemode worker with the binary; photon wasm stays next to the executable.
+  (cd "$SRC_DIR" && bun scripts/build-runtime.ts "$build_dir/runtime") || die "failed to prepare runtime assets"
+  if [ -n "$fff_source_lib" ]; then
+    cp "$fff_source_lib" "$build_dir/runtime/$(basename "$fff_source_lib")"
+  fi
+  cp "$SRC_DIR/node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm" "$build_dir/photon_rs_bg.wasm"
+  chmod 755 "$build_dir/free-pi-cli"
+  cache_old="${cache_dir}.old.$$"
+  rm -rf "$cache_old"
+  if [ -e "$cache_dir" ]; then mv "$cache_dir" "$cache_old"; fi
+  if ! mv "$build_dir" "$cache_dir"; then
+    if [ -e "$cache_old" ]; then mv "$cache_old" "$cache_dir"; fi
+    die "failed to publish build cache"
+  fi
+  rm -rf "$cache_old"
+  build_dir=""
 fi
 
 runtime="${XDG_DATA_HOME:-$HOME/.local/share}/free-pi-cli/runtime"
-runtime_tmp="${runtime}.tmp.$$"
 mkdir -p "$(dirname "$runtime")"
+# Stage everything first; only swap the runtime, wasm and binary after the binary passes its startup check.
+runtime_tmp="${runtime}.new.$$"
+photon_tmp="$dir/.photon_rs_bg.wasm.$$.tmp"
 rm -rf "$runtime_tmp"
 cp -a "$cache_dir/runtime" "$runtime_tmp"
 if [ -n "$fff_source_lib" ]; then
   cp "$fff_source_lib" "$runtime_tmp/$(basename "$fff_source_lib")"
 fi
-cp "$cache_dir/photon_rs_bg.wasm" "$dir/photon_rs_bg.wasm"
+cp "$cache_dir/photon_rs_bg.wasm" "$photon_tmp"
 cp "$cache_dir/free-pi-cli" "$tmp"
 chmod 755 "$tmp"
 # Verify the staged binary starts before replacing an existing installation.
-"$tmp" --version >/dev/null 2>&1 || { rm -rf "$runtime_tmp"; die "installed binary failed its startup check"; }
-rm -rf "$runtime"
-mv "$runtime_tmp" "$runtime"
-mv -f "$tmp" "$target"
+"$tmp" --version >/dev/null 2>&1 || die "installed binary failed its startup check"
+runtime_old="${runtime}.old.$$"
+rm -rf "$runtime_old"
+if [ -e "$runtime" ]; then mv "$runtime" "$runtime_old"; fi
+if ! mv "$runtime_tmp" "$runtime"; then
+  if [ -e "$runtime_old" ]; then mv "$runtime_old" "$runtime"; fi
+  die "failed to publish runtime assets"
+fi
+runtime_tmp=""
+if ! mv -f "$photon_tmp" "$dir/photon_rs_bg.wasm"; then
+  die "failed to publish photon wasm"
+fi
+photon_tmp=""
+if ! mv -f "$tmp" "$target"; then
+  die "failed to replace $target"
+fi
+install_committed=1
+rm -rf "$runtime_old"
+runtime_old=""
+release_cache_lock
+trap - EXIT
 prune_build_cache
 
 # Preinstall fd and rg into the agent's tool dir. The pi SDK checks this dir first,

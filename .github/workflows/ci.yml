@@ -34,6 +34,13 @@ jobs:
 
       - run: bun run typecheck
 
-      - run: bun run test
+      - name: Install bubblewrap (Linux sandbox)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap
+
+      - name: Run tests
+        env:
+          FREEPI_SANDBOX_TESTS: require
+        run: bun run test
 
       - run: bun run build

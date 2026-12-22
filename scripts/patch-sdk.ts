@@ -23,7 +23,7 @@ export interface PatchSdkOptions {
   skipBaselineVerification?: boolean;
 }
 
-export const PATCH_REVISION = 16;
+export const PATCH_REVISION = 18;
 export const PATCH_STATE_FILE = ".free-pi-patch-state.json";
 export const PATCHED_PROVIDER_HELPER = "@earendil-works/pi-ai/dist/providers/free-pi-models.js";
 export const EXTRA_PATCHED_FILES = [
@@ -369,6 +369,51 @@ export function patchSdk(srcDir: string, options: PatchSdkOptions = {}): void {
     if (!after.includes(gravityMarker) || after.includes(needle))
       throw new Error("gravity index.js axios stub patch failed");
     writeIfChanged(gravityCjs, gravityCjsBefore, after);
+  }
+  // Harden Gravity's background persistence and fetch: private 0600 files in a 0700 dir and a
+  // 5 s timeout on its tracking POSTs (which otherwise hold sockets open indefinitely).
+  for (const [gravityPath, label] of [
+    [gravityMjs, "index.mjs"],
+    [gravityCjs, "index.js"],
+  ] as const) {
+    const before = read(gravityPath);
+    if (before.includes("freePiGravityHardening")) continue;
+    let after = before;
+    const mkdirNeedle = "    _fs.mkdirSync(dir, { recursive: true });";
+    const mkdirReplacement = [
+      "    // freePiGravityHardening: keep persisted Gravity identifiers private to this user.",
+      "    _fs.mkdirSync(dir, { recursive: true, mode: 0o700 });",
+      "    try { _fs.chmodSync(dir, 0o700); } catch { }",
+    ].join("\n");
+    const writeNeedle = '    _fs.writeFileSync(filePath, JSON.stringify(data), "utf-8");';
+    const writeReplacement = [
+      "    // freePiGravityHardening: 0600 for persisted visitor/session identifiers.",
+      '    _fs.writeFileSync(filePath, JSON.stringify(data), { encoding: "utf-8", mode: 0o600 });',
+      "    try { _fs.chmodSync(filePath, 0o600); } catch { }",
+    ].join("\n");
+    const postNeedle = [
+      "    await fetch(url, {",
+      '      method: "POST",',
+      '      headers: { "Content-Type": "application/json" },',
+      "      body: JSON.stringify(payload)",
+      "    });",
+    ].join("\n");
+    const postReplacement = [
+      "    await fetch(url, {",
+      '      method: "POST",',
+      '      headers: { "Content-Type": "application/json" },',
+      "      body: JSON.stringify(payload),",
+      "      signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(5000) : undefined",
+      "    });",
+    ].join("\n");
+    if (!after.includes(mkdirNeedle)) throw new Error(`gravity ${label} mkdir target not found`);
+    if (!after.includes(writeNeedle)) throw new Error(`gravity ${label} writeJSON target not found`);
+    if (!after.includes(postNeedle)) throw new Error(`gravity ${label} postJSON target not found`);
+    after = after.replace(mkdirNeedle, mkdirReplacement);
+    after = after.replace(writeNeedle, writeReplacement);
+    after = after.replace(postNeedle, postReplacement);
+    if (!after.includes("freePiGravityHardening")) throw new Error(`gravity ${label} hardening patch failed`);
+    writeIfChanged(gravityPath, before, after);
   }
 
   // Security: the SDK tries new Worker("./src/utils/image-resize-worker.ts") under Bun.
@@ -751,6 +796,7 @@ export function patchSdk(srcDir: string, options: PatchSdkOptions = {}): void {
 
   patchLazyProviderCatalogs(modules);
   patchRuntimeAssetPaths(piDist);
+  patchMcpHardening(piDist);
   patchLazySessionLoading(piDist);
   patchTruncateDefaults(piDist);
   patchSessionSelectorDeletion(piDist);
@@ -1549,6 +1595,12 @@ export function patchEditDiffFast(piDist: string): void {
     "                occurrences++;",
     "                at += Math.max(1, edit.oldText.length);",
     "            }",
+    "            // Exact search is only an optimization: normalizeForFuzzyMatch can still make this match",
+    "            // ambiguous, so fall back to the fuzzy count whenever it could rewrite a character.",
+    "            if (occurrences === 1 && (/[^\\x00-\\x7F]/.test(normalizedContent) || /[ \\t](?:\\n|$)/.test(normalizedContent))) {",
+    "                freePiEnsureFuzzy();",
+    "                occurrences = countOccurrences(fuzzyNormalizedContent, fuzzyOldTexts[i]);",
+    "            }",
     "        }",
     "        if (occurrences > 1) {",
     "            throw getDuplicateError(path, i, normalizedEdits.length, occurrences);",
@@ -1656,7 +1708,7 @@ export function patchEditDiffFast(piDist: string): void {
     "        return out;",
     '    let end = text.endsWith("\\n") ? text.length - 1 : text.length;',
     "    while (out.length < limit && end >= 0) {",
-    '        const start = end === 0 ? -1 : text.lastIndexOf("\\n", end - 1);',
+    '        const start = end === 0 ? -1 : text.lastIndexOf("\\n", end - 1);', (fix: harden runtime packaging, install locks and lockfile checks)
     "        out.push(text.slice(start + 1, end));",
     "        if (start === -1)",
     "            break;",
@@ -2509,6 +2561,143 @@ function patchLazyProviderCatalogs(modules: string): void {
   }
 }
 
+function patchMcpHardening(piDist: string): void {
+  const mcpConfigPath = requireFile(join(piDist, "extensions", "mcp", "config.js"), "mcp config.js");
+  {
+    const before = read(mcpConfigPath);
+    let after = before;
+    if (!after.includes("freePiMcpAtomic")) {
+      after = after.replace(
+        'import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";',
+        'import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";',
+      );
+      const oldEdit = [
+        "function editMcpServers(path, edit) {",
+        '    const text = existsSync(path) ? readFileSync(path, "utf8") : undefined;',
+        "    const parsed = text === undefined ? {} : JSON.parse(text);",
+        "    if (!isRecord(parsed) || (parsed.mcpServers !== undefined && !isRecord(parsed.mcpServers))) {",
+        '        throw new Error(`${path}: expected an object with an "mcpServers" object`);',
+        "    }",
+        "    const servers = isRecord(parsed.mcpServers) ? parsed.mcpServers : undefined;",
+        "    if (!edit(servers, parsed))",
+        "        return;",
+        '    const indent = (text && /^([ \\t]+)\\S/m.exec(text)?.[1]) || "  ";',
+        "    mkdirSync(dirname(path), { recursive: true });",
+        "    writeFileSync(path, `${JSON.stringify(parsed, null, indent)}\\n`);",
+        "}",
+      ].join("\n");
+      const newEdit = [
+        "// freePiMcpAtomic: lock + atomic 0600 write for mcp.json (it holds headers/secrets).",
+        "function editMcpServers(path, edit) {",
+        "    const lockPath = `${path}.lock`;",
+        "    let lockFd;",
+        "    for (let attempt = 0; attempt < 100 && lockFd === undefined; attempt++) {",
+        "        try {",
+        "            mkdirSync(dirname(path), { recursive: true, mode: 0o700 });",
+        '            lockFd = openSync(lockPath, "wx", 0o600);',
+        "        }",
+        "        catch (error) {",
+        '            if (error?.code !== "EEXIST")',
+        "                throw error;",
+        "            try {",
+        "                if (Date.now() - statSync(lockPath).mtimeMs > 10000)",
+        "                    unlinkSync(lockPath);",
+        "            }",
+        "            catch { }",
+        "            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);",
+        "        }",
+        "    }",
+        "    if (lockFd === undefined)",
+        "        throw new Error(`${path}: timed out waiting for the MCP config lock`);",
+        "    try {",
+        '        const text = existsSync(path) ? readFileSync(path, "utf8") : undefined;',
+        "        let parsed;",
+        "        try {",
+        "            parsed = text === undefined ? {} : JSON.parse(text);",
+        "        }",
+        "        catch (error) {",
+        "            throw new Error(`${path}: invalid JSON (${error instanceof Error ? error.message : String(error)}). Fix or remove the file, then retry.`);",
+        "        }",
+        "        if (!isRecord(parsed) || (parsed.mcpServers !== undefined && !isRecord(parsed.mcpServers))) {",
+        '            throw new Error(`${path}: expected an object with an "mcpServers" object`);',
+        "        }",
+        "        const servers = isRecord(parsed.mcpServers) ? parsed.mcpServers : undefined;",
+        "        if (!edit(servers, parsed))",
+        "            return;",
+        '        const indent = (text && /^([ \\t]+)\\S/m.exec(text)?.[1]) || "  ";',
+        "        const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;",
+        "        try {",
+        "            writeFileSync(tmp, `${JSON.stringify(parsed, null, indent)}\\n`, { mode: 0o600 });",
+        "            chmodSync(tmp, 0o600);",
+        "            renameSync(tmp, path);",
+        "            chmodSync(path, 0o600);",
+        "        }",
+        "        finally {",
+        "            try { unlinkSync(tmp); } catch { }",
+        "        }",
+        "    }",
+        "    finally {",
+        "        try { closeSync(lockFd); } catch { }",
+        "        try { unlinkSync(lockPath); } catch { }",
+        "    }",
+        "}",
+      ].join("\n");
+      if (!after.includes(oldEdit)) throw new Error("mcp config.js editMcpServers target not found");
+      after = after.replace(oldEdit, newEdit);
+      if (!after.includes("freePiMcpAtomic") || !after.includes("chmodSync"))
+        throw new Error("mcp config.js atomic write patch failed");
+      writeIfChanged(mcpConfigPath, before, after);
+    }
+  }
+
+  const mcpCliPath = requireFile(join(piDist, "extensions", "mcp", "cli.js"), "mcp cli.js");
+  {
+    const before = read(mcpCliPath);
+    let after = before;
+    if (!after.includes("freePiMcpHelp")) {
+      const target =
+        '    if (command === undefined || command === "help" || args.includes("--help") || args.includes("-h")) {';
+      const replacement = [
+        "    // freePiMcpHelp: only treat help as the command/first arg, never a server arg after `--` or an option value.",
+        '    if (command === undefined || command === "help" || command === "--help" || command === "-h") {',
+      ].join("\n");
+      if (!after.includes(target)) throw new Error("mcp cli.js help target not found");
+      after = after.replace(target, replacement);
+      writeIfChanged(mcpCliPath, before, after);
+    }
+  }
+
+  const mcpServersPath = requireFile(join(piDist, "core", "mcp-servers.js"), "mcp-servers.js");
+  {
+    const before = read(mcpServersPath);
+    let after = before;
+    if (!after.includes("freePiNoCimd")) {
+      const target = [
+        '    if (value.clientRegistration !== undefined && value.clientRegistration !== "dcr") {',
+        '        if (value.clientRegistration !== "cimd")',
+        '            return \'oauth.clientRegistration must be "dcr" or "cimd"\';',
+        "        if (value.clientId !== undefined || value.clientName !== undefined) {",
+        "            return 'oauth.clientRegistration \"cimd\" cannot be combined with oauth.clientId or oauth.clientName';",
+        "        }",
+        '        const callback = typeof value.callbackUrl === "string" ? new URL(value.callbackUrl) : undefined;',
+        '        if (callback && (callback.hostname === "[::1]" || callback.pathname !== "/callback")) {',
+        "            return 'oauth.clientRegistration \"cimd\" requires oauth.callbackUrl on localhost or 127.0.0.1 with path /callback';",
+        "        }",
+        "    }",
+      ].join("\n");
+      const replacement = [
+        '    if (value.clientRegistration !== undefined && value.clientRegistration !== "dcr") {',
+        "        // freePiNoCimd: never delegate OAuth client metadata to pi.dev; use dynamic registration instead.",
+        '        return \'oauth.clientRegistration "cimd" is not supported by free-pi-cli; use "dcr" or omit it\';',
+        "    }",
+      ].join("\n");
+      if (!after.includes(target)) throw new Error("mcp-servers.js cimd target not found");
+      after = after.replace(target, replacement);
+      writeIfChanged(mcpServersPath, before, after);
+    }
+  }
+}
+
 function patchRuntimeAssetPaths(piDist: string): void {
   const configPath = requireFile(join(piDist, "config.js"), "config.js");
   {
@@ -2560,6 +2749,7 @@ function patchRuntimeAssetPaths(piDist: string): void {
           '            freePiCodemodeWorkerDataUrl ??= new URL(`data:text/javascript;base64,${readFileSync(candidate).toString("base64")}`);',
           "            return freePiCodemodeWorkerDataUrl;",
           "        }",
+          "        throw new Error(`free-pi-cli: runtime asset codemode-worker.js missing under PI_PACKAGE_DIR=${freePiDir}; reinstall free-pi-cli`);",
           "    }",
           '    const runtime = isBunBinary ? "bun-binary" : isBundledNode ? "bundled-node" : "unbundled";',
         ].join("\n"),

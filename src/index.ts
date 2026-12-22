@@ -55,7 +55,9 @@ if (argv.length === 1 && ["--version", "-v", "--help", "-h", "help"].includes(ar
 // Guard passed: verify externalized SDK + openai entrypoints before loading ./main,
 // so partial/corrupted installs fail with actionable reinstall guidance instead of
 // an opaque ERR_MODULE_NOT_FOUND stack trace (#2770, #2240, #1957).
-const { verifySdkInstall, formatBrokenInstallError, missingModuleDetail } = await import("./install-check");
+const { verifySdkInstall, formatBrokenInstallError, missingModuleDetail, findMissingRuntimeAssets } = await import(
+  "./install-check"
+);
 // A compiled single-file binary carries every module; there is no node_modules to verify.
 const compiledBinary = import.meta.url.includes("/$bunfs/");
 // The npm build bundles the pi SDK and ships its runtime assets under dist/sdk-runtime.
@@ -68,7 +70,13 @@ if (compiledBinary && !process.env.PI_PACKAGE_DIR) {
 } else if (bundledNode && !process.env.PI_PACKAGE_DIR) {
   process.env.PI_PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), "sdk-runtime");
 }
-if (!compiledBinary && !bundledNode) {
+if (compiledBinary || bundledNode) {
+  const runtimeProblem = findMissingRuntimeAssets(process.env.PI_PACKAGE_DIR);
+  if (runtimeProblem) {
+    console.error(formatBrokenInstallError(runtimeProblem));
+    process.exit(1);
+  }
+} else {
   const installErr = verifySdkInstall();
   if (installErr) {
     console.error(installErr);

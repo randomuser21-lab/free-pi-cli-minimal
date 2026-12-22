@@ -83,7 +83,9 @@ export async function brandMcpSignIn(): Promise<void> {
     const orig = proto.oauthSettings;
     proto.oauthSettings = function () {
       const s = orig.call(this);
-      return s.clientRegistration === "cimd" ? s : { ...s, clientName: s.clientName ?? "Freepi" };
+      // cimd points at pi.dev-hosted client metadata; use dynamic client registration under Freepi's name instead.
+      const next = s.clientRegistration === "cimd" ? { ...s, clientRegistration: "dcr" } : s;
+      return { ...next, clientName: next.clientName ?? "Freepi" };
     };
     proto.branded = true;
   } catch {
@@ -106,20 +108,28 @@ export function brandMcpLine(line: string): string {
 
 /** Runs the command and returns its exit code. Never throws. */
 export async function runFreePiMcp(args: string[], deps: McpCommandDeps): Promise<number> {
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  const jsonOutput = args.includes("--json");
+  const render = (line: string) => (jsonOutput ? line : brandMcpLine(line));
   try {
-    await brandMcpSignIn();
-    const run = await (deps.loadRunner ?? loadPiRunner)();
-    // pi's default OAuth store and log read the agent dir through this env var.
+    // pi's default OAuth store and log read the agent dir through this env var; set it before loading any pi module.
     process.env.PI_CODING_AGENT_DIR = deps.agentDir;
+    const command = args[0];
+    const isHelp = command === undefined || command === "help" || command === "--help" || command === "-h";
+    if (!isHelp) await brandMcpSignIn();
+    const run = await (deps.loadRunner ?? loadPiRunner)();
     return await run(args, {
       cwd: deps.cwd,
       agentDir: deps.agentDir,
-      log: (line) => deps.log(brandMcpLine(line)),
-      error: (line) => deps.error(brandMcpLine(line)),
+      log: (line) => deps.log(render(line)),
+      error: (line) => deps.error(render(line)),
     });
   } catch (err) {
     const msg = (err instanceof Error ? err.message : String(err)).split("\n    at ")[0];
     deps.error(msg === MCP_UNAVAILABLE ? msg : `free-pi-cli mcp failed: ${msg}`);
     return 1;
+  } finally {
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
   }
 }

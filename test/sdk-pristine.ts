@@ -56,6 +56,9 @@ const PI_CODING_FILES = [
   "dist/config.js",
   "dist/utils/photon.js",
   "dist/core/model-runtime.js",
+  "dist/extensions/mcp/config.js",
+  "dist/extensions/mcp/cli.js",
+  "dist/core/mcp-servers.js",
 ];
 
 const PI_AI_FILES = [
@@ -131,10 +134,22 @@ async function loadPristineTarball(pkg: PristineSdkPackage): Promise<Uint8Array>
     }
   }
   const url = `https://registry.npmjs.org/${pkg.name}/-/${fileName}`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`failed to download pristine ${label}: HTTP ${response.status} (${url})`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  verifyTarballIntegrity(bytes, pkg.integrity, label);
+  let lastError: unknown;
+  let bytes: Uint8Array | undefined;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      if (!response.ok) throw new Error(`failed to download pristine ${label}: HTTP ${response.status} (${url})`);
+      const downloaded = new Uint8Array(await response.arrayBuffer());
+      verifyTarballIntegrity(downloaded, pkg.integrity, label);
+      bytes = downloaded;
+      break;
+    } catch (error) {
+      lastError = error;
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 500 * attempt));
+    }
+  }
+  if (!bytes) throw lastError;
   mkdirSync(TARBALL_CACHE_DIR, { recursive: true });
   const temporaryPath = `${cachedPath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   writeFileSync(temporaryPath, bytes);

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -32,9 +32,14 @@ describe("codemode runtime packaging", () => {
     if (!existsSync(quickJsSource)) throw new Error(`quickjs.wasm missing at ${quickJsSource}`);
     copyFileSync(quickJsSource, wasmPath);
 
+    const workerSource = readFileSync(workerPath, "utf8");
+    expect(workerSource).not.toMatch(/import\.meta|(?:from|import)\s+["']\.{1,2}\//);
+    const workerDataUrl = new URL(
+      `data:text/javascript;base64,${Buffer.from(workerSource, "utf8").toString("base64")}`,
+    );
     const sandbox = new CodemodeSandbox({
       wasm: loadQuickJSWasm(wasmPath),
-      workerUrl: workerPath,
+      workerUrl: workerDataUrl,
     });
     try {
       const result = await sandbox.execute("text(40 + 2); return 'ok';");
@@ -70,5 +75,24 @@ describe("codemode runtime packaging", () => {
     expect(loaded.wasm).toBe(join(runtimeDir, "quickjs.wasm"));
     expect(loaded.worker.startsWith("data:text/javascript;base64,")).toBe(true);
     expect(Buffer.from(loaded.worker.split(",")[1]!, "base64").toString("utf8")).toBe("// worker\n");
+  });
+
+  test("patched SDK config throws an explicit error when the runtime worker is missing", async () => {
+    const runtimeDir = tempDir("freepi-codemode-config-missing-");
+    writeFileSync(join(runtimeDir, "quickjs.wasm"), "wasm");
+    const piEntry = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
+    const configUrl = pathToFileURL(join(dirname(piEntry), "config.js")).href;
+    const scriptPath = join(runtimeDir, "check.mjs");
+    writeFileSync(
+      scriptPath,
+      `const config = await import(${JSON.stringify(configUrl)});\nconsole.log(String(config.getCodemodeWorkerSpecifier()));\n`,
+    );
+    const proc = Bun.spawnSync([process.execPath, scriptPath], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, PI_PACKAGE_DIR: runtimeDir },
+    });
+    expect(proc.exitCode).not.toBe(0);
+    expect(proc.stderr.toString()).toContain("runtime asset codemode-worker.js missing");
   });
 });

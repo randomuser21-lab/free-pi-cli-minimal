@@ -16,17 +16,29 @@
 // The public mirror adds a development overlay for npm ci. It runs the
 // structural, tarball and install-plan checks without a monorepo bun.lock.
 import { describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import {
   type BunLock,
   type BunLockPackage,
   closureLockProblems,
   compatFields,
   edgesOf,
+  installedManifestIndex,
   isPlainRegularFile,
   npmPath,
+  parseBunLock,
   runtimeClosure,
   unresolvedLockEdges,
 } from "./shrinkwrap-graph";
@@ -37,9 +49,17 @@ const SW_PATH = join(PKG_DIR, "npm-shrinkwrap.json");
 // public mirror the test sits at the repo root, so the same relative path
 // lands outside the checkout — gate on the monorepo-only sibling workspace so
 // a stray file at that path can never trigger the comparison.
-const REPO_ROOT = join(PKG_DIR, "..", "..");
-const BUN_LOCK = join(REPO_ROOT, "bun.lock");
-const IN_MONOREPO = existsSync(BUN_LOCK) && existsSync(join(PKG_DIR, "..", "shared", "package.json"));
+const MONOREPO_ROOT = join(PKG_DIR, "..", "..");
+const MONOREPO_BUN_LOCK = join(MONOREPO_ROOT, "bun.lock");
+// Upstream monorepo layout: packages/cli with a sibling packages/shared workspace.
+const IN_MONOREPO = existsSync(MONOREPO_BUN_LOCK) && existsSync(join(PKG_DIR, "..", "shared", "package.json"));
+// This fork is a standalone package at the repo root with its own bun.lock.
+// Public mirrors ship neither package.json workspace nor bun.lock at the parent.
+const ROOT_BUN_LOCK = join(PKG_DIR, "bun.lock");
+const HAS_REVIEWED_LOCK = IN_MONOREPO || existsSync(ROOT_BUN_LOCK);
+const REPO_ROOT = IN_MONOREPO ? MONOREPO_ROOT : PKG_DIR;
+const BUN_LOCK = IN_MONOREPO ? MONOREPO_BUN_LOCK : ROOT_BUN_LOCK;
+const WORKSPACE_KEY = IN_MONOREPO ? relative(REPO_ROOT, PKG_DIR).split(sep).join("/") : "";
 
 const pkg = JSON.parse(readFileSync(join(PKG_DIR, "package.json"), "utf8")) as {
   name: string;
@@ -104,6 +124,44 @@ describe("npm-shrinkwrap.json", () => {
     const files = packed[0]?.files ?? [];
     expect(files.some((f) => f.path === "npm-shrinkwrap.json")).toBe(true);
   }, 60_000);
+
+  test("generator refuses a dangling shrinkwrap output symlink before generating", () => {
+    if (!IN_MONOREPO) return;
+    const dir = mkdtempSync(join(tmpdir(), "sw-generator-"));
+    try {
+      const fixturePkg = join(dir, "packages", "cli");
+      mkdirSync(join(fixturePkg, "scripts"), { recursive: true });
+      mkdirSync(join(fixturePkg, "test"));
+      const script = join(fixturePkg, "scripts", "gen-shrinkwrap.ts");
+      copyFileSync(join(PKG_DIR, "scripts", "gen-shrinkwrap.ts"), script);
+      copyFileSync(join(PKG_DIR, "test", "shrinkwrap-graph.ts"), join(fixturePkg, "test", "shrinkwrap-graph.ts"));
+      const destination = join(fixturePkg, "npm-shrinkwrap.json");
+      const absent = join(dir, "absent.json");
+      symlinkSync(absent, destination);
+      const run = Bun.spawnSync([process.execPath, script]);
+      expect(run.exitCode).toBe(1);
+      expect(run.stderr.toString()).toMatch(/refusing to write .*npm-shrinkwrap\.json/);
+      expect(lstatSync(destination).isSymbolicLink()).toBe(true);
+      expect(existsSync(absent)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    // Measured ~20 ms locally; the generator already refuses before any slow step. The only cost is a cold `bun` child
+    // start, which on the macos-latest runner intermittently exceeded the default 5 s (spawnSync blocks, so bun reports
+    // "timed out after 5000ms" afterwards). Same reason for the npm ci test below (~240 ms locally).
+  }, 30_000);
+
+  test("root entry mirrors the package's locked dependencies exactly", () => {
+    const sw = readSw();
+    expect(sw.name).toBe(pkg.name);
+    expect(sw.version).toBe(pkg.version);
+    expect(sw.lockfileVersion).toBe(3);
+    const root = sw.packages[""];
+    expect(root).toBeDefined();
+    expect(root!.dependencies).toEqual(pkg.dependencies);
+    if (pkg.engines) expect(root!.engines).toEqual(pkg.engines);
+    expect(root!.devDependencies).toEqual(IN_MONOREPO ? undefined : pkg.devDependencies);
+  });
 
   test("npm ci accepts the public manifest and lock without a registry or populated cache", () => {
     const stage = mkdtempSync(join(tmpdir(), "sw-npm-ci-"));
@@ -176,6 +234,83 @@ describe("npm-shrinkwrap.json", () => {
     const { missing, unsatisfied } = unresolvedLockEdges(sw.packages, Bun.semver.satisfies);
     expect(missing).toEqual([]);
     expect(unsatisfied).toEqual([]);
+  });
+
+  test("bun.lock workspace spec matches package.json (the exact spec roots resolve against)", () => {
+    if (!HAS_REVIEWED_LOCK) {
+      console.log("bun.lock not present (public mirror): workspace-spec check skipped");
+      return;
+    }
+    const lock = parseBunLock(readFileSync(BUN_LOCK, "utf8"));
+    // The specs bun recorded for this workspace are what root resolution is
+    // checked against; drift here means bun.lock predates a package.json
+    // edit and the generated lock would describe a different graph.
+    expect(lock.workspaces[WORKSPACE_KEY]?.dependencies).toEqual(pkg.dependencies);
+  });
+
+  test("matches the reviewed bun.lock runtime graph (version, resolved, integrity)", () => {
+    if (!HAS_REVIEWED_LOCK) {
+      console.log("bun.lock not present (public mirror): structural checks only");
+      return;
+    }
+    const sw = readSw();
+    const lock = parseBunLock(readFileSync(BUN_LOCK, "utf8"));
+    const closure = runtimeClosure(lock, pkg.dependencies, Bun.semver.satisfies, WORKSPACE_KEY);
+    // The standalone fork lock also pins the dev overlay shipped in its shrinkwrap.
+    const devRoots = sw.packages[""]?.devDependencies ?? {};
+    if (!IN_MONOREPO && Object.keys(devRoots).length > 0) {
+      const devClosure = runtimeClosure(lock, devRoots, Bun.semver.satisfies, WORKSPACE_KEY);
+      for (const [key, entry] of devClosure) closure.set(key, entry);
+    }
+    expect(closureLockProblems(closure, sw.packages)).toEqual([]);
+  });
+
+  test("CLI workspace resolution prefers a local pin over a matching hoisted pin in bun.lock", () => {
+    if (!HAS_REVIEWED_LOCK || WORKSPACE_KEY === "") return;
+    const lock = parseBunLock(readFileSync(BUN_LOCK, "utf8"));
+    const name = "@gravity-ai/api";
+    const workspaceName = lock.workspaces[WORKSPACE_KEY]!.name;
+    const hoisted = lock.packages[name]!;
+    const local = { ...hoisted };
+    lock.packages[`${workspaceName}/${name}`] = local;
+
+    const closure = runtimeClosure(lock, pkg.dependencies, Bun.semver.satisfies, WORKSPACE_KEY);
+    expect(closure.get(name)).toBe(local);
+    expect(closureLockProblems(closure, readSw().packages)).toEqual([]);
+  });
+
+  test("carries the reviewed runtime compatibility metadata (engines, install scripts)", () => {
+    if (!HAS_REVIEWED_LOCK) {
+      console.log("bun.lock not present (public mirror): metadata comparison skipped");
+      return;
+    }
+    const manifests = installedManifestIndex(REPO_ROOT, WORKSPACE_KEY);
+    if (manifests.size === 0) {
+      console.log("node_modules not installed: manifest comparison skipped");
+      return;
+    }
+    const sw = readSw();
+    const lock = parseBunLock(readFileSync(BUN_LOCK, "utf8"));
+    const closure = runtimeClosure(lock, pkg.dependencies, Bun.semver.satisfies, WORKSPACE_KEY);
+    const devRoots = sw.packages[""]?.devDependencies ?? {};
+    if (!IN_MONOREPO && Object.keys(devRoots).length > 0) {
+      const devClosure = runtimeClosure(lock, devRoots, Bun.semver.satisfies, WORKSPACE_KEY);
+      for (const [key, entry] of devClosure) closure.set(key, entry);
+    }
+    const bad: string[] = [];
+    for (const [key, entry] of closure) {
+      const path = npmPath(key);
+      const locked = sw.packages[path];
+      if (!locked) continue; // missing entries are the graph test's job
+      const expected = compatFields(entry, manifests);
+      for (const f of ["os", "cpu", "bin", "engines", "hasInstallScript"] as const) {
+        const have = (locked as Record<string, unknown>)[f];
+        if (!Bun.deepEquals(have, expected[f])) {
+          bad.push(`${path}: ${f} ${JSON.stringify(have)} != reviewed ${JSON.stringify(expected[f])}`);
+        }
+      }
+    }
+    expect(bad).toEqual([]);
   });
 });
 

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   findBrokenSdkEntry,
+  findMissingRuntimeAssets,
   formatBrokenInstallError,
   missingModuleDetail,
   verifySdkInstall,
@@ -153,6 +154,16 @@ describe("SDK & openai install integrity preflight (#2770, #2240, #1957)", () =>
 
     rmSync(join(root, "node_modules/@earendil-works/pi-coding-agent/dist/index.js"));
     expect(findBrokenSdkEntry({ entryDir })).toBe("missing @earendil-works/pi-coding-agent/dist/index.js");
+  });
+
+  test("detects missing runtime assets shipped under PI_PACKAGE_DIR", () => {
+    const dir = tempDir("freepi-runtime-assets-");
+    expect(findMissingRuntimeAssets(dir)).toContain("missing runtime asset quickjs.wasm");
+    writeFileSync(join(dir, "quickjs.wasm"), "wasm");
+    expect(findMissingRuntimeAssets(dir)).toContain("missing runtime asset codemode-worker.js");
+    writeFileSync(join(dir, "codemode-worker.js"), "// worker");
+    expect(findMissingRuntimeAssets(dir)).toBeNull();
+    expect(findMissingRuntimeAssets(undefined)).toContain("missing PI_PACKAGE_DIR");
   });
 
   test("missingModuleDetail parses Node ERR_MODULE_NOT_FOUND errors cleanly", () => {

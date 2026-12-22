@@ -1,7 +1,17 @@
 // Shared runtime asset preparer for the compiled installer and the bundled Node dist.
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { SKILL_HELPERS } from "../src/skill-helper-files";
 
 function logsText(logs: readonly unknown[]): string {
@@ -30,8 +40,14 @@ export async function buildCodemodeWorker(root: string, outfile: string): Promis
       minify: true,
     });
     if (!result.success) throw new Error(`codemode worker build failed:\n${logsText(result.logs)}`);
-    const output = result.outputs.find((item) => item.path.endsWith(".js"));
-    if (!output) throw new Error("codemode worker build produced no JS output");
+    if (result.outputs.length !== 1)
+      throw new Error(`codemode worker build must emit exactly one JS chunk, got ${result.outputs.length}`);
+    const output = result.outputs[0]!;
+    if (basename(output.path) !== "worker.js")
+      throw new Error(`codemode worker build emitted unexpected output ${basename(output.path)}`);
+    const source = readFileSync(output.path, "utf8");
+    if (/import\.meta|(?:from|import)\s+["']\.{1,2}\//.test(source))
+      throw new Error("codemode worker bundle is not self-contained (import.meta or relative import)");
     mkdirSync(dirname(outfile), { recursive: true });
     copyFileSync(output.path, outfile);
   } finally {

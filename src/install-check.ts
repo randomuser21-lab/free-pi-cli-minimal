@@ -133,6 +133,22 @@ export function formatBrokenInstallError(detail: string): string {
 }
 
 /**
+ * Verifies runtime assets shipped next to PI_PACKAGE_DIR (used by both compiled binaries and the
+ * bundled Node dist). Missing pieces otherwise fail only at the first codemode script.
+ */
+export function findMissingRuntimeAssets(
+  packageDir: string | undefined,
+  deps: Pick<InstallCheckDeps, "exists"> = {},
+): string | null {
+  if (!packageDir) return "missing PI_PACKAGE_DIR for runtime assets";
+  const exists = deps.exists ?? existsSync;
+  for (const name of ["quickjs.wasm", "codemode-worker.js"]) {
+    if (!exists(join(packageDir, name))) return `missing runtime asset ${name} under ${packageDir}`;
+  }
+  return null;
+}
+
+/**
  * Verifies externalized SDK & openai entrypoints. Returns a formatted recovery
  * message if broken, or `null` if everything required is present on disk.
  */
