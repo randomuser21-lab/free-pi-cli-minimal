@@ -1,15 +1,55 @@
 // Build-time patches for the pi SDK used by the compiled free-pi-cli installer.
 // Kept in one idempotent script so install.sh, tests and future Node bundles apply the
-// same patches. Bump CACHE_VERSION in install.sh whenever a patch changes.
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+// same patches. Bump PATCH_REVISION and CACHE_VERSION in install.sh whenever a patch changes.
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+interface SdkBaseline {
+  sdkVersions: Record<string, string>;
+  pristineFiles: Record<string, string>;
+}
+
+interface PatchState {
+  revision: number;
+  sdkVersions: Record<string, string>;
+  files: Record<string, string>;
+}
+
+export interface PatchSdkOptions {
+  /** Test-only escape hatch to exercise individual anchor checks without the pristine hash gate. */
+  skipBaselineVerification?: boolean;
+}
+
+export const PATCH_REVISION = 12;
+export const PATCH_STATE_FILE = ".free-pi-patch-state.json";
+export const PATCHED_PROVIDER_HELPER = "@earendil-works/pi-ai/dist/providers/free-pi-models.js";
+
+const baseline = JSON.parse(
+  readFileSync(fileURLToPath(new URL("./sdk-baseline.json", import.meta.url)), "utf8"),
+) as SdkBaseline;
+export const EXPECTED_SDK_VERSIONS = baseline.sdkVersions;
+const REINSTALL_HINT =
+  "remove node_modules and reinstall dependencies (rm -rf node_modules && bun install --frozen-lockfile " +
+  '--backend=copyfile; if an older hardlinked install poisoned the Bun cache, run "bun pm cache rm" first)';
 
 function read(path: string): string {
   return readFileSync(path, "utf8");
 }
 
 function writeIfChanged(path: string, before: string, after: string): void {
-  if (after !== before) writeFileSync(path, after);
+  if (after === before) return;
+  // Write through a fresh inode instead of mutating the existing file in place: Bun's default
+  // hardlink backend shares node_modules files with its cache, and in-place writes would poison
+  // the cached pristine SDK for later installs.
+  const temporaryPath = `${path}.freepi-${process.pid}-${Math.random().toString(36).slice(2)}.tmp`;
+  try {
+    writeFileSync(temporaryPath, after);
+    renameSync(temporaryPath, path);
+  } finally {
+    rmSync(temporaryPath, { force: true });
+  }
 }
 
 function requireFile(path: string, label: string): string {
@@ -17,9 +57,133 @@ function requireFile(path: string, label: string): string {
   return path;
 }
 
+function sha256(value: string | Uint8Array): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function modulePath(modules: string, relativePath: string): string {
+  return join(modules, ...relativePath.split("/"));
+}
+
+function verifySdkVersions(modules: string): Record<string, string> {
+  const versions: Record<string, string> = {};
+  for (const [name, expected] of Object.entries(baseline.sdkVersions)) {
+    const packageJsonPath = join(modules, ...name.split("/"), "package.json");
+    if (!existsSync(packageJsonPath))
+      throw new Error(`SDK package metadata not found: ${packageJsonPath} (expected ${name}@${expected})`);
+    const parsed = JSON.parse(read(packageJsonPath)) as { version?: string };
+    if (parsed.version !== expected) {
+      throw new Error(
+        `SDK version mismatch for ${name}: expected ${expected}, found ${parsed.version ?? "unknown"}. ` +
+          "Revalidate the SDK patches in scripts/patch-sdk.ts, then update scripts/sdk-baseline.json, PATCH_REVISION and CACHE_VERSION.",
+      );
+    }
+    versions[name] = parsed.version;
+  }
+  return versions;
+}
+
+function verifyPristineSdk(modules: string): void {
+  const mismatches: string[] = [];
+  for (const [relativePath, expected] of Object.entries(baseline.pristineFiles)) {
+    const path = modulePath(modules, relativePath);
+    if (!existsSync(path)) {
+      mismatches.push(`${relativePath} (missing)`);
+      continue;
+    }
+    if (sha256(readFileSync(path)) !== expected) mismatches.push(relativePath);
+  }
+  if (mismatches.length > 0) {
+    const listed = mismatches.slice(0, 5).join(", ");
+    const more = mismatches.length > 5 ? `, +${mismatches.length - 5} more` : "";
+    throw new Error(
+      `SDK files do not match the pristine ${Object.values(baseline.sdkVersions)[0]} baseline ` +
+        `(${mismatches.length} changed: ${listed}${more}). node_modules may be patched by an older free-pi ` +
+        `revision or modified; ${REINSTALL_HINT}. If the SDK was intentionally updated, revalidate ` +
+        "scripts/patch-sdk.ts and regenerate scripts/sdk-baseline.json.",
+    );
+  }
+}
+
+function patchedFilePaths(): string[] {
+  return [...Object.keys(baseline.pristineFiles), PATCHED_PROVIDER_HELPER].sort();
+}
+
+function collectPatchedHashes(modules: string): Record<string, string> {
+  const hashes: Record<string, string> = {};
+  for (const relativePath of patchedFilePaths()) {
+    const path = modulePath(modules, relativePath);
+    if (!existsSync(path)) throw new Error(`patched SDK file missing: ${relativePath}`);
+    hashes[relativePath] = sha256(readFileSync(path));
+  }
+  return hashes;
+}
+
+function verifyPatchedState(modules: string, versions: Record<string, string>): boolean {
+  const statePath = join(modules, PATCH_STATE_FILE);
+  if (!existsSync(statePath)) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(read(statePath));
+  } catch {
+    throw new Error(`invalid free-pi SDK patch state: ${statePath}; ${REINSTALL_HINT}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`invalid free-pi SDK patch state: ${statePath}; ${REINSTALL_HINT}`);
+  }
+  const state = parsed as PatchState;
+  if (!state.files || typeof state.files !== "object" || Array.isArray(state.files)) {
+    throw new Error(`invalid free-pi SDK patch state files map: ${statePath}; ${REINSTALL_HINT}`);
+  }
+  if (state.revision !== PATCH_REVISION) {
+    throw new Error(
+      `stale free-pi SDK patch state (revision ${state.revision}, current ${PATCH_REVISION}); ${REINSTALL_HINT}`,
+    );
+  }
+  for (const [name, version] of Object.entries(versions)) {
+    if (state.sdkVersions?.[name] !== version) {
+      throw new Error(
+        `free-pi SDK patch state versions are stale (${name}: ${state.sdkVersions?.[name] ?? "missing"} != ${version}); ` +
+          REINSTALL_HINT,
+      );
+    }
+  }
+  const expectedPaths = patchedFilePaths();
+  const statePaths = Object.keys(state.files).sort();
+  if (JSON.stringify(statePaths) !== JSON.stringify(expectedPaths)) {
+    throw new Error(
+      `free-pi SDK patch state file list is out of date (${statePaths.length} recorded, ${expectedPaths.length} expected); ` +
+        REINSTALL_HINT,
+    );
+  }
+  const actual = collectPatchedHashes(modules);
+  for (const relativePath of expectedPaths) {
+    if (state.files[relativePath] !== actual[relativePath]) {
+      throw new Error(`patched SDK file ${relativePath} was modified after patching; ${REINSTALL_HINT}`);
+    }
+  }
+  return true;
+}
+
+function writePatchState(modules: string, versions: Record<string, string>): void {
+  const statePath = join(modules, PATCH_STATE_FILE);
+  const state: PatchState = {
+    revision: PATCH_REVISION,
+    sdkVersions: versions,
+    files: collectPatchedHashes(modules),
+  };
+  const before = existsSync(statePath) ? read(statePath) : "";
+  writeIfChanged(statePath, before, `${JSON.stringify(state, null, 2)}\n`);
+}
+
 /** Applies every SDK patch under `<srcDir>/node_modules`. Idempotent. */
-export function patchSdk(srcDir: string): void {
+export function patchSdk(srcDir: string, options: PatchSdkOptions = {}): void {
   const modules = join(srcDir, "node_modules");
+  const sdkVersions = verifySdkVersions(modules);
+  if (!options.skipBaselineVerification) {
+    if (verifyPatchedState(modules, sdkVersions)) return;
+    verifyPristineSdk(modules);
+  }
   const piDist = join(modules, "@earendil-works", "pi-coding-agent", "dist");
   const interactiveDist = join(piDist, "modes", "interactive");
 
@@ -27,35 +191,52 @@ export function patchSdk(srcDir: string): void {
   // built-in so only dark.json is needed and listed.
   const themePath = requireFile(join(interactiveDist, "theme", "theme.js"), "theme.js");
   const themeBefore = read(themePath);
-  const themeAfter = themeBefore
-    .split("\n")
-    .filter(
-      (line) =>
-        !line.includes('const lightPath = path.join(themesDir, "light.json");') &&
-        !line.includes('light: JSON.parse(stripBom(fs.readFileSync(lightPath, "utf-8"))),'),
-    )
-    .join("\n");
-  writeIfChanged(themePath, themeBefore, themeAfter);
+  const themeMarker = "freePiDarkThemeOnly";
+  if (!themeBefore.includes(themeMarker)) {
+    const lightPathLine = 'const lightPath = path.join(themesDir, "light.json");';
+    const lightEntryNeedle = 'light: JSON.parse(stripBom(fs.readFileSync(lightPath, "utf-8"))),';
+    if (!themeBefore.includes(lightPathLine) || !themeBefore.includes(lightEntryNeedle))
+      throw new Error("theme.js dark-only theme target not found");
+    const themeAfter = `// ${themeMarker}: dark theme only (light.json removed).\n${themeBefore
+      .split("\n")
+      .filter((line) => !line.includes(lightPathLine) && !line.includes(lightEntryNeedle))
+      .join("\n")}`;
+    if (themeAfter.includes(lightPathLine) || !themeAfter.includes(themeMarker))
+      throw new Error("theme.js dark-only theme patch failed");
+    writeIfChanged(themePath, themeBefore, themeAfter);
+  }
 
   // Remove the Theme row from the /settings menu (theme switching is disabled).
   const selectorPath = requireFile(join(interactiveDist, "components", "settings-selector.js"), "settings-selector.js");
   const selectorBefore = read(selectorPath);
-  const selectorAfter = selectorBefore.replace(/\n\s*\{\s*id: "theme",[\s\S]*?new ThemeSubmenu\([^\n]*\),\s*\},/, "");
-  if (selectorAfter.includes('id: "theme"')) throw new Error("failed to remove the theme setting");
-  writeIfChanged(selectorPath, selectorBefore, selectorAfter);
+  const selectorMarker = "freePiThemeSettingRemoved";
+  if (!selectorBefore.includes(selectorMarker)) {
+    const selectorTarget = /\n\s*\{\s*id: "theme",[\s\S]*?new ThemeSubmenu\([^\n]*\),\s*\},/;
+    if (!selectorTarget.test(selectorBefore)) throw new Error("settings-selector.js theme setting target not found");
+    const selectorRemoved = selectorBefore.replace(selectorTarget, "");
+    if (selectorRemoved.includes('id: "theme"')) throw new Error("failed to remove the theme setting");
+    const selectorAfter = `// ${selectorMarker}\n${selectorRemoved}`;
+    if (!selectorAfter.includes(selectorMarker)) throw new Error("settings-selector.js theme setting patch failed");
+    writeIfChanged(selectorPath, selectorBefore, selectorAfter);
+  }
 
   // Remove the built-in /import, /share and /bug commands from the SDK autocomplete list.
   const slashCommandsPath = requireFile(join(piDist, "core", "slash-commands.js"), "slash-commands.js");
   const slashCommandsBefore = read(slashCommandsPath);
-  let slashCommandsAfter = slashCommandsBefore;
-  for (const name of ["import", "share", "bug"]) {
-    const entry = new RegExp(`\\n\\s*\\{ name: "${name}",[^\\n]*\\},`);
-    if (entry.test(slashCommandsAfter)) slashCommandsAfter = slashCommandsAfter.replace(entry, "");
+  const slashCommandsMarker = "freePiSlashCommandsTrimmed";
+  if (!slashCommandsBefore.includes(slashCommandsMarker)) {
+    let slashCommandsAfter = slashCommandsBefore;
+    for (const name of ["import", "share", "bug"]) {
+      const entry = new RegExp(`\\n\\s*\\{ name: "${name}",[^\\n]*\\},`);
+      if (!entry.test(slashCommandsAfter)) throw new Error(`slash-commands.js ${name} entry target not found`);
+      slashCommandsAfter = slashCommandsAfter.replace(entry, "");
+    }
+    if (/name: "(?:import|share|bug)"/.test(slashCommandsAfter)) {
+      throw new Error("failed to remove built-in slash commands");
+    }
+    const slashCommandsPatched = `// ${slashCommandsMarker}\n${slashCommandsAfter}`;
+    writeIfChanged(slashCommandsPath, slashCommandsBefore, slashCommandsPatched);
   }
-  if (/name: "(?:import|share|bug)"/.test(slashCommandsAfter)) {
-    throw new Error("failed to remove built-in slash commands");
-  }
-  writeIfChanged(slashCommandsPath, slashCommandsBefore, slashCommandsAfter);
 
   // The SDK eagerly imports all highlight.js languages in the background after the first
   // render (~180 ms CPU and ~10 MB RSS under Bun). The 21 common languages are already
@@ -63,102 +244,119 @@ export function patchSdk(srcDir: string): void {
   // Also remove the /import, /share and /bug dispatch branches, implementations, imports and the /bug crash hint.
   const interactivePath = requireFile(join(interactiveDist, "interactive-mode.js"), "interactive-mode.js");
   const interactiveBefore = read(interactivePath);
-  let interactiveAfter = interactiveBefore.replace(
-    /\n\s*void loadAllHighlightLanguages\(\)\.then\(\(\) => \{[\s\S]*?\}\);/,
-    "\n        // loadAllHighlightLanguages disabled in free-pi-cli minimal build",
-  );
-  const removedCommandBranches = [
-    /\n            if \(text === "\/import" \|\| text\.startsWith\("\/import "\)\) \{\n                await this\.handleImportCommand\(text\);\n                this\.editor\.setText\(""\);\n                return;\n            \}/,
-    /\n            if \(text === "\/share"\) \{\n                await this\.handleShareCommand\(\);\n                this\.editor\.setText\(""\);\n                return;\n            \}/,
-    /\n            if \(text === "\/bug" \|\| text\.startsWith\("\/bug "\)\) \{\n                const hint = text\.slice\("\/bug"\.length\)\.trim\(\);\n                this\.editor\.setText\(""\);\n                await this\.handleBugCommand\(hint \? hint : undefined\);\n                return;\n            \}/,
-  ];
-  for (const branch of removedCommandBranches) {
-    if (branch.test(interactiveAfter)) interactiveAfter = interactiveAfter.replace(branch, "");
+  const interactiveMarker = "freePiHighlightAllDisabled";
+  if (!interactiveBefore.includes(interactiveMarker)) {
+    const highlightPattern = /\n\s*void loadAllHighlightLanguages\(\)\.then\(\(\) => \{[\s\S]*?\}\);/;
+    if (!highlightPattern.test(interactiveBefore))
+      throw new Error("interactive-mode.js highlight language target not found");
+    let interactiveAfter = interactiveBefore.replace(
+      highlightPattern,
+      `\n        // ${interactiveMarker}: loadAllHighlightLanguages disabled in free-pi-cli minimal build`,
+    );
+    if (!interactiveAfter.includes(interactiveMarker) || /void loadAllHighlightLanguages\(\)/.test(interactiveAfter))
+      throw new Error("interactive-mode.js highlight language patch failed");
+    const removedCommandBranches = [
+      /\n            if \(text === "\/import" \|\| text\.startsWith\("\/import "\)\) \{\n                await this\.handleImportCommand\(text\);\n                this\.editor\.setText\(""\);\n                return;\n            \}/,
+      /\n            if \(text === "\/share"\) \{\n                await this\.handleShareCommand\(\);\n                this\.editor\.setText\(""\);\n                return;\n            \}/,
+      /\n            if \(text === "\/bug" \|\| text\.startsWith\("\/bug "\)\) \{\n                const hint = text\.slice\("\/bug"\.length\)\.trim\(\);\n                this\.editor\.setText\(""\);\n                await this\.handleBugCommand\(hint \? hint : undefined\);\n                return;\n            \}/,
+    ];
+    for (const branch of removedCommandBranches) {
+      if (branch.test(interactiveAfter)) interactiveAfter = interactiveAfter.replace(branch, "");
+    }
+    if (/text === "\/(?:import|share|bug)"/.test(interactiveAfter)) {
+      throw new Error("failed to remove built-in slash command dispatch");
+    }
+    for (const importLine of [
+      'import { reportBug } from "./bug-report.js";\n',
+      'import { shareSession } from "./session-share.js";\n',
+      'import { SessionImportFileNotFoundError } from "../../core/agent-session-runtime.js";\n',
+    ]) {
+      interactiveAfter = interactiveAfter.replace(importLine, "");
+    }
+    const removeMethod = (text: string, start: string, end: string): string => {
+      const a = text.indexOf(start);
+      if (a < 0) return text;
+      const b = text.indexOf(end, a + start.length);
+      if (b < 0) throw new Error(`failed to remove SDK method ${start.trim()}`);
+      return text.slice(0, a) + text.slice(b);
+    };
+    interactiveAfter = removeMethod(
+      interactiveAfter,
+      "    async handleImportCommand(text) {",
+      "    async handleShareCommand() {",
+    );
+    interactiveAfter = removeMethod(
+      interactiveAfter,
+      "    async handleShareCommand() {",
+      "    async handleBugCommand(hint) {",
+    );
+    interactiveAfter = removeMethod(
+      interactiveAfter,
+      "    async handleBugCommand(hint) {",
+      "    async handleCopyCommand(",
+    );
+    if (
+      interactiveAfter.includes("handleImportCommand") ||
+      interactiveAfter.includes("handleShareCommand") ||
+      interactiveAfter.includes("handleBugCommand") ||
+      interactiveAfter.includes("./bug-report.js") ||
+      interactiveAfter.includes("./session-share.js") ||
+      interactiveAfter.includes("SessionImportFileNotFoundError")
+    ) {
+      throw new Error("failed to remove built-in slash command implementations");
+    }
+    interactiveAfter = interactiveAfter.replace(
+      /    crashReportInstructions\(\) \{\n        const resume = this\.session\.sessionFile \? `run \\`\$\{APP_NAME\} -r\\` to resume the session, then` : "start pi and";\n        return `To report this crash: \$\{resume\} run \/bug\. The crash details are attached automatically\.`;\n    \}/,
+      '    crashReportInstructions() {\n        return "Crash details were recorded locally.";\n    }',
+    );
+    interactiveAfter = interactiveAfter.replace(
+      /    suggestBugReport\(\) \{\n        if \(this\.bugReportHintShown\)\n            return;\n        this\.bugReportHintShown = true;\n        this\.chatContainer\.addChild\(new ThemedText\(\(\) => theme\.fg\("muted", `If this looks like a \$\{APP_NAME\} bug, \/bug sends a report to the developers\.`\), this\.outputPad, 0\)\);\n        this\.ui\.requestRender\(\);\n    \}/,
+      "    suggestBugReport() {\n        return;\n    }",
+    );
+    interactiveAfter = interactiveAfter.replace(
+      /            this\.showWarning\(`\$\{APP_NAME\} crashed on \$\{when\} \(\$\{crash\.message\}\)\. Run \/bug to report it; the crash details are attached automatically\.`\);/,
+      "            this.showWarning(`${APP_NAME} crashed on ${when} (${crash.message}). The crash details were recorded locally.`);",
+    );
+    if (
+      interactiveAfter.includes("run /bug") ||
+      interactiveAfter.includes("Run /bug") ||
+      interactiveAfter.includes("If this looks like a ${APP_NAME} bug, /bug")
+    ) {
+      throw new Error("failed to remove /bug hints");
+    }
+    writeIfChanged(interactivePath, interactiveBefore, interactiveAfter);
   }
-  if (/text === "\/(?:import|share|bug)"/.test(interactiveAfter)) {
-    throw new Error("failed to remove built-in slash command dispatch");
-  }
-  for (const importLine of [
-    'import { reportBug } from "./bug-report.js";\n',
-    'import { shareSession } from "./session-share.js";\n',
-    'import { SessionImportFileNotFoundError } from "../../core/agent-session-runtime.js";\n',
-  ]) {
-    interactiveAfter = interactiveAfter.replace(importLine, "");
-  }
-  const removeMethod = (text: string, start: string, end: string): string => {
-    const a = text.indexOf(start);
-    if (a < 0) return text;
-    const b = text.indexOf(end, a + start.length);
-    if (b < 0) throw new Error(`failed to remove SDK method ${start.trim()}`);
-    return text.slice(0, a) + text.slice(b);
-  };
-  interactiveAfter = removeMethod(
-    interactiveAfter,
-    "    async handleImportCommand(text) {",
-    "    async handleShareCommand() {",
-  );
-  interactiveAfter = removeMethod(
-    interactiveAfter,
-    "    async handleShareCommand() {",
-    "    async handleBugCommand(hint) {",
-  );
-  interactiveAfter = removeMethod(
-    interactiveAfter,
-    "    async handleBugCommand(hint) {",
-    "    async handleCopyCommand(",
-  );
-  if (
-    interactiveAfter.includes("handleImportCommand") ||
-    interactiveAfter.includes("handleShareCommand") ||
-    interactiveAfter.includes("handleBugCommand") ||
-    interactiveAfter.includes("./bug-report.js") ||
-    interactiveAfter.includes("./session-share.js") ||
-    interactiveAfter.includes("SessionImportFileNotFoundError")
-  ) {
-    throw new Error("failed to remove built-in slash command implementations");
-  }
-  interactiveAfter = interactiveAfter.replace(
-    /    crashReportInstructions\(\) \{\n        const resume = this\.session\.sessionFile \? `run \\`\$\{APP_NAME\} -r\\` to resume the session, then` : "start pi and";\n        return `To report this crash: \$\{resume\} run \/bug\. The crash details are attached automatically\.`;\n    \}/,
-    '    crashReportInstructions() {\n        return "Crash details were recorded locally.";\n    }',
-  );
-  interactiveAfter = interactiveAfter.replace(
-    /    suggestBugReport\(\) \{\n        if \(this\.bugReportHintShown\)\n            return;\n        this\.bugReportHintShown = true;\n        this\.chatContainer\.addChild\(new ThemedText\(\(\) => theme\.fg\("muted", `If this looks like a \$\{APP_NAME\} bug, \/bug sends a report to the developers\.`\), this\.outputPad, 0\)\);\n        this\.ui\.requestRender\(\);\n    \}/,
-    "    suggestBugReport() {\n        return;\n    }",
-  );
-  interactiveAfter = interactiveAfter.replace(
-    /            this\.showWarning\(`\$\{APP_NAME\} crashed on \$\{when\} \(\$\{crash\.message\}\)\. Run \/bug to report it; the crash details are attached automatically\.`\);/,
-    "            this.showWarning(`${APP_NAME} crashed on ${when} (${crash.message}). The crash details were recorded locally.`);",
-  );
-  if (
-    interactiveAfter.includes("run /bug") ||
-    interactiveAfter.includes("Run /bug") ||
-    interactiveAfter.includes("If this looks like a ${APP_NAME} bug, /bug")
-  ) {
-    throw new Error("failed to remove /bug hints");
-  }
-  writeIfChanged(interactivePath, interactiveBefore, interactiveAfter);
 
   // Gravity's pixel SDK imports axios at module load only for its unused GravityClient ad API;
   // the terminal pixel itself uses fetch. Stubbing that import removes ~90 ms and the axios
   // module graph from every compiled startup while keeping the Gravity SDK pixel intact.
   const gravityDist = join(modules, "@gravity-ai", "api", "dist");
+  const gravityMarker = "freePiGravityAxiosStub";
   const gravityStub =
+    `// ${gravityMarker}\n` +
     'const axios = { create() { throw new Error("GravityClient is not used by free-pi-cli"); }, isAxiosError() { return false; } };';
-  const gravityMjs = join(gravityDist, "index.mjs");
-  if (existsSync(gravityMjs)) {
-    const before = read(gravityMjs);
-    const after = before.replace('import axios from "axios";', gravityStub);
-    writeIfChanged(gravityMjs, before, after);
+  const gravityMjs = requireFile(join(gravityDist, "index.mjs"), "gravity index.mjs");
+  const gravityMjsBefore = read(gravityMjs);
+  if (!gravityMjsBefore.includes(gravityMarker)) {
+    const needle = 'import axios from "axios";';
+    if (!gravityMjsBefore.includes(needle)) throw new Error("gravity index.mjs axios import target not found");
+    const after = gravityMjsBefore.replace(needle, gravityStub);
+    if (!after.includes(gravityMarker) || after.includes(needle))
+      throw new Error("gravity index.mjs axios stub patch failed");
+    writeIfChanged(gravityMjs, gravityMjsBefore, after);
   }
-  const gravityCjs = join(gravityDist, "index.js");
-  if (existsSync(gravityCjs)) {
-    const before = read(gravityCjs);
+  const gravityCjs = requireFile(join(gravityDist, "index.js"), "gravity index.js");
+  const gravityCjsBefore = read(gravityCjs);
+  if (!gravityCjsBefore.includes(gravityMarker)) {
     const needle = 'var import_axios = __toESM(require("axios"));';
-    const after = before.replace(
+    if (!gravityCjsBefore.includes(needle)) throw new Error("gravity index.js axios import target not found");
+    const after = gravityCjsBefore.replace(
       needle,
-      'var import_axios = { default: { create() { throw new Error("GravityClient is not used by free-pi-cli"); }, isAxiosError() { return false; } } };',
+      `// ${gravityMarker}\nvar import_axios = { default: { create() { throw new Error("GravityClient is not used by free-pi-cli"); }, isAxiosError() { return false; } } };`,
     );
-    writeIfChanged(gravityCjs, before, after);
+    if (!after.includes(gravityMarker) || after.includes(needle))
+      throw new Error("gravity index.js axios stub patch failed");
+    writeIfChanged(gravityCjs, gravityCjsBefore, after);
   }
 
   // Security: the SDK tries new Worker("./src/utils/image-resize-worker.ts") under Bun.
@@ -182,6 +380,7 @@ export function patchSdk(srcDir: string): void {
   } else if (!imageResizeBefore.includes(disabledMarker)) {
     throw new Error("image-resize worker patch target not found");
   }
+  if (!imageResizeAfter.includes(disabledMarker)) throw new Error("image-resize worker patch failed");
   writeIfChanged(imageResizePath, imageResizeBefore, imageResizeAfter);
 
   // Streaming tool-call arguments: the SDK reparses the whole partial JSON on every delta,
@@ -493,6 +692,8 @@ export function patchSdk(srcDir: string): void {
       "        }",
     ].join("\n");
     sessionManagerAfter = sessionManagerAfter.replace(decodeBlock, byteBlock);
+    if (!sessionManagerAfter.includes("freePiLineByLine"))
+      throw new Error("session-manager.js line-by-line patch failed");
     writeIfChanged(sessionManagerPath, sessionManagerBefore, sessionManagerAfter);
   }
 
@@ -500,11 +701,11 @@ export function patchSdk(srcDir: string): void {
   patchRuntimeAssetPaths(piDist);
   patchLazySessionLoading(piDist);
   patchTruncateDefaults(piDist);
+  if (!options.skipBaselineVerification) writePatchState(modules, sdkVersions);
 }
 
 function patchLazySessionLoading(piDist: string): void {
-  const sessionManagerPath = join(piDist, "core", "session-manager.js");
-  if (!existsSync(sessionManagerPath)) return;
+  const sessionManagerPath = requireFile(join(piDist, "core", "session-manager.js"), "session-manager.js");
   const before = read(sessionManagerPath);
   if (before.includes("freePiLazyLoad")) return;
   const startMarker = "/** Exported for testing */\nexport function loadEntriesFromFile(filePath) {";
@@ -1041,21 +1242,21 @@ async function freePiOpenSessionManagerAsync(path, sessionDir, cwdOverride, opti
 
   // /resume switches the live TUI session through this runtime method: await the cooperative open
   // so the TUI keeps rendering while a large transcript loads.
-  const runtimePath = join(piDist, "core", "agent-session-runtime.js");
-  if (existsSync(runtimePath)) {
-    const runtimeBefore = read(runtimePath);
-    if (!runtimeBefore.includes("freePiOpenAsync")) {
-      const target =
-        "        const sessionManager = SessionManager.open(sessionPath, undefined, options?.cwdOverride);";
-      if (runtimeBefore.includes(target)) {
-        const replacement = [
-          '        const sessionManager = typeof SessionManager.freePiOpenAsync === "function"',
-          "            ? await SessionManager.freePiOpenAsync(sessionPath, undefined, options?.cwdOverride)",
-          "            : SessionManager.open(sessionPath, undefined, options?.cwdOverride);",
-        ].join("\n");
-        writeIfChanged(runtimePath, runtimeBefore, runtimeBefore.replace(target, replacement));
-      }
-    }
+  const runtimePath = requireFile(join(piDist, "core", "agent-session-runtime.js"), "agent-session-runtime.js");
+  const runtimeBefore = read(runtimePath);
+  if (!runtimeBefore.includes("freePiOpenAsync")) {
+    const target = "        const sessionManager = SessionManager.open(sessionPath, undefined, options?.cwdOverride);";
+    if (!runtimeBefore.includes(target))
+      throw new Error("agent-session-runtime.js SessionManager.open target not found");
+    const replacement = [
+      '        const sessionManager = typeof SessionManager.freePiOpenAsync === "function"',
+      "            ? await SessionManager.freePiOpenAsync(sessionPath, undefined, options?.cwdOverride)",
+      "            : SessionManager.open(sessionPath, undefined, options?.cwdOverride);",
+    ].join("\n");
+    const runtimeAfter = runtimeBefore.replace(target, replacement);
+    if (!runtimeAfter.includes("freePiOpenAsync"))
+      throw new Error("agent-session-runtime.js freePiOpenAsync patch failed");
+    writeIfChanged(runtimePath, runtimeBefore, runtimeAfter);
   }
 }
 
@@ -1673,8 +1874,7 @@ function patchStreamingRead(piDist: string): void {
 }
 
 function patchTruncateDefaults(piDist: string): void {
-  const truncatePath = join(piDist, "core", "tools", "truncate.js");
-  if (!existsSync(truncatePath)) return;
+  const truncatePath = requireFile(join(piDist, "core", "tools", "truncate.js"), "truncate.js");
   const before = read(truncatePath);
   let after = before;
   if (!after.includes("freePiDefaultMaxBytes")) {
@@ -1684,6 +1884,7 @@ function patchTruncateDefaults(piDist: string): void {
       needle,
       "export const DEFAULT_MAX_BYTES = 24 * 1024; // freePiDefaultMaxBytes: 24KB default tool output cap",
     );
+    if (!after.includes("freePiDefaultMaxBytes")) throw new Error("truncate.js DEFAULT_MAX_BYTES patch failed");
     writeIfChanged(truncatePath, before, after);
   }
 }
@@ -1691,7 +1892,7 @@ function patchTruncateDefaults(piDist: string): void {
 function patchLazyProviderCatalogs(modules: string): void {
   const piAiDist = join(modules, "@earendil-works", "pi-ai", "dist");
   const providersDir = join(piAiDist, "providers");
-  if (!existsSync(providersDir)) return;
+  if (!existsSync(providersDir)) throw new Error(`providers directory not found: ${providersDir}`);
 
   const helperPath = join(providersDir, "free-pi-models.js");
   const helperSource = [
@@ -1723,7 +1924,19 @@ function patchLazyProviderCatalogs(modules: string): void {
     if (!name.endsWith(".js") || name.endsWith(".models.js") || name === "free-pi-models.js") continue;
     const filePath = join(providersDir, name);
     const before = read(filePath);
-    if (!before.includes("Object.values(") || before.includes("free-pi-models.js")) continue;
+    const isBaselineTarget =
+      name !== "all.js" && Boolean(baseline.pristineFiles[`@earendil-works/pi-ai/dist/providers/${name}`]);
+    if (before.includes("free-pi-models.js")) {
+      if (isBaselineTarget && !before.includes("freePiLazyModels"))
+        throw new Error(`${name}: model catalog lazy patch marker missing`);
+      continue;
+    }
+    if (!isBaselineTarget) continue;
+    const matchedCatalog =
+      before.includes("...Object.values(") ||
+      before.includes("Object.values(RADIUS_MODELS)") ||
+      /Object\.values\([A-Z0-9_]+_MODELS\)/.test(before);
+    if (!matchedCatalog) throw new Error(`${name}: model catalog Object.values target not found`);
     let after = before;
     after = after.replace(/models:\s*\[((?:\s*\.\.\.Object\.values\([^)]+\),?\s*)+)\]/g, (_match, inner: string) => {
       const names = [...inner.matchAll(/\.\.\.Object\.values\(([^)]+)\)/g)].map((m) => m[1]);
@@ -1737,30 +1950,31 @@ function patchLazyProviderCatalogs(modules: string): void {
     if (/Object\.values\([A-Z0-9_]+_MODELS\)/.test(after)) {
       throw new Error(`${name}: unconverted model catalog expression`);
     }
-    if (!after.includes("freePiLazyModels")) continue;
+    if (!after.includes("freePiLazyModels")) throw new Error(`${name}: model catalog lazy rewrite failed`);
     after = `import { freePiLazyModels } from "./free-pi-models.js";\n${after}`;
     writeIfChanged(filePath, before, after);
   }
 
   // createProvider resolves lazy model maps only when currentModels() is called.
-  const modelsPath = join(piAiDist, "models.js");
-  if (existsSync(modelsPath)) {
+  const modelsPath = requireFile(join(piAiDist, "models.js"), "models.js");
+  {
     const before = read(modelsPath);
     let after = before;
     if (!after.includes("freePiResolveModels")) {
+      const createProviderNeedle = "export function createProvider(input) {";
+      const mergedNeedle = "        const merged = [...baselineModels];";
+      if (!after.includes(createProviderNeedle)) throw new Error("models.js createProvider target not found");
+      if (!after.includes(mergedNeedle)) throw new Error("models.js merged baselineModels target not found");
       after = after.replace(
-        "export function createProvider(input) {",
+        createProviderNeedle,
         [
           "function freePiResolveModels(models) {",
           '    return typeof models?.freePiResolve === "function" ? models.freePiResolve() : models;',
           "}",
-          "export function createProvider(input) {",
+          createProviderNeedle,
         ].join("\n"),
       );
-      after = after.replace(
-        "        const merged = [...baselineModels];",
-        "        const merged = [...freePiResolveModels(baselineModels)];",
-      );
+      after = after.replace(mergedNeedle, "        const merged = [...freePiResolveModels(baselineModels)];");
       after = after.replace(
         /    return provider;\n}\n(\/\*\*\n \* Runtime-checked narrowing)/,
         [
@@ -1772,8 +1986,13 @@ function patchLazyProviderCatalogs(modules: string): void {
           "$1",
         ].join("\n"),
       );
-      if (!after.includes("provider.__freePiLazy = true"))
-        throw new Error("models.js createProvider marker target not found");
+      if (
+        !after.includes("function freePiResolveModels(models)") ||
+        !after.includes("freePiResolveModels(baselineModels)") ||
+        !after.includes("provider.__freePiLazy = true")
+      ) {
+        throw new Error("models.js createProvider patch failed");
+      }
       writeIfChanged(modelsPath, before, after);
     }
   }
@@ -1852,13 +2071,17 @@ function patchLazyProviderCatalogs(modules: string): void {
       /export const (\w+) = (flatten\w+)\(("[^"]+"), values\);/g,
       "export const $1 = freePiLazyCatalog(() => $2($3, freePiLoadValues()));",
     );
-    if (!after.includes("freePiLazyCatalog")) throw new Error(`${name}: lazy catalog rewrite failed`);
+    if (
+      !after.includes("freePiLazyCatalog") ||
+      !/export const \w+ = freePiLazyCatalog\(\(\) => flatten\w+\(/.test(after)
+    )
+      throw new Error(`${name}: lazy catalog rewrite failed`);
     writeIfChanged(filePath, before, after);
   }
 
   // image-models.js used to iterate every provider catalog at module load. Build its map lazily.
-  const imageModelsPath = join(piAiDist, "image-models.js");
-  if (existsSync(imageModelsPath)) {
+  const imageModelsPath = requireFile(join(piAiDist, "image-models.js"), "image-models.js");
+  {
     const before = read(imageModelsPath);
     let after = before;
     if (!after.includes("freePiEnsureImageModels")) {
@@ -1907,14 +2130,21 @@ function patchLazyProviderCatalogs(modules: string): void {
           "const models = imageModelsByProvider.get(provider);",
           "const models = freePiEnsureImageModels().get(provider);",
         );
+      if (
+        (after.match(/freePiEnsureImageModels/g) ?? []).length < 4 ||
+        after.includes("imageModelsByProvider.get(") ||
+        after.includes("Array.from(imageModelsByProvider.keys())")
+      ) {
+        throw new Error("image-models.js lazy initialization patch failed");
+      }
       writeIfChanged(imageModelsPath, before, after);
     }
   }
 
   // Mark built-in providers (including radiusProvider) lazy and make ModelRuntime snapshots skip
   // catalogs of unconfigured built-ins; /login still sees every provider's auth metadata.
-  const allPath = join(providersDir, "all.js");
-  if (existsSync(allPath)) {
+  const allPath = requireFile(join(providersDir, "all.js"), "providers/all.js");
+  {
     const before = read(allPath);
     let after = before;
     if (!after.includes("provider.__freePiLazy = true")) {
@@ -1933,12 +2163,16 @@ function patchLazyProviderCatalogs(modules: string): void {
           "}",
         ].join("\n"),
       );
+      if (!after.includes("provider.__freePiLazy = true")) throw new Error("all.js builtinProviders patch failed");
       writeIfChanged(allPath, before, after);
     }
   }
 
-  const modelRuntimePath = join(modules, "@earendil-works", "pi-coding-agent", "dist", "core", "model-runtime.js");
-  if (existsSync(modelRuntimePath)) {
+  const modelRuntimePath = requireFile(
+    join(modules, "@earendil-works", "pi-coding-agent", "dist", "core", "model-runtime.js"),
+    "model-runtime.js",
+  );
+  {
     const before = read(modelRuntimePath);
     let after = before;
     if (!after.includes("freePiSnapshotModels")) {
@@ -1984,8 +2218,8 @@ function patchLazyProviderCatalogs(modules: string): void {
 }
 
 function patchRuntimeAssetPaths(piDist: string): void {
-  const configPath = join(piDist, "config.js");
-  if (existsSync(configPath)) {
+  const configPath = requireFile(join(piDist, "config.js"), "config.js");
+  {
     const before = read(configPath);
     let after = before;
     if (!after.includes("freePiRuntimeAssets")) {
@@ -2038,6 +2272,8 @@ function patchRuntimeAssetPaths(piDist: string): void {
           '    const runtime = isBunBinary ? "bun-binary" : isBundledNode ? "bundled-node" : "unbundled";',
         ].join("\n"),
       );
+      if (!after.includes("freePiRuntimeAssets") || !after.includes("freePiCodemodeWorkerDataUrl"))
+        throw new Error("config.js runtime asset patch failed");
       writeIfChanged(configPath, before, after);
     }
     // Upgrade configs patched by an earlier free-pi-cli revision that returned the file path
@@ -2060,8 +2296,8 @@ function patchRuntimeAssetPaths(piDist: string): void {
     writeIfChanged(configPath, before, after);
   }
 
-  const photonPath = join(piDist, "utils", "photon.js");
-  if (existsSync(photonPath)) {
+  const photonPath = requireFile(join(piDist, "utils", "photon.js"), "photon.js");
+  {
     const before = read(photonPath);
     let after = before;
     if (!after.includes("freePiRuntimeAssets")) {
@@ -2094,6 +2330,7 @@ function patchRuntimeAssetPaths(piDist: string): void {
           "}",
         ].join("\n"),
       );
+      if (!after.includes("freePiRuntimeAssets")) throw new Error("photon.js runtime asset patch failed");
       writeIfChanged(photonPath, before, after);
     }
   }

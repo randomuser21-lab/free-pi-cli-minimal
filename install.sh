@@ -177,10 +177,14 @@ else
     release_cache_lock
   else
     echo "Installing build dependencies..."
+    # node_modules persists inside the reusable SRC_DIR. Remove it so stale patched SDK files
+    # from an older revision cannot bypass the patch script's pristine baseline/state checks.
+    rm -rf "$SRC_DIR/node_modules"
     (cd "$SRC_DIR" && bun install $install_flags >/dev/null)
 
-    # All SDK patches live in one idempotent script (theme, settings, highlight, Gravity,
-    # image-resize worker security fix). Run from the cloned source so it matches this commit.
+    # All SDK patches live in one idempotent, pristine-baseline-verified script (theme, settings,
+    # highlight, Gravity, image-resize worker security fix, perf patches). Run from the cloned
+    # source so it matches this commit.
     (cd "$SRC_DIR" && bun scripts/patch-sdk.ts "$SRC_DIR") || die "failed to patch pi SDK"
 
     build_dir="$cache_root/.tmp-$$"

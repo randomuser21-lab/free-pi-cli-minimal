@@ -1,19 +1,23 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { patchSurrogateSanitizer, patchTransformMessages } from "../scripts/patch-sdk";
+import { createPristineSdkRoot } from "./sdk-pristine";
 
-const PKG_DIR = join(import.meta.dir, "..");
+let pristineRoot: string;
 const tempDirs: string[] = [];
 function tempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
 }
+beforeAll(async () => {
+  pristineRoot = await createPristineSdkRoot();
+});
 afterAll(() => {
-  for (const dir of tempDirs) {
+  for (const dir of [...tempDirs, pristineRoot].filter(Boolean)) {
     try {
       rmSync(dir, { recursive: true, force: true });
     } catch {}
@@ -24,7 +28,7 @@ describe("fast SDK patches", () => {
   test("sanitizeSurrogates keeps well-formed strings and strips lone surrogates", async () => {
     const root = tempDir("freepi-fast-sdk-");
     const modules = join(root, "node_modules");
-    const src = join(PKG_DIR, "node_modules/@earendil-works/pi-ai/dist/utils/sanitize-unicode.js");
+    const src = join(pristineRoot, "node_modules/@earendil-works/pi-ai/dist/utils/sanitize-unicode.js");
     const dest = join(modules, "@earendil-works/pi-ai/dist/utils/sanitize-unicode.js");
     mkdirSync(dirname(dest), { recursive: true });
     copyFileSync(src, dest);
@@ -40,7 +44,7 @@ describe("fast SDK patches", () => {
   test("replaceImagesWithPlaceholder returns text-only content arrays untouched and still downgrades images", async () => {
     const root = tempDir("freepi-fast-sdk-");
     const modules = join(root, "node_modules");
-    const src = join(PKG_DIR, "node_modules/@earendil-works/pi-ai/dist/api/transform-messages.js");
+    const src = join(pristineRoot, "node_modules/@earendil-works/pi-ai/dist/api/transform-messages.js");
     const dest = join(modules, "@earendil-works/pi-ai/dist/api/transform-messages.js");
     mkdirSync(dirname(dest), { recursive: true });
     copyFileSync(src, dest);

@@ -1,85 +1,34 @@
-import { afterAll, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { patchSdk } from "../scripts/patch-sdk";
+import { join } from "node:path";
+import { PATCH_STATE_FILE, patchSdk } from "../scripts/patch-sdk";
+import { copySdkFixture, createPristineSdkRoot } from "./sdk-pristine";
 
 const tempDirs: string[] = [];
+let pristineRoot: string;
 function tempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
 }
 
+beforeAll(async () => {
+  pristineRoot = await createPristineSdkRoot();
+});
+
 afterAll(() => {
-  for (const dir of tempDirs) {
+  for (const dir of [...tempDirs, pristineRoot].filter(Boolean)) {
     try {
       rmSync(dir, { recursive: true, force: true });
     } catch {}
   }
 });
 
-function copySdkFixture(root: string): void {
-  const piDist = dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")));
-  const gravityDist = dirname(fileURLToPath(import.meta.resolve("@gravity-ai/api")));
-  const piTarget = join(root, "node_modules", "@earendil-works", "pi-coding-agent", "dist");
-  const gravityTarget = join(root, "node_modules", "@gravity-ai", "api", "dist");
-  mkdirSync(piTarget, { recursive: true });
-  mkdirSync(gravityTarget, { recursive: true });
-  for (const rel of [
-    "modes/interactive/theme/theme.js",
-    "modes/interactive/components/settings-selector.js",
-    "modes/interactive/interactive-mode.js",
-    "core/slash-commands.js",
-    "utils/image-resize.js",
-    "core/tools/edit.js",
-    "core/tools/edit-diff.js",
-    "core/extensions/runner.js",
-    "core/tools/output-accumulator.js",
-    "core/tools/bash.js",
-    "core/tools/read.js",
-    "core/session-manager.js",
-    "core/agent-session-runtime.js",
-    "core/tools/truncate.js",
-    "utils/child-process.js",
-    "config.js",
-    "utils/photon.js",
-    "core/model-runtime.js",
-  ]) {
-    const dest = join(piTarget, rel);
-    mkdirSync(dirname(dest), { recursive: true });
-    cpSync(join(piDist, rel), dest);
-  }
-  for (const name of ["index.mjs", "index.js"]) {
-    const src = join(gravityDist, name);
-    if (existsSync(src)) cpSync(src, join(gravityTarget, name));
-  }
-  const piAiEntry = fileURLToPath(import.meta.resolve("@earendil-works/pi-ai"));
-  const piAiDist = dirname(piAiEntry);
-  const piAiTarget = join(root, "node_modules", "@earendil-works", "pi-ai", "dist", "api", "openai-completions.js");
-  mkdirSync(dirname(piAiTarget), { recursive: true });
-  cpSync(join(piAiDist, "api", "openai-completions.js"), piAiTarget);
-  for (const rel of [
-    "models.js",
-    "models.generated.js",
-    "image-models.js",
-    "utils/sanitize-unicode.js",
-    "api/transform-messages.js",
-  ]) {
-    const dest = join(root, "node_modules", "@earendil-works", "pi-ai", "dist", rel);
-    mkdirSync(dirname(dest), { recursive: true });
-    cpSync(join(piAiDist, rel), dest);
-  }
-  cpSync(join(piAiDist, "providers"), join(root, "node_modules", "@earendil-works", "pi-ai", "dist", "providers"), {
-    recursive: true,
-  });
-}
-
 describe("SDK patch script", () => {
   test("patches theme, settings, highlight, gravity, image worker and phase 3 SDK perf targets; second run is a no-op", () => {
     const root = tempDir("freepi-patch-sdk-");
-    copySdkFixture(root);
+    copySdkFixture(pristineRoot, root);
     patchSdk(root);
     const piDist = join(root, "node_modules", "@earendil-works", "pi-coding-agent", "dist");
     const theme = readFileSync(join(piDist, "modes/interactive/theme/theme.js"), "utf8");
@@ -92,8 +41,11 @@ describe("SDK patch script", () => {
       "utf8",
     );
     expect(theme).not.toContain('const lightPath = path.join(themesDir, "light.json");');
+    expect(theme).toContain("freePiDarkThemeOnly");
     expect(selector).not.toContain('id: "theme"');
+    expect(selector).toContain("freePiThemeSettingRemoved");
     expect(interactive).not.toContain("void loadAllHighlightLanguages()");
+    expect(interactive).toContain("freePiHighlightAllDisabled");
     expect(interactive).not.toMatch(/text === "\/(?:import|share|bug)"/);
     expect(interactive).not.toContain("run /bug");
     expect(interactive).not.toContain("Run /bug");
@@ -102,7 +54,9 @@ describe("SDK patch script", () => {
     expect(interactive).not.toContain("handleBugCommand");
     expect(interactive).not.toContain("./bug-report.js");
     expect(interactive).not.toContain("./session-share.js");
+    expect(interactive).not.toContain("SessionImportFileNotFoundError");
     expect(slashCommands).not.toMatch(/name: "(?:import|share|bug)"/);
+    expect(slashCommands).toContain("freePiSlashCommandsTrimmed");
     expect(imageResize).not.toContain('resizeImageInWorker("./src/utils/image-resize-worker.ts"');
     expect(imageResize).toContain("Relative worker path disabled in free-pi-cli build");
     expect(completions).toContain("parseStreamingJsonThrottle");
@@ -159,14 +113,15 @@ describe("SDK patch script", () => {
     expect(readFileSync(join(piAiDir, "providers/deepseek.models.js"), "utf8")).toContain("freePiLazyCatalog");
     expect(readFileSync(join(piAiDir, "providers/deepseek.models.js"), "utf8")).not.toContain('with { type: "json" }');
     const gravityDir = join(root, "node_modules", "@gravity-ai", "api", "dist");
-    if (existsSync(join(gravityDir, "index.mjs"))) {
-      expect(readFileSync(join(gravityDir, "index.mjs"), "utf8")).not.toContain('import axios from "axios";');
-    }
-    if (existsSync(join(gravityDir, "index.js"))) {
-      expect(readFileSync(join(gravityDir, "index.js"), "utf8")).not.toContain(
-        'var import_axios = __toESM(require("axios"));',
-      );
-    }
+    expect(existsSync(join(gravityDir, "index.mjs"))).toBe(true);
+    expect(readFileSync(join(gravityDir, "index.mjs"), "utf8")).not.toContain('import axios from "axios";');
+    expect(readFileSync(join(gravityDir, "index.mjs"), "utf8")).toContain("freePiGravityAxiosStub");
+    expect(existsSync(join(gravityDir, "index.js"))).toBe(true);
+    expect(readFileSync(join(gravityDir, "index.js"), "utf8")).not.toContain(
+      'var import_axios = __toESM(require("axios"));',
+    );
+    expect(readFileSync(join(gravityDir, "index.js"), "utf8")).toContain("freePiGravityAxiosStub");
+    expect(existsSync(join(root, "node_modules", PATCH_STATE_FILE))).toBe(true);
 
     const snapshotPaths = [
       "modes/interactive/theme/theme.js",
@@ -209,7 +164,7 @@ describe("SDK patch script", () => {
 
   test("removes pre-patch SDK command code even when node_modules was already patched", () => {
     const root = tempDir("freepi-patch-sdk-pristine-");
-    copySdkFixture(root);
+    copySdkFixture(pristineRoot, root);
     const piDist = join(root, "node_modules", "@earendil-works", "pi-coding-agent", "dist");
     const interactivePath = join(piDist, "modes/interactive/interactive-mode.js");
     const slashCommandsPath = join(piDist, "core/slash-commands.js");
@@ -291,7 +246,7 @@ describe("SDK patch script", () => {
       ].join("\n"),
     );
 
-    patchSdk(root);
+    patchSdk(root, { skipBaselineVerification: true });
 
     const interactive = readFileSync(interactivePath, "utf8");
     const slashCommands = readFileSync(slashCommandsPath, "utf8");
@@ -319,7 +274,7 @@ describe("SDK patch script", () => {
 
   test("fails when the image-resize worker patch target cannot be found", () => {
     const root = tempDir("freepi-patch-sdk-bad-");
-    copySdkFixture(root);
+    copySdkFixture(pristineRoot, root);
     const imageResize = join(
       root,
       "node_modules",
@@ -329,7 +284,7 @@ describe("SDK patch script", () => {
       "utils/image-resize.js",
     );
     writeFileSync(imageResize, "export async function resizeImage() {}\n");
-    expect(() => patchSdk(root)).toThrow(/image-resize worker patch target/);
+    expect(() => patchSdk(root, { skipBaselineVerification: true })).toThrow(/image-resize worker patch target/);
   });
 
   test("install.sh pins the security flags, frozen copyfile install and patch script", () => {
@@ -342,6 +297,7 @@ describe("SDK patch script", () => {
     expect(install).toContain("scripts/build-runtime.ts");
     expect(install).toContain("rtk-oss-");
     expect(install).toContain("CACHE_VERSION=12");
+    expect(install).toContain('rm -rf "$SRC_DIR/node_modules"');
     expect(install).toContain("--compile --aot --minify");
     expect(install).toContain("failed its startup check");
   });
