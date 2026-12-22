@@ -260,6 +260,17 @@ describe("SDK patch script", () => {
         "                return;",
         "            }",
         "    }",
+        "    crashReportInstructions() {",
+        '        const resume = this.session.sessionFile ? `run \\`${APP_NAME} -r\\` to resume the session, then` : "start pi and";',
+        "        return `To report this crash: ${resume} run /bug. The crash details are attached automatically.`;",
+        "    }",
+        "    suggestBugReport() {",
+        "        if (this.bugReportHintShown)",
+        "            return;",
+        "        this.bugReportHintShown = true;",
+        '        this.chatContainer.addChild(new ThemedText(() => theme.fg("muted", `If this looks like a ${APP_NAME} bug, /bug sends a report to the developers.`), this.outputPad, 0));',
+        "        this.ui.requestRender();",
+        "    }",
         "    warnCrash() {",
         "            this.showWarning(`${APP_NAME} crashed on ${when} (${crash.message}). Run /bug to report it; the crash details are attached automatically.`);",
         "    }",
@@ -297,8 +308,12 @@ describe("SDK patch script", () => {
     expect(interactive).not.toContain("./bug-report.js");
     expect(interactive).not.toContain("./session-share.js");
     expect(interactive).not.toContain("SessionImportFileNotFoundError");
+    expect(interactive).not.toContain("run /bug");
     expect(interactive).not.toContain("Run /bug");
+    expect(interactive).not.toContain("To report this crash");
+    expect(interactive).not.toContain("bug sends a report to the developers");
     expect(interactive).toContain("handleCopyCommand");
+    expect(interactive).toContain('return "Crash details were recorded locally.";');
     expect(interactive).toContain("The crash details were recorded locally.");
   });
 

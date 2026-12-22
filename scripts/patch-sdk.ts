@@ -112,7 +112,8 @@ export function patchSdk(srcDir: string): void {
     interactiveAfter.includes("handleShareCommand") ||
     interactiveAfter.includes("handleBugCommand") ||
     interactiveAfter.includes("./bug-report.js") ||
-    interactiveAfter.includes("./session-share.js")
+    interactiveAfter.includes("./session-share.js") ||
+    interactiveAfter.includes("SessionImportFileNotFoundError")
   ) {
     throw new Error("failed to remove built-in slash command implementations");
   }
