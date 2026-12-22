@@ -506,7 +506,7 @@ describe("caps live in the tool", () => {
   });
 });
 
-describe("headless and Hive", () => {
+describe("headless", () => {
   test("headless: no picker, no-answer line at once, counted", async () => {
     let called = false;
     const { tool, posts } = setup({ headless: true });
@@ -533,23 +533,6 @@ describe("headless and Hive", () => {
       hasUI: false,
       ui: { select: async () => "x" },
     });
-    expect(res.content[0]!.text).toBe(CHOICE_NO_ANSWER);
-  });
-
-  test("an open Hive room: no picker", async () => {
-    let called = false;
-    const { tool } = setup({ isRoomOpen: () => true });
-    const res = await tool.execute(
-      "c",
-      args(),
-      undefined,
-      undefined,
-      ui(async () => {
-        called = true;
-        return "x";
-      }),
-    );
-    expect(called).toBe(false);
     expect(res.content[0]!.text).toBe(CHOICE_NO_ANSWER);
   });
 });

@@ -1,4 +1,4 @@
-// Crypto private key and seed-phrase span detectors for Secret Shield.
+// Crypto private key and seed-phrase span detectors for skill lookup input checks.
 // Pure Node built-ins (node:crypto) + linear scans:
 //   - Bitcoin WIF & BIP-32 extended private keys (xprv/yprv/zprv/tprv): verified with Base58Check double-SHA256.
 //   - Bech32 secret keys (nsec1, AGE-SECRET-KEY-1, suiprivkey1).

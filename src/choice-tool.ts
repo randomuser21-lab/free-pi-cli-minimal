@@ -73,8 +73,6 @@ export interface CreateChoiceToolOptions {
   arm: () => ChoiceArm | null;
   /** stdin or stdout was not a TTY at launch. */
   headless: boolean;
-  /** True while a Hive room is open (D8: no picker there). */
-  isRoomOpen?: () => boolean;
   fetchImpl?: typeof fetch;
   /** Longest the shutdown flush may hold up exit. Default 3 s. */
   shutdownBoundMs?: number;
@@ -287,8 +285,8 @@ export function createChoiceToolExtension(opts: CreateChoiceToolOptions): Inline
           if (new Set(options.map((o) => o.id)).size !== options.length)
             throw new Error("ask_user option ids must be distinct. Fix them or omit the ids.");
 
-          if (opts.headless || !ctx.hasUI || opts.isRoomOpen?.()) {
-            suppress("headless"); // Hive rooms are counted here too: no user to ask
+          if (opts.headless || !ctx.hasUI) {
+            suppress("headless"); // no user to ask
             return text(CHOICE_NO_ANSWER, { suppressed: "headless" });
           }
           const state = capsFor(ctx.sessionManager);

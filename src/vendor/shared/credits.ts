@@ -4,7 +4,6 @@
 // Nothing is deducted at purchase. DISPLAY-ONLY: CREDITS_PER_USD never re-enters billing or cap
 // comparisons — the ledger (users.credit_usd) and every burn stay in USD.
 // Lives here in @freepi/shared so the server and clients share one definition.
-import { usdToMicros } from "./money";
 
 export const CREDITS_PER_USD = 10_000;
 /** Exact integer micros per 1 credit ($0.0001). Single source of truth for ledger math. */
@@ -13,18 +12,6 @@ export const MICROS_PER_CREDIT = 100n;
 /** USD (decimal string or number) -> whole credits, for display only. */
 export function usdToCredits(usd: string | number): number {
   return Math.round(Number(usd) * CREDITS_PER_USD);
-}
-
-/**
- * Whole credits -> 6-decimal USD string via integer micros.
- * 1 credit = 1/10000 USD = 100 micros. Never a JS float in the ledger path.
- */
-export function creditsToUsdString(credits: number): string {
-  if (!Number.isInteger(credits) || credits < 0) {
-    throw new Error(`credits must be a non-negative integer, got ${credits}`);
-  }
-  const micros = BigInt(credits) * MICROS_PER_CREDIT;
-  return `${micros / 1_000_000n}.${(micros % 1_000_000n).toString().padStart(6, "0")}`;
 }
 
 /** Next UTC calendar-day boundary — `usage_daily.date` rolls over here. */
@@ -117,41 +104,11 @@ export function formatRefillEt(date: Date, timeZone = "America/New_York"): strin
   return `${formatted} ET`;
 }
 
-/**
- * Meter / /usage line for free usage. Credits, never dollars.
- * Example: "12,400 / 15,000 credits left today · refills 8:00 PM ET"
- */
-export function formatCreditsLeftLine(remaining: number, allowance: number, refillAt: Date): string {
-  const left = remaining.toLocaleString("en-US");
-  const total = allowance.toLocaleString("en-US");
-  return `${left} / ${total} credits left today · refills ${formatRefillEt(refillAt)}`;
-}
-
 /** Shown when the free allowance is gone and the user keeps working on spare capacity (footer widget, /usage). Never names a supplier. */
 export const SLOW_LANE_NOTICE =
   "You're out of free credits for today. You can keep working on our spare capacity while it lasts, or add credits at freepi.ai/buy to keep going at full speed.";
 /** Short footer label for the same state. */
 export const SLOW_LANE_METER_LINE = "running on spare capacity";
-
-/** Seconds until `until`, floored at 0. Used for queue_wait Retry-After. */
-export function secondsUntil(until: Date, now: Date): number {
-  return Math.max(0, Math.ceil((until.getTime() - now.getTime()) / 1000));
-}
-
-/**
- * Free-allowance credits still unused today. Display-only. Spent above the
- * cap does not produce a negative — remaining is 0 once the allowance is gone.
- * Integer micros in, whole credits out (the Number conversion is the display
- * boundary; the result never re-enters a cap compare).
- */
-export function remainingAllowanceCredits(capUsd: string | number, spentUsd: string | number): number {
-  const cap = usdToMicros(capUsd);
-  const spent = usdToMicros(spentUsd);
-  const rem = spent >= cap ? 0n : cap - spent;
-  const whole = rem / 1_000_000n;
-  const frac = (rem % 1_000_000n).toString().padStart(6, "0");
-  return usdToCredits(`${whole}.${frac}`);
-}
 
 /** User-facing labels for quota/rate limit codes. Plain wording only. */
 export const LIMIT_NOTICE_LABELS: Record<string, string> = {
@@ -176,8 +133,6 @@ export interface LimitNoticeFields {
   /** The hourly request ceiling that applied, shown in the slow-lane line. */
   hourly_ceiling?: number;
 }
-
-export const EXTRA_CREDITS_URL = "freepi.ai/extra-credits";
 
 /** Waits at or above this many seconds are shown as a clock time, not minutes. */
 export const LIMIT_NOTICE_LOCAL_TIME_AFTER_SECONDS = 90 * 60;

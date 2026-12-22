@@ -37,11 +37,9 @@ describe("thinking fold", () => {
 
     const t2 = newTurn(0);
     t2.thinking.push({});
-    for (let i = 0; i < 4; i++) recordTurnTool(t2, "look_at_image");
+    for (let i = 0; i < 4; i++) recordTurnTool(t2, "find_skill");
     t2.failed = 3;
-    expect(summaryText(t2, 10_000)).toBe(
-      "Thought ×1 · Called look_at_image 4 times · 3 failed · 10s · ctrl+t to expand",
-    );
+    expect(summaryText(t2, 10_000)).toBe("Thought ×1 · Called find_skill 4 times · 3 failed · 10s · ctrl+t to expand");
   });
 
   test("a styled thinking label still folds without decoding every line", () => {

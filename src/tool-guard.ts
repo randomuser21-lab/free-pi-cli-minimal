@@ -1,6 +1,6 @@
 // Defense-in-depth. free-pi-cli's closed extension list (see
 // pi-launch.ts's buildRuntimeOptions) and the SDK's strict `tools` allowlist
-// are the real reasons no subagent-shaped tool ever reaches the model
+// are the real reasons no disallowed tool ever reaches the model
 // (SB1). This extension is the belt to that braces: if a tool outside the
 // allowed set is ever presented anyway — only reachable if a user has
 // hand-placed a file in their own local extensions directory (see the
@@ -486,16 +486,9 @@ export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineEx
             const details = stripDetailsTruncationContent(e.details);
             const detailsChanged = details !== e.details;
             const detailsResult = detailsChanged ? { details } : {};
-            const searchOrShell = [
-              "grep",
-              "find",
-              "bash",
-              "read",
-              "bg_output",
-              "bg_list",
-              "bg_stop",
-              "delegate_external_agent",
-            ].includes(e.toolName);
+            const searchOrShell = ["grep", "find", "bash", "read", "bg_output", "bg_list", "bg_stop"].includes(
+              e.toolName,
+            );
             // Other tools were never filtered: avoid stringifying potentially large structuredContent just to compare it to itself.
             if (!searchOrShell) return detailsChanged ? (detailsResult as never) : undefined;
             // O10: read and stat the credential files once per tool result, not once per text part/value.

@@ -365,7 +365,7 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     }
   }
 
-  // Startup results (guest trial line and bonus code, --redeem outcome, notices, hints) are queued and shown
+  // Startup results (guest trial line, bonus code, notices, hints) are queued and shown
   // inside the TUI under the header, because the TUI clears the screen. Before an early exit they print as before.
   const startupNotes: string[] = [];
   const note = (text: string) => void startupNotes.push(text);

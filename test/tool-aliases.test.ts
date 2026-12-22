@@ -73,7 +73,7 @@ describe("normalizeShellPath (mirrors pi's normalizePath for shellPath)", () => 
   });
 });
 
-describe("bash and the hive shell sandbox", () => {
+describe("bash and the shell sandbox", () => {
   const dir = mkdtempSync(join(tmpdir(), "tool-aliases-sbx-"));
   const ctx = {
     cwd: dir,

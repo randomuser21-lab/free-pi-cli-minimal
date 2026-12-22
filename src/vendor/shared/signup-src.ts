@@ -21,21 +21,3 @@ export function parseSignupSrc(raw: unknown): string | undefined {
   if (trimmed.length === 0 || trimmed.length > SIGNUP_SRC_MAX) return undefined;
   return SIGNUP_SRC_PATTERN.test(trimmed) ? trimmed : undefined;
 }
-
-/** Share-link attribution for the 2026 year-in-Freepi card (`?src=year_recap`). */
-export const SIGNUP_SRC_YEAR_RECAP = "year_recap";
-
-/** The CLI's "How did you find free-pi?" answers: the only values POST /me/signup-src accepts. */
-export const ASKED_SIGNUP_SRCS = [
-  "asked-youtube",
-  "asked-search",
-  "asked-x",
-  "asked-reddit",
-  "asked-friend",
-  "asked-other",
-] as const;
-
-/** A signup_src without a trailing ad-click token (`<tag>_<10 base36 characters>`): the part analytics may see. */
-export function baseSignupSrc(src: string): string {
-  return /^(.+)_[a-z0-9]{10}$/.exec(src)?.[1] ?? src;
-}

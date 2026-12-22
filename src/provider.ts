@@ -87,8 +87,7 @@ export const HTTP_IDLE_TIMEOUT_MS = 900_000;
 // read, bash, edit, write, grep, find, ls; codemode and tool_search
 // are opt-in via defaultTools). Since 2026-10-13 pi-launch.ts loads pi's
 // mcp/codemode/tool_search extensions for user-added MCP servers; those are
-// not part of SAFE_TOOLS (see ALLOWED_TOOL_NAMES in pi-launch.ts and
-// no-subagents.test.ts).
+// not part of SAFE_TOOLS (see ALLOWED_TOOL_NAMES in pi-launch.ts).
 export const SAFE_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls"] as const;
 
 /**
@@ -134,7 +133,7 @@ export interface CatalogModel {
   unavailable?: boolean;
   /** Cached route health from /client-version. false = no healthy route right now. Absent = unknown. */
   healthy?: boolean;
-  /** True when the server marks this model as accepting direct image inputs (otherwise text-only + look_at_image). */
+  /** True when the server marks this model as accepting direct image inputs. */
   vision?: boolean;
   /** Optional model checkpoint / snapshot label (e.g. "1214"). Absent when unknown or omitted. */
   checkpoint?: string;
@@ -176,7 +175,7 @@ export function buildProviderConfig(
   // model names.
   models: CatalogModel[],
   name: string = PROVIDER_NAME,
-  /** Subagent sessions add x-freepi-subagent: 1 here. */
+  /** Extra per-request provider headers. */
   extraHeaders: Record<string, string> = {},
 ): ProviderConfig {
   return {

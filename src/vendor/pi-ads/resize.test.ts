@@ -5,9 +5,9 @@
 import { describe, expect, test } from "bun:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth as piVisibleWidth } from "@earendil-works/pi-tui";
-import { loadConfig } from "@freepi/shared";
 import type { AdsDeps } from "./api";
 import { BANNER_WIDGET_ID, createBannerRenderer } from "./banner";
+import { loadConfig } from "./config";
 import { createInlineRenderer, INLINE_WIDGET_ID } from "./inline";
 
 const config = loadConfig({});

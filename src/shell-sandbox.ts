@@ -168,7 +168,7 @@ export function sandboxEnv(
   env.GIT_CONFIG_KEY_0 = "credential.helper";
   env.GIT_CONFIG_VALUE_0 = "";
   env.npm_config_cache = join(o.scratch, "npm-cache");
-  env.FREEPI_HIVE_CALL = o.callId;
+  env.FREEPI_SANDBOX_CALL = o.callId;
   return env;
 }
 
@@ -813,7 +813,9 @@ export function createShellSandbox(deps: ShellSandboxDeps = {}): ShellSandbox {
     if (platform !== "darwin") return; // Linux: the pid namespace dies with bwrap
     const python = pythonPath();
     const uid = process.getuid?.();
-    const envMarker = new RegExp(`(?:^|\\s)FREEPI_HIVE_CALL=${callId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s|$)`);
+    const envMarker = new RegExp(
+      `(?:^|\\s)FREEPI_SANDBOX_CALL=${callId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s|$)`,
+    );
     const window = Math.ceil((Date.now() - startedAt) / 1000) + 2;
     for (let round = 0; round < 5; round++) {
       const ps = exec("/bin/ps", ["-axo", "pid=,ppid=,uid=,etime="], { timeout: 10_000 });
@@ -900,7 +902,7 @@ export function createShellSandbox(deps: ShellSandboxDeps = {}): ShellSandbox {
 
       let scratch: string | undefined;
       try {
-        scratch = mkdtempSync(join(realpathSync(tmpdir()), "freepi-hive-"));
+        scratch = mkdtempSync(join(realpathSync(tmpdir()), "freepi-sandbox-"));
         const dir = scratch;
         mkdirSync(join(dir, "home"));
         mkdirSync(join(dir, "npm-cache"));

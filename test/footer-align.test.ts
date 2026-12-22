@@ -59,17 +59,6 @@ describe("footerLines", () => {
     expect(strip(out[0]!)).toStartWith("🔥 Particle · free  ~/develop");
   });
 
-  test("a model on the user's key shows whose key it is, never free", () => {
-    const out = strip(
-      footerLines([dim("~/p"), STATS, STATUS], 120, {
-        model: "deepseek/deepseek-v4-flash",
-        tag: "your OpenRouter key",
-      })[0]!,
-    );
-    expect(out).toStartWith("deepseek/deepseek-v4-flash · your OpenRouter key  ~/p");
-    expect(out).not.toMatch(/· free|🔥/);
-  });
-
   test("no credits status yet: just the left side", () => {
     expect(strip(footerLines([dim("~/develop"), STATS], 60, { model: "Particle", free: true })[0]!)).toBe(
       "🔥 Particle · free  ~/develop",
@@ -179,17 +168,7 @@ describe("thinking level visibility in footer", () => {
     expect(plain).not.toContain("thinking: off");
   });
 
-  test("works with BYO tag and when no model name is provided", () => {
-    const byo = strip(
-      footerLines([dim("~/p"), STATS, STATUS], 120, {
-        model: "openai/gpt-4o",
-        tag: "your OpenAI key",
-        thinkingLevel: "off",
-        supportsThinking: false,
-      })[0]!,
-    );
-    expect(byo).toStartWith("openai/gpt-4o · your OpenAI key · thinking: n/a  ~/p");
-
+  test("works when no model name is provided", () => {
     const noModel = strip(
       footerLines([dim("~/p"), STATS, STATUS], 100, {
         thinkingLevel: "high",
@@ -449,8 +428,8 @@ describe("model status", () => {
     const { modelStatusText, installModelStatus } = await import("../src/footer-align");
     expect(modelStatusText("Model: flash", names)).toBe("✓ Model set to DeepSeek V4 Flash");
     expect(modelStatusText("Default model: free-pi/pro", names)).toBe("✓ Default model set to DeepSeek V4 Pro");
-    // Not a free-pi model (a BYO pick): pi's line is left for byo.ts to replace with its notice.
-    expect(modelStatusText("Model: some-byo-model", names)).toBe("Model: some-byo-model");
+    // Unknown model: pi's line is left untouched.
+    expect(modelStatusText("Model: some-unknown-model", names)).toBe("Model: some-unknown-model");
     expect(
       modelStatusText("Model: deepseek/deepseek-v4-flash", (id) =>
         id === "deepseek/deepseek-v4-flash" ? "DeepSeek V4 Flash" : undefined,

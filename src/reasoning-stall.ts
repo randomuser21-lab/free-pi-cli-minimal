@@ -119,7 +119,7 @@ export function hasRetriedStallInTurn(branch: readonly BranchEntryLike[]): boole
 }
 
 export interface ReasoningStallOptions {
-  /** Whether to emit a UI warning notice when the bounded retry also stalls (false for subagents). */
+  /** Whether to emit a UI warning notice when the bounded retry also stalls. */
   notify?: boolean;
 }
 

@@ -563,7 +563,6 @@ export function friendlyError(raw: string | undefined, timeZone?: string): strin
  * non-retryable fallback when that still reads transient to pi's retry matcher. Undefined when the
  * resulting text is not both non-retryable and isContextOverflow-identical — the raw error is then
  * left as pi recorded it.
- * Shared by the lead's message_end rewrite and the subagent no-retry extension (#2100).
  * Context window 0 = the text check only.
  */
 export function nonRetryableErrorText(
@@ -601,7 +600,7 @@ function terminalErrorText(
 
 /**
  * Shared message_end rewrite for terminal non-retryable walls (NON_RETRYABLE_LIMIT_CODES and 503
- * NON_RETRYABLE_UNAVAILABLE_CODES) across main sessions and subagents.
+ * NON_RETRYABLE_UNAVAILABLE_CODES).
  * Returns the replacement message (carrying RAW_ERROR_FIELD) or undefined if untouched.
  */
 export function rewriteNonRetryableLimitMessage<
@@ -929,30 +928,3 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
     },
   };
 }
-
-export const NO_RETRY_LIMIT_EXTENSION_NAME = "free-pi-hourly-no-retry";
-
-/**
- * A subagent session loads no error-notice extension — it has no UI to notify and no offer to make — so without
- * this its FreePi limit 429/409 envelopes hit pi's retry decision on the raw text: a wall that cannot clear inside
- * pi's backoff (NON_RETRYABLE_LIMIT_CODES: hourly_ceiling, daily_cap, rolling_cap, cap_hit, concurrent_session)
- * was sent 4 times (1 + 3 retries, #2100). One message_end handler does the lead's terminal rewrite only: the same
- * friendly non-retryable text, the raw error kept on RAW_ERROR_FIELD for rawErrorMessage readers (lastAssistant in
- * subagents.ts). Everything else is untouched.
- */
-export function createHourlyNoRetryExtension(): InlineExtension {
-  return {
-    name: NO_RETRY_LIMIT_EXTENSION_NAME,
-    factory(pi: ExtensionAPI) {
-      pi.on("message_end", (event) => {
-        const msg = event.message as { role?: string; provider?: unknown; stopReason?: string; errorMessage?: unknown };
-        const replaced = rewriteNonRetryableLimitMessage(msg);
-        if (!replaced) return;
-        return { message: replaced as unknown as typeof event.message };
-      });
-    },
-  };
-}
-
-/** Alias for createHourlyNoRetryExtension covering all NON_RETRYABLE_LIMIT_CODES walls. */
-export const createNoRetryLimitExtension = createHourlyNoRetryExtension;

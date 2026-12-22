@@ -32,37 +32,6 @@ export function formatTieredFooter(i: {
   return `${left}   ${prem}`;
 }
 
-/** /usage: the credits line and the premium credits line. */
-export function formatTieredUsageLines(i: {
-  remaining: number;
-  regularWallet?: number;
-  allowance: number;
-  refillAt: Date;
-  premium: number;
-  bought: number;
-  gifted: number;
-  expiring?: number;
-  expiresAt?: string;
-  timeZone?: string;
-}): string[] {
-  const credits = `credits: ${n(i.remaining)} / ${n(i.allowance)} left today · refills ${formatRefillEt(i.refillAt, i.timeZone ?? "America/New_York")}`;
-  let premium = `premium credits: ${n(i.premium)} (bought ${n(i.bought)} · gifted ${n(i.gifted)})`;
-  if (i.expiring && i.expiring > 0 && i.expiresAt) {
-    const tz = i.timeZone ?? "America/New_York";
-    const when = day(i.expiresAt, tz);
-    premium =
-      i.expiring >= i.premium
-        ? `premium credits: ${n(i.premium)} (all expire ${when} at ${formatRefillEt(new Date(i.expiresAt), tz)})`
-        : `premium credits: ${n(i.premium)} (${n(i.expiring)} expire ${when})`;
-  }
-  // Referral credit is regular credit that does not reset: its own line, only when there is some.
-  return [
-    credits,
-    premium,
-    ...(i.regularWallet && i.regularWallet > 0 ? [`referral credits: ${n(i.regularWallet)}`] : []),
-  ];
-}
-
 /** The status line shown above the /model picker. `getLine` is the server's "how to get premium credits" text. */
 export function formatTieredModelStatus(i: {
   remaining: number;

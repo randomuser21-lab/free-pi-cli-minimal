@@ -1,4 +1,4 @@
-// Pure tests for the hive shell sandbox module (every OS): profile and argument
+// Pure tests for the shell sandbox module (every OS): profile and argument
 // builders, environment, secret-name patterns, launcher trust, project scan,
 // capability probing, and the prepare/mark/take/finish state machine. The real
 // OS-level effects are in shell-sandbox-attacks.test.ts.
@@ -39,7 +39,7 @@ let previousTmpdir: string | undefined;
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "shell-sandbox-unit-")));
   // Keep this file's scratch-dir assertions out of the shared tmpdir: other test workers create
-  // freepi-hive-* dirs concurrently when bun test --parallel runs files in parallel processes.
+  // freepi-sandbox-* dirs concurrently when bun test --parallel runs files in parallel processes.
   previousTmpdir = process.env.TMPDIR;
   process.env.TMPDIR = root;
 });
@@ -146,7 +146,7 @@ describe("toolchainRoots", () => {
 });
 
 describe("sandboxEnv", () => {
-  const scratch = "/scratch/freepi-hive-x";
+  const scratch = "/scratch/freepi-sandbox-x";
   const project = "/work/project";
   const base: NodeJS.ProcessEnv = {
     PATH: `/work/project/node_modules/.bin:/usr/bin::.:relative/bin:/work/project:/bin`,
@@ -229,7 +229,7 @@ describe("sandboxEnv", () => {
     expect(env.GIT_CONFIG_COUNT).toBe("1");
     expect(env.GIT_CONFIG_KEY_0).toBe("credential.helper");
     expect(env.GIT_CONFIG_VALUE_0).toBe("");
-    expect(env.FREEPI_HIVE_CALL).toBe("call_1");
+    expect(env.FREEPI_SANDBOX_CALL).toBe("call_1");
   });
 });
 
@@ -416,7 +416,7 @@ describe("opensslFiles", () => {
 describe("macOS profile", () => {
   const input = {
     project: "/work/my.proj+x",
-    scratch: "/scratch/freepi-hive-abc",
+    scratch: "/scratch/freepi-sandbox-abc",
     roots: ["/home/u/.nvm/versions/node"],
     sockets: ['/work/my.proj+x/a "q".sock'],
     links: ["/work/my.proj+x/shared.txt"],
@@ -427,10 +427,10 @@ describe("macOS profile", () => {
 
   test("allows project and scratch for read and write, and the given toolchain roots", () => {
     expect(profile).toContain('(allow file-read* (subpath "/work/my.proj+x")');
-    expect(profile).toContain('(subpath "/scratch/freepi-hive-abc")');
+    expect(profile).toContain('(subpath "/scratch/freepi-sandbox-abc")');
     expect(profile).toContain('(subpath "/home/u/.nvm/versions/node")');
     expect(profile).toMatch(
-      /\(allow file-write\* \(subpath "\/work\/my\.proj\+x"\) \(subpath "\/scratch\/freepi-hive-abc"\)\)/,
+      /\(allow file-write\* \(subpath "\/work\/my\.proj\+x"\) \(subpath "\/scratch\/freepi-sandbox-abc"\)\)/,
     );
   });
 
@@ -461,7 +461,7 @@ describe("macOS profile", () => {
     ];
     for (const g of guarded) {
       for (const a of allowed) {
-        if (a === "/work/my.proj+x" || a === "/scratch/freepi-hive-abc" || a.startsWith("/home/u/")) continue;
+        if (a === "/work/my.proj+x" || a === "/scratch/freepi-sandbox-abc" || a.startsWith("/home/u/")) continue;
         expect({ g, a, covers: g === a || g.startsWith(`${a}/`) }).toEqual({ g, a, covers: false });
       }
     }
@@ -603,13 +603,13 @@ describe("bubblewrap arguments", () => {
   const input = {
     project: "/work/project",
     cwd: "/work/project/sub",
-    scratch: "/tmp/freepi-hive-abc",
+    scratch: "/tmp/freepi-sandbox-abc",
     roots: ["/home/u/.nvm/versions/node"],
     sockets: ["/work/project/host.sock"],
     links: ["/work/project/shared.txt"],
     secretFiles: ["/work/project/.env", "/work/project/sub/server.pem"],
     nodeModules: ["/work/project/node_modules"],
-    emptyFile: "/tmp/freepi-hive-abc/empty",
+    emptyFile: "/tmp/freepi-sandbox-abc/empty",
     exists,
   };
   const args = buildBwrapArgs(input);
@@ -674,9 +674,9 @@ describe("bubblewrap arguments", () => {
       at(["--ro-bind", "/work/project/.git/hooks", "/work/project/.git/hooks"]),
     ];
     const masks = [
-      at(["--ro-bind", "/tmp/freepi-hive-abc/empty", "/work/project/host.sock"]),
-      at(["--ro-bind", "/tmp/freepi-hive-abc/empty", "/work/project/.env"]),
-      at(["--ro-bind", "/tmp/freepi-hive-abc/empty", "/work/project/sub/server.pem"]),
+      at(["--ro-bind", "/tmp/freepi-sandbox-abc/empty", "/work/project/host.sock"]),
+      at(["--ro-bind", "/tmp/freepi-sandbox-abc/empty", "/work/project/.env"]),
+      at(["--ro-bind", "/tmp/freepi-sandbox-abc/empty", "/work/project/sub/server.pem"]),
     ];
     expect(Math.min(...dirs)).toBeGreaterThan(at(["--bind", "/work/project", "/work/project"]));
     expect(Math.min(...masks)).toBeGreaterThan(Math.max(...dirs));
@@ -691,14 +691,14 @@ describe("bubblewrap arguments", () => {
 
   test("binds the project and scratch read-write, scratch after the tmpfs", () => {
     expect(idx(["--bind", "/work/project", "/work/project"])).toBeGreaterThan(-1);
-    const scratch = idx(["--bind", "/tmp/freepi-hive-abc", "/tmp/freepi-hive-abc"]);
+    const scratch = idx(["--bind", "/tmp/freepi-sandbox-abc", "/tmp/freepi-sandbox-abc"]);
     expect(scratch).toBeGreaterThan(idx(["--tmpfs", "/tmp"]));
   });
 
   test("masks sockets and secret files with the empty file, after the project bind", () => {
     const project = idx(["--bind", "/work/project", "/work/project"]);
     for (const f of ["/work/project/host.sock", "/work/project/.env", "/work/project/sub/server.pem"]) {
-      const i = idx(["--ro-bind", "/tmp/freepi-hive-abc/empty", f]);
+      const i = idx(["--ro-bind", "/tmp/freepi-sandbox-abc/empty", f]);
       expect(i).toBeGreaterThan(project);
     }
   });
@@ -839,7 +839,7 @@ describe("createShellSandbox prepare, mark, take, finish", () => {
     if (run.mode !== "sandboxed") return;
     const out = run.hook({ command: "echo hi", cwd: project, env: { PATH: "/usr/bin" } });
     const scratch = (out.env.TMPDIR as string).replace(/\/$/, "");
-    expect(scratch.startsWith(join(realpathSync(tmpdir()), "freepi-hive-"))).toBe(true);
+    expect(scratch.startsWith(join(realpathSync(tmpdir()), "freepi-sandbox-"))).toBe(true);
     expect(existsSync(join(scratch, "home"))).toBe(true);
     expect(existsSync(join(scratch, "npm-cache"))).toBe(true);
     run.finish();
@@ -862,7 +862,7 @@ describe("createShellSandbox prepare, mark, take, finish", () => {
     expect(out.command).toContain("/bin/bash -c ");
     expect(out.command).toContain(`'echo '\\''it"s'\\'' && ls'`);
     expect(out.env.FREEPI_TOKEN).toBeUndefined();
-    expect(out.env.FREEPI_HIVE_CALL).toBe("c1");
+    expect(out.env.FREEPI_SANDBOX_CALL).toBe("c1");
     expect(out.cwd).toBe(project);
     expect(run.shell).toBe(trustedBinary());
     run.finish();
@@ -1325,7 +1325,7 @@ describe("macOS call-end cleanup (finish), with ps and lsof injected", () => {
         return {
           status: 0,
           stderr: "",
-          stdout: `${victim.pid} node server.js PATH=/usr/bin FREEPI_HIVE_CALL=c2 HOME=/x\n`,
+          stdout: `${victim.pid} node server.js PATH=/usr/bin FREEPI_SANDBOX_CALL=c2 HOME=/x\n`,
         };
       return { status: 1, stdout: "", stderr: "" };
     });
@@ -1348,7 +1348,11 @@ describe("macOS call-end cleanup (finish), with ps and lsof injected", () => {
           ? { status: 0, stdout: "", stderr: "" }
           : { status: 0, stderr: "", stdout: `${other.pid} 1 ${uid} 00:01\n` };
       if (file === "/bin/ps")
-        return { status: 0, stderr: "", stdout: `${other.pid} node FREEPI_HIVE_CALL=c3-longer FREEPI_HIVE_CALL=c30\n` };
+        return {
+          status: 0,
+          stderr: "",
+          stdout: `${other.pid} node FREEPI_SANDBOX_CALL=c3-longer FREEPI_SANDBOX_CALL=c30\n`,
+        };
       return { status: 1, stdout: "", stderr: "" };
     });
     const project = dir("p");
@@ -1399,7 +1403,7 @@ describe("macOS call-end cleanup (finish), with ps and lsof injected", () => {
 function scratchDirs(): string[] {
   const { readdirSync } = require("node:fs") as typeof import("node:fs");
   const base = realpathSync(tmpdir());
-  return readdirSync(base).filter((f) => f.startsWith("freepi-hive-"));
+  return readdirSync(base).filter((f) => f.startsWith("freepi-sandbox-"));
 }
 
 describe("sandboxCause", () => {

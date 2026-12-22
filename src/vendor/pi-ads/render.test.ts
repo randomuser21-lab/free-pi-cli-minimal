@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
-import { loadConfig } from "@freepi/shared";
 import { type AdsDeps, fetchAdNext, postImpression } from "./api";
 import { BANNER_WIDGET_ID, createBannerRenderer } from "./banner";
+import { loadConfig } from "./config";
 import { inferErrorFromRemainingBudget, mapErrorCode } from "./errors";
 import { createInlineRenderer, INLINE_WIDGET_ID } from "./inline";
 import {

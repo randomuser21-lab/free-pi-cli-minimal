@@ -22,8 +22,6 @@ export interface FooterInfo {
   model?: string;
   /** The active model is free: the name gets the fire and a "free" tag. */
   free?: boolean;
-  /** A tag shown dim after the model name instead of the free tag ("your OpenRouter key" on a model on the user's key). */
-  tag?: string;
   /** Active reasoning/thinking level ("off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"). */
   thinkingLevel?: string;
   /** Whether the active model supports reasoning/thinking. False renders "thinking: n/a". */
@@ -158,13 +156,7 @@ function footerLinesRaw(lines: string[], width: number, info: FooterInfo): strin
   const pct = info.contextPercent;
   const context = pct != null && pct >= CONTEXT_SHOWN_AT ? `${Math.round(pct)}% context` : "";
   const right = [context ? (pct! >= 80 ? context : dim(context)) : "", status].filter(Boolean).join(dim(" · "));
-  const modelBase = info.model
-    ? info.tag
-      ? `${info.model}${dim(` · ${info.tag}`)}`
-      : info.free
-        ? `\u{1F525} ${info.model}${dim(" · free")}`
-        : info.model
-    : "";
+  const modelBase = info.model ? (info.free ? `\u{1F525} ${info.model}${dim(" · free")}` : info.model) : "";
 
   if (!right) return [fitStandaloneLeft(modelBase, info, cwd, width)];
 
@@ -177,7 +169,6 @@ function footerLinesRaw(lines: string[], width: number, info: FooterInfo): strin
 type FooterModelInfo = {
   name?: string;
   free?: boolean;
-  tag?: string;
   thinkingLevel?: string;
   supportsThinking?: boolean;
 };
@@ -229,9 +220,8 @@ export function installFooterRightAlign(mode: object, model: () => FooterModelIn
       // fall back to pi's own lines
     }
     return footerLines(render(w), w, {
-      model: m.tag ? m.name : shortModelName(m.name),
+      model: shortModelName(m.name),
       free: m.free,
-      tag: m.tag,
       thinkingLevel,
       supportsThinking,
       contextPercent,
@@ -480,7 +470,7 @@ export function modelStatusText(
   const hit = /^Model: (\S+)$/.exec(message) ?? /^(Default) model: [^/\s]+\/(\S+)$/.exec(message);
   if (!hit) return message;
   const id = hit[2] ?? hit[1]!;
-  // Not a free-pi model (a model on the user's key): leave pi's line for the BYO notice that replaces it.
+  // A model without a known picker name (e.g. a model on the user's key): leave pi's line untouched.
   const name = shortModelName(nameFor(id));
   if (!name) return message;
   const base = hit[2] === undefined ? `✓ Model set to ${name}` : `✓ Default model set to ${name}`;

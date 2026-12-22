@@ -50,13 +50,13 @@ export function mapErrorCode(code: ErrorCode): string {
     case "consent_required":
       return "consent required — restart Freepi to review the terms";
     case "upgrade_required":
-      return "your free-pi-cli is out of date — run `npx free-pi-cli@latest`";
+      return "your free-pi-cli is out of date — reinstall free-pi-cli";
     case "hourly_ceiling":
       return "daily allowance still applies — it refills at midnight UTC";
     case "account_review":
       return "this account is under review — contact support";
     case "ads_required":
-      return "ads aren't displaying for this account, so free completions are paused — run Freepi through `npx free-pi-cli@latest`, then retry";
+      return "ads aren't displaying for this account, so free completions are paused — restart or reinstall free-pi-cli, then retry";
     case "guest_allowance":
       return "guest trial used up — run /login to sign in (GitHub recommended for the larger daily allowance)";
     case "guest_unavailable":
@@ -76,8 +76,6 @@ export function mapErrorCode(code: ErrorCode): string {
       return "this conversation is too long — run /compact or start a new session with /new";
     case "reward_required":
       return "This model is only for reward holders. Finish an EARN task from your terminal to unlock it, or switch models with /model.";
-    case "subagents_unavailable":
-      return "Subagents run on the free Particle model, or with credits. Switch with /model or add credits at freepi.ai/buy.";
     case "first_prompt_too_long":
       return "new and guest accounts can send only short messages until they are verified — shorten your message, or sign in with GitHub to lift the limit";
     // Codes the server sends outside the limit vocabulary. This meter never maps them (it only infers daily_cap, see
@@ -94,12 +92,10 @@ export function mapErrorCode(code: ErrorCode): string {
     case "failed":
     case "install_in_use":
     case "misconfigured":
-    case "bug_report_limit":
     case "ip_blocked":
     case "request_aborted":
     case "insufficient_credits":
     case "upstream_rate_limited":
-    case "video_unavailable_for_account":
     case "not_found":
     case "already_used":
       throw new Error(`unhandled error code: ${code}`);

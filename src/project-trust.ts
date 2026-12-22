@@ -8,7 +8,7 @@
 // answer or a saved yes in the trust store. A folder with nothing to protect
 // is untrusted, not trusted: nothing loads from it anyway, and resources
 // written later (a model can create .pi/ mid-session) stay ignored on /new,
-// /resume, /fork, /reload and in subagents. The SDK's own warning then tells
+// /resume, /fork and /reload. The SDK's own warning then tells
 // the user to use /trust and restart.
 //
 // The answer is saved in pi's ProjectTrustStore under free-pi's agent dir,

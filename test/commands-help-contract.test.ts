@@ -1,7 +1,7 @@
 // Contract test for slash-command registration and /help completeness across account modes.
 // Protects against commands silently disappearing, leaking into the wrong mode, or drifting
 // out of sync with /help when splitting commands.ts or reorganizing /help.
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,22 +20,6 @@ function tempDir(prefix: string): string {
 
 const origAgentDir = process.env.PI_CODING_AGENT_DIR;
 const origToolExecRender = (ToolExecutionComponent.prototype as unknown as { render: unknown }).render;
-let prevHive: string | undefined;
-let prevByo: string | undefined;
-
-beforeEach(() => {
-  prevHive = process.env.FREEPI_HIVE;
-  prevByo = process.env.FREEPI_BYO;
-  delete process.env.FREEPI_HIVE;
-  delete process.env.FREEPI_BYO;
-});
-
-afterEach(() => {
-  if (prevHive === undefined) delete process.env.FREEPI_HIVE;
-  else process.env.FREEPI_HIVE = prevHive;
-  if (prevByo === undefined) delete process.env.FREEPI_BYO;
-  else process.env.FREEPI_BYO = prevByo;
-});
 
 afterAll(() => {
   if (origAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -147,11 +131,6 @@ describe("slash-command registration & /help contract", () => {
     }
   });
 
-  test("guest session omits /d (year-recap)", () => {
-    const cmds = collectRegisteredCommands(baseOpts({ guest: true }));
-    expect(cmds.map((c) => c.name)).not.toContain("d");
-  });
-
   test("removed promo commands stay unregistered", () => {
     const savedCredits = createSavedCreditsGuard({
       providerName: PROVIDER_NAME,
@@ -160,12 +139,7 @@ describe("slash-command registration & /help contract", () => {
       readMode: () => "ask",
       setAuto: () => true,
     });
-    const cmds = collectRegisteredCommands(
-      baseOpts({
-        startupMe: { me: { owner_unlimited: true }, jwt: "test-jwt", at: Date.now() },
-        savedCredits,
-      }),
-    );
+    const cmds = collectRegisteredCommands(baseOpts({ savedCredits }));
     const names = cmds.map((c) => c.name);
     expect(names).not.toContain("gift");
     expect(names).not.toContain("spend-bonus-credits");

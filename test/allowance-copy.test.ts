@@ -12,11 +12,7 @@ const FILES = [
   "packages/cli/src/commands.ts",
   "packages/cli/src/header.ts",
   "packages/cli/src/run.ts",
-  "packages/cli/src/usage-tool.ts",
   "packages/cli/src/web-tools.ts",
-  "packages/cli/src/image-tool.ts",
-  "packages/cli/src/vision-tool.ts",
-  "packages/cli/src/bug-report.ts",
   "packages/cli/src/refill-card.ts",
   "packages/pi-ads/src/errors.ts",
   "packages/shared/src/credits.ts",
@@ -39,7 +35,7 @@ test("no user-facing string promises 15,000 credits a day or a comeback bonus", 
   for (const f of FILES) {
     const p = resolveFile(f);
     if (!p) continue;
-    // Standalone fork: files removed from the CLI (usage/bug-report/etc.) are skipped; monorepo keeps all.
+    // Standalone fork: files removed from the CLI are skipped; monorepo keeps all.
     if (!IN_MONOREPO && !existsSync(p)) continue;
     readFileSync(p, "utf8")
       .split("\n")

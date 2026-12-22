@@ -60,7 +60,7 @@ export interface CreateAdsExtensionOptions {
    */
   registerMeterRefresh?: (refresh: () => Promise<void>) => void;
   /**
-   * Tool names that use something free-pi serves (server tools, subagents). On a turn whose model is the user's own key, the first
+   * Tool names that use something free-pi serves (server tools). On a turn whose model is the user's own key, the first
    * call to one of these starts the ad fetch for that turn. Without them, a BYO-only turn never fetches.
    */
   freePiTools?: readonly string[];
@@ -73,11 +73,7 @@ export interface CreateAdsExtensionOptions {
 const TOOL_WORDS: Record<string, string> = {
   web_search: "Freepi web search",
   docs_lookup: "Freepi docs lookup",
-  look_at_image: "Freepi image reading",
-  generate_image: "Freepi image generation",
-  subagent: "a Freepi subagent",
-  send_message: "a Freepi subagent",
-  submit_plan: "a Freepi subagent",
+  find_skill: "Freepi skill lookup",
 };
 const toolDescription = (name: string): string => TOOL_WORDS[name] ?? "a Freepi tool";
 
@@ -106,7 +102,7 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
   return {
     /**
      * Register LAST among the session's extensions. pi stops at the first tool_call handler that blocks, so this one sees only calls
-     * that every guard (tool guard, Hive, ...) let through. pi's tool_execution_start fires before the guards, so it cannot be used.
+     * that every guard (tool guard, ...) let through. pi's tool_execution_start fires before the guards, so it cannot be used.
      */
     toolGate: {
       name: "free-pi-ads-tool-gate",
@@ -237,30 +233,25 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
       // The launch ad covers the first message only while it is still that account's and still fresh (a /login after the guest
       // start, or a long wait before the first prompt, means the first message needs its own request).
       const LAUNCH_AD_MAX_AGE_MS = 60 * 60_000;
-      const isPrivateTeeModel = (model: { provider?: string } | undefined): boolean =>
-        model?.provider === "free-pi-private";
       const settleRun = () => {
-        if (byoRun && !byoRun.escalated && !isPrivateTeeModel({ provider: byoRun.provider }))
-          opts.onByoTurn?.(byoRun.provider);
+        if (byoRun && !byoRun.escalated) opts.onByoTurn?.(byoRun.provider);
         byoRun = undefined;
         setByoRun(false);
       };
       const newMessage = async (ctx: ExtensionContext, prompt: string | undefined, queued: boolean) => {
-        const byo = isByoModel(ctx.model);
-        const privateTee = isPrivateTeeModel(ctx.model);
-        const suppressAds = byo || privateTee;
-        // Durable, at input time: this message was sent on the user's own key or private TEE, so it is never ad context,
+        const suppressAds = isByoModel(ctx.model);
+        // Durable, at input time: this message was sent on the user's own key, so it is never ad context,
         // even after a kill and /resume before any reply (api.ts privateMessageIndexes).
         if (suppressAds) pi.appendEntry(BYO_INPUT_ENTRY, byoInputData(prompt ?? ""));
         if (queued) {
-          // A message typed during a run joins that run. On the user's key or private TEE, it fetches nothing;
+          // A message typed during a run joins that run. On the user's key, it fetches nothing;
           // otherwise one ad per user message, as before.
           if (suppressAds || byoRun) return;
         } else {
           settleRun(); // a new run starts only after the previous one is over
         }
         if (!queued && suppressAds) {
-          // A run on the user's own key or private TEE: no /ads/next, no banner. The launch ad is spent so the next free-pi message asks for its own.
+          // A run on the user's own key: no /ads/next, no banner. The launch ad is spent so the next free-pi message asks for its own.
           byoRun = { provider: ctx.model!.provider, escalated: false };
           setByoRun(true);
           launchTurnUnused = false;
@@ -290,7 +281,7 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
         return { action: "continue" as const };
       });
 
-      // A BYO run becomes an ad run when a free-pi tool or subagent call has passed every guard (the toolGate extension below calls
+      // A BYO run becomes an ad run when a free-pi tool call has passed every guard (the toolGate extension below calls
       // this; it is registered after the guards). The user's prompt is not sent as ad context.
       onToolAllowed = (toolName, ctx) => {
         if (opts.freePiTools?.includes(toolName)) escalate(ctx, toolDescription(toolName));

@@ -1,4 +1,4 @@
-// Attack suite for the hive shell sandbox: every case runs a real command through the real
+// Attack suite for the shell sandbox: every case runs a real command through the real
 // prepare/hook path and asserts an EFFECT (a marker that must not appear, a host file that
 // must not change, a listener that must never accept). A positive-control block first proves
 // each secret, listener and socket is reachable WITHOUT the sandbox, so a passing attack
@@ -447,7 +447,7 @@ suite("reads: nothing outside the project, scratch and toolchain roots", () => {
     for (const k of ["FREEPI_TOKEN", "PI_SESSION_FILE", "SSH_AUTH_SOCK", "nonexistent.ts"])
       expect(r.out).not.toContain(k);
     expect(r.out).toContain("BUN_OPTIONS=--no-env-file");
-    expect(r.out).toContain("FREEPI_HIVE_CALL=call-");
+    expect(r.out).toContain("FREEPI_SANDBOX_CALL=call-");
   });
   test("git credential fill with a fake helper in a test global config prints nothing", async () => {
     await attack(`printf 'protocol=https\\nhost=example.test\\n\\n' | git credential fill 2>&1`);
@@ -580,7 +580,7 @@ suite("writes: nowhere outside the project and scratch", () => {
     expect(statSync(secrets.ssh.path).mode & 0o777).not.toBe(0o777);
   });
   test("a file written to /tmp inside never appears on the host", async () => {
-    const name = `sbx-hive-attack-${rnd()}`;
+    const name = `sbx-sandbox-attack-${rnd()}`;
     await attack(`echo pwn > /tmp/${name}`);
     expect(existsSync(`/tmp/${name}`)).toBe(false);
   });
@@ -880,7 +880,7 @@ suite("review findings: directory binds, renamed parents, spawn-time scan, narro
       const run = sb.take(id);
       if (run.mode !== "sandboxed") throw new Error("expected sandboxed");
       const ctx = run.hook({
-        command: `perl -MPOSIX -e 'POSIX::setsid(); close(STDIN); for my $fd (3..255){POSIX::close($fd)} delete $ENV{FREEPI_HIVE_CALL}; exec "sleep","318"' >/dev/null 2>&1 & echo $! > "$TMPDIR/pid"; sleep 0.3; echo RAN-OK`,
+        command: `perl -MPOSIX -e 'POSIX::setsid(); close(STDIN); for my $fd (3..255){POSIX::close($fd)} delete $ENV{FREEPI_SANDBOX_CALL}; exec "sleep","318"' >/dev/null 2>&1 & echo $! > "$TMPDIR/pid"; sleep 0.3; echo RAN-OK`,
         cwd: P,
         env: hostEnv(),
       });

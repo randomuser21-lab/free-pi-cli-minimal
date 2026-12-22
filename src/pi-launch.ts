@@ -259,9 +259,9 @@ export function compactFreeModels(opts: LaunchOptions): Array<{ provider: string
 }
 
 // The exact, closed set of tool names the shipped distro ever
-// legitimately runs — SAFE_TOOLS' built-ins, the registered custom tools
-// (free_pi_usage, U5; free_pi_buy_credits; free_pi_docs), and
-// pi's `codemode` and `tool_search` (2026-10-13, user-added MCP servers). MCP
+// legitimately runs — SAFE_TOOLS' built-ins, the registered tools (background
+// shell, web search, docs lookup, skill lookup), and pi's `codemode` and
+// `tool_search` (2026-10-13, user-added MCP servers). MCP
 // tools themselves (`mcp__<server>__<tool>` and the three MCP resource tools)
 // are not listed: the user picks those servers, and tool-guard.ts admits them
 // by name shape. Used two ways, belt

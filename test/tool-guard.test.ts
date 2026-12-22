@@ -81,7 +81,7 @@ describe("createToolGuardExtension", () => {
     }) as { name: string; factory: (pi: ExtensionAPI) => void };
     ext.factory(pi);
 
-    const result = await handlers.get("tool_call")![0]!(toolCallEvent("subagent"));
+    const result = await handlers.get("tool_call")![0]!(toolCallEvent("rogue_tool"));
     // block, but NOT terminate — refuse the single rogue call, keep the session
     // alive (avoids a false-positive session-kill if the SDK ever emits a legit
     // tool under an unlisted name).
@@ -95,7 +95,7 @@ describe("createToolGuardExtension", () => {
     await Promise.resolve();
     expect(reportedCalls).toHaveLength(1);
     expect(reportedCalls[0]!.url).toBe("https://api.test/telemetry/tool-guard");
-    expect(reportedCalls[0]!.body).toEqual({ tool_name: "subagent" });
+    expect(reportedCalls[0]!.body).toEqual({ tool_name: "rogue_tool" });
   });
 
   test("a reporting failure never throws out of the handler (best-effort)", async () => {
@@ -110,7 +110,7 @@ describe("createToolGuardExtension", () => {
     }) as { name: string; factory: (pi: ExtensionAPI) => void };
     ext.factory(pi);
 
-    const result = await handlers.get("tool_call")![0]!(toolCallEvent("subagent"));
+    const result = await handlers.get("tool_call")![0]!(toolCallEvent("rogue_tool"));
     expect(result?.block).toBe(true);
   });
 
@@ -297,7 +297,7 @@ describe("createToolGuardExtension — MCP names (2026-10-13)", () => {
     expect(await run(name)).toBeUndefined();
   });
 
-  test.each(["subagent", "mcp_stub_echo", "xmcp__stub__echo", "read_mcp_resources", "list_mcp"])(
+  test.each(["rogue_tool", "mcp_stub_echo", "xmcp__stub__echo", "read_mcp_resources", "list_mcp"])(
     "%s is still blocked",
     async (name) => {
       expect((await run(name))?.block).toBe(true);

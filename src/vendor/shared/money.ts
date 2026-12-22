@@ -9,12 +9,3 @@ export function usdToMicros(value: string | number): bigint {
   const micros = BigInt(whole || "0") * 1_000_000n + BigInt(`${frac}000000`.slice(0, 6));
   return negative ? -micros : micros;
 }
-
-/** Display-only: integer micros → JS number at the API boundary (never fed back into a cap). */
-export function microsToUsdNumber(micros: bigint): number {
-  const negative = micros < 0n;
-  const abs = negative ? -micros : micros;
-  const whole = abs / 1_000_000n;
-  const frac = (abs % 1_000_000n).toString().padStart(6, "0");
-  return Number(`${negative ? "-" : ""}${whole}.${frac}`);
-}

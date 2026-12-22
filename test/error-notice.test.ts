@@ -7,8 +7,6 @@ import {
   CONCURRENT_SESSION_FALLBACK,
   createActiveLimitTracker,
   createErrorNoticeExtension,
-  createHourlyNoRetryExtension,
-  createNoRetryLimitExtension,
   formatLimitEnvelope,
   friendlyRawText,
   HOURLY_LIMIT_FALLBACK,
@@ -706,107 +704,6 @@ describe("inline error rewrite (message_end)", () => {
   });
 });
 
-describe("free-pi-hourly-no-retry extension (subagent sessions, #2100)", () => {
-  function setup() {
-    const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
-    const ext = createHourlyNoRetryExtension();
-    (ext as { factory: (pi: ExtensionAPI) => void }).factory({
-      on: (n: string, h: (e: unknown, c: unknown) => unknown) => {
-        handlers[n] = h;
-      },
-    } as unknown as ExtensionAPI);
-    return handlers;
-  }
-  const err = (code: string, message: string, status = 429, extra: object = {}, provider = "free-pi") => ({
-    role: "assistant",
-    provider,
-    stopReason: "error",
-    errorMessage: `${status}: ${JSON.stringify({ message, code, type: "free_pi_error", ...extra })}`,
-  });
-  const rewrite = (h: ReturnType<typeof setup>, msg: object) =>
-    (
-      h["message_end"]!({ type: "message_end", message: msg }, {}) as
-        | { message: { errorMessage: string; freePiRawError?: string } }
-        | undefined
-    )?.message;
-
-  test("registers only message_end under its own name — no turn_end, no notices, no UI", () => {
-    const ext = createHourlyNoRetryExtension();
-    expect(ext.name).toBe("free-pi-hourly-no-retry");
-    expect(Object.keys(setup())).toEqual(["message_end"]);
-  });
-
-  test("a free-pi 429 hourly_ceiling is rewritten to the same friendly non-retryable text as the lead, raw kept", () => {
-    const h = setup();
-    const msg = err("hourly_ceiling", "server text", 429, {
-      limit: "hourly_ceiling",
-      retry_after_seconds: 2700,
-      remaining_credits_today: 12000,
-      allowance_credits: 15000,
-    });
-    expect(isRetryableAssistantError(msg as never)).toBe(true);
-    const out = rewrite(h, msg)!;
-    expect(out.errorMessage).toBe("hourly limit, back in 45 min, 12,000 credits left today");
-    expect(out.errorMessage).not.toContain("429");
-    expect(isRetryableAssistantError(out as never)).toBe(false);
-    expect(out.freePiRawError).toBe(msg.errorMessage);
-    expect(isContextOverflow(out as never, 0)).toBe(isContextOverflow(msg as never, 0));
-  });
-
-  test("server wording that itself looks transient falls back to the fixed non-retryable line", () => {
-    const h = setup();
-    const out = rewrite(
-      h,
-      err("hourly_ceiling", "server busy, try your request again", 429, { limit: "hourly_ceiling" }),
-    )!;
-    expect(out.errorMessage).toBe(HOURLY_LIMIT_FALLBACK);
-    expect(isRetryableAssistantError(out as never)).toBe(false);
-  });
-
-  test("non-retryable 429/409 limit codes (daily_cap, rolling_cap, cap_hit, concurrent_session) are also rewritten to non-retryable in subagents", () => {
-    const h = setup();
-    expect(createNoRetryLimitExtension().name).toBe("free-pi-hourly-no-retry");
-    for (const [code, status] of [
-      ["daily_cap", 429],
-      ["rolling_cap", 429],
-      ["cap_hit", 429],
-      ["concurrent_session", 429],
-      ["concurrent_session", 409],
-    ] as const) {
-      const msg = err(code, "rate limit exceeded", status, {
-        limit: code,
-        remaining_credits_today: 0,
-        allowance_credits: 15000,
-      });
-      const out = rewrite(h, msg)!;
-      expect(out, `${code}:${status}`).toBeDefined();
-      expect(isRetryableAssistantError(out as never), `${code}:${status}`).toBe(false);
-      expect(out.freePiRawError).toBe(msg.errorMessage);
-    }
-  });
-
-  test("transient 429 codes, a 503, a raw 5xx body and non-errors are untouched", () => {
-    const h = setup();
-    for (const m of [
-      err("concurrent", "one request at a time", 429, { limit: "concurrent" }),
-      err("guest_allowance", "guest trial spent", 429, { limit: "guest_allowance" }),
-      err("internal_error", "boom", 503),
-      { role: "assistant", provider: "free-pi", stopReason: "error", errorMessage: "503 status code (no body)" },
-      { role: "assistant", provider: "free-pi", stopReason: "error", errorMessage: "something odd happened" },
-      { role: "assistant", provider: "free-pi", stopReason: "stop" },
-      { role: "toolResult" },
-    ]) {
-      expect(rewrite(h, m)).toBeUndefined();
-    }
-  });
-
-  test("another provider's 429 hourly_ceiling-shaped error stays raw", () => {
-    const h = setup();
-    const msg = err("hourly_ceiling", "server text", 429, { limit: "hourly_ceiling" }, "google");
-    expect(rewrite(h, msg)).toBeUndefined();
-  });
-});
-
 describe("an empty-body 499 (request cut off, #1942)", () => {
   const SDK_TEXT = "499 status code (no body)";
   const mk = () => {
@@ -895,28 +792,6 @@ describe("image screening 503 does not retry 4 times (#2307)", () => {
       expect(out!.freePiRawError).toBe(msg.errorMessage);
     }
     expect(IMAGE_SCREEN_UNAVAILABLE_FALLBACK).toContain("not restricted");
-  });
-
-  test("subagent no-retry extension also flips 503 image_screen_unavailable to non-retryable", () => {
-    const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
-    const ext = createHourlyNoRetryExtension();
-    (ext as { factory: (pi: ExtensionAPI) => void }).factory({
-      on: (n: string, h: (e: unknown, c: unknown) => unknown) => {
-        handlers[n] = h;
-      },
-    } as unknown as ExtensionAPI);
-    const msg = err503(
-      "image_screen_unavailable",
-      "Image safety checking is temporarily unavailable due to a server outage (your account is not restricted).",
-    );
-    const out = (
-      handlers["message_end"]!({ type: "message_end", message: msg }, {}) as
-        | { message: { errorMessage: string; freePiRawError?: string } }
-        | undefined
-    )?.message;
-    expect(out).toBeDefined();
-    expect(isRetryableAssistantError(out as never)).toBe(false);
-    expect(out!.freePiRawError).toBe(msg.errorMessage);
   });
 });
 

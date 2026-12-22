@@ -275,7 +275,7 @@ describe("renderer by mode", () => {
 
   test("a tool with no renderer of its own still shows its text on ctrl+o", () => {
     const s = setup();
-    const r = s.resolver("free_pi_buy_credits", () => undefined);
+    const r = s.resolver("find_skill", () => undefined);
     const res = out("Open this link to pay:\nhttps://freepi.ai/buy/abc");
     const text = render(
       r.renderResult(

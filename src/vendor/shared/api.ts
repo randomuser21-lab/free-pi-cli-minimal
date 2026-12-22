@@ -74,7 +74,6 @@ export const ExperimentAssignmentSchema = z.object({
   // retain.first_task: only present when the owner has switched the experiment on.
   first_task: ExperimentVariantSchema.optional(),
 });
-export type ExperimentAssignment = z.infer<typeof ExperimentAssignmentSchema>;
 
 export const GuestStartResponseSchema = z.object({
   token: z.string(),
@@ -86,7 +85,6 @@ export const GuestStartResponseSchema = z.object({
   claim_code: z.string().optional(),
   github_bonus_credits: z.number().int().optional(),
 });
-export type GuestStartResponse = z.infer<typeof GuestStartResponseSchema>;
 
 export const FunnelEventNameSchema = z.enum([
   "device_code_shown",
@@ -102,30 +100,9 @@ export const FunnelEventNameSchema = z.enum([
 ]);
 export type FunnelEventName = z.infer<typeof FunnelEventNameSchema>;
 
-/** Signed-in refill / next-day card. Absent for guests (no bonus amounts). */
-export const ReturnBonusSurfaceSchema = z.object({
-  show_card: z.boolean(),
-  /** Next-day "your credits are back" nudge (first billed UTC day is in the past). */
-  credits_back: z.boolean(),
-  day2_granted: z.boolean(),
-  day7_granted: z.boolean(),
-});
-export type ReturnBonusSurface = z.infer<typeof ReturnBonusSurfaceSchema>;
-
-/** Streaks (server-owned). `message` is a ready-to-print line, present only for eligible accounts. */
-export const StreakSurfaceSchema = z.object({
-  days: z.number().int(),
-  next_milestone_day: z.number().int().nullable(),
-  next_reward_credits: z.number().int().nullable(),
-  eligible: z.boolean(),
-  message: z.string().optional(),
-});
-export type StreakSurface = z.infer<typeof StreakSurfaceSchema>;
-
 // ---- GET /me, GET /me/stats ----
 
 export const AccountTierSchema = z.enum(["new", "young", "established"]);
-export type AccountTier = z.infer<typeof AccountTierSchema>;
 
 export const UsageLaneSchema = z.enum(["standard", "fallback", "wait"]);
 export type UsageLane = z.infer<typeof UsageLaneSchema>;
@@ -143,22 +120,6 @@ export const EarnRewardSurfaceSchema = z.object({
 });
 export type EarnRewardSurface = z.infer<typeof EarnRewardSurfaceSchema>;
 
-/** The slow tier as /me and /me/stats show it. `line` is server-owned text; older CLIs show it through `notice`. */
-export const SlowTierSurfaceSchema = z.object({ until: z.string(), line: z.string() });
-export type SlowTierSurface = z.infer<typeof SlowTierSurfaceSchema>;
-
-export const SubscriptionSurfaceSchema = z.object({
-  plan_id: z.enum(["verified", "mini", "pro", "max"]),
-  plan_name: z.string(),
-  source: z.enum(["stripe_sub", "prepaid_pass", "admin_comp"]),
-  period_end: z.string(),
-  cancel_at_period_end: z.boolean(),
-  has_portal: z.boolean(),
-  /** True for Pro and Max; false for Mini ($5 still shows ads). Optional for older server compatibility. */
-  ad_free: z.boolean().optional(),
-});
-export type SubscriptionSurface = z.infer<typeof SubscriptionSurfaceSchema>;
-
 export const MeResponseSchema = z.object({
   user_id: z.string(),
   handle: z.string(),
@@ -171,8 +132,6 @@ export const MeResponseSchema = z.object({
   credit_usd: z.number(),
   /** Consent version the user last accepted; the CLI re-prompts when it differs from its own. Absent on old servers. */
   consent_version: z.string().nullable().optional(),
-  /** True for an account on the owner list (ABUSE_EXEMPT_GITHUB_IDS): the CLI then offers /gift. Server-decided; absent for everyone else. */
-  owner_unlimited: z.boolean().optional(),
   /** Server-owned plain-text line for the meter widget; present only when free budget AND credit are both exhausted. Rendered as text, never interpreted. */
   notice: z.string().optional(),
   /** A fresh short-lived buy-page URL. Never cache it. */
@@ -183,8 +142,6 @@ export const MeResponseSchema = z.object({
   refill_at: z.string().optional(),
   lane: UsageLaneSchema.optional(),
   bonus_credits: z.number().optional(),
-  /** Remaining promotional wallet (return bonuses + referral one-shots). Older CLIs ignore it. */
-  bonus_wallet_credits: z.number().optional(),
   /** Credit tiers: premium credits = bought + gifted (never reset). Display-only; absent on old servers. */
   premium_credits: z.number().optional(),
   premium_bought_credits: z.number().optional(),
@@ -198,8 +155,6 @@ export const MeResponseSchema = z.object({
   credit_tiers: z.boolean().optional(),
   /** Server-owned one-line text on how to get premium credits (Earn and/or Buy). */
   premium_get_line: z.string().optional(),
-  /** Treatment wall line, e.g. "use your bonus — 2,000 credits left". */
-  use_bonus: z.string().optional(),
   /** True when this JWT is a guest trial (provider=guest). Older CLIs ignore it. */
   guest: z.boolean().optional(),
   /** Server asks the CLI to start GitHub device flow (first task done or allowance gone). */
@@ -210,10 +165,6 @@ export const MeResponseSchema = z.object({
   guest_near_wall: z.boolean().optional(),
   /** Sticky A/B assignments for this account. Older CLIs ignore it. */
   experiments: ExperimentAssignmentSchema.optional(),
-  /** Signed-in only. Guests never receive this object (bonus amounts stay off their path). */
-  return_bonus: ReturnBonusSurfaceSchema.optional(),
-  /** Signed-in only, absent when STREAKS_ENABLED=off. Older CLIs ignore it. */
-  streak: StreakSurfaceSchema.optional(),
   /**
    * visible_allowance experiment: true = show the remaining-credits counter
    * at startup, /model, and the status line. Optional so older CLIs ignore it.
@@ -223,12 +174,6 @@ export const MeResponseSchema = z.object({
   choice_prompts_arm: z.enum(["control", "treatment"]).optional(),
   /** Soonest-ending active earn reward, or null. Absent on old servers. */
   earn_reward: EarnRewardSurfaceSchema.nullable().optional(),
-  /** Time-limited perks the account holds (spend grants), e.g. a model that is free until `ends_at`. Absent when none. */
-  active_perks: z.array(z.object({ kind: z.string(), models: z.array(z.string()), ends_at: z.string() })).optional(),
-  /** Slow tier (SLOW_TIER=on), present only while the account is in it: the end date and the one-line explanation, which is also `notice`. */
-  slow_tier: SlowTierSurfaceSchema.optional(),
-  /** Active subscription plan (Mini/Pro/Max), present only when an active non-revoked period covers now. */
-  subscription: SubscriptionSurfaceSchema.optional(),
 });
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
@@ -245,14 +190,13 @@ export const AdCreativeSchema = z.object({
 });
 export type AdCreative = z.infer<typeof AdCreativeSchema>;
 
-// /ads/next response creative only. Stored (own/admin/hive) creatives stay text-only; the image
+// /ads/next response creative only. Stored (own/admin) creatives stay text-only; the image
 // urls are Gravity's and are sent to desktop/web clients only.
 export const AdNextCreativeSchema = AdCreativeSchema.extend({
   icon_url: z.string().optional(),
   image_url: z.string().optional(),
   brand_name: z.string().optional(),
 });
-export type AdNextCreative = z.infer<typeof AdNextCreativeSchema>;
 
 // 200 response body; a 204 (no active ad) carries no body.
 export const AdNextResponseSchema = z.object({
@@ -320,7 +264,7 @@ export const ClientVersionResponseSchema = z.object({
         unavailable: z.boolean().optional(),
         // Cached, non-blocking route health. false = no healthy Particle/Surplus route right now. Absent = unknown.
         healthy: z.boolean().optional(),
-        // True when the model accepts direct image inputs in /v1/chat/completions (otherwise the CLI uses look_at_image).
+        // True when the model accepts direct image inputs in /v1/chat/completions.
         vision: z.boolean().optional(),
         // Optional model checkpoint / snapshot label (e.g. "1214"). Absent when unknown or omitted.
         checkpoint: z.string().optional(),
@@ -357,7 +301,6 @@ export const ClientVersionResponseSchema = z.object({
   // Only when DESKTOP_DOWNLOAD_URL is configured.
   desktop_download_url: z.string().optional(),
 });
-export type ClientVersionResponse = z.infer<typeof ClientVersionResponseSchema>;
 
 // ---- POST /session/reset (0.2.6: /close-other-session) ----
 
@@ -365,15 +308,8 @@ export const SessionResetResponseSchema = z.object({
   // true = a stuck lease was cleared; false = nothing was held (already free).
   released: z.boolean(),
 });
-export type SessionResetResponse = z.infer<typeof SessionResetResponseSchema>;
 
 export { parseReferralCode, REFERRAL_CODE_MAX, REFERRAL_CODE_PATTERN } from "./referral-code";
 // Re-exported here (not from index.ts) so the public-CLI mirror's held-back
 // index.ts does not need a review. Same pattern as the sign-up tracking and referral fields.
-export {
-  ASKED_SIGNUP_SRCS,
-  parseSignupSrc,
-  SIGNUP_SRC_MAX,
-  SIGNUP_SRC_PATTERN,
-  SIGNUP_SRC_YEAR_RECAP,
-} from "./signup-src";
+export { parseSignupSrc, SIGNUP_SRC_MAX, SIGNUP_SRC_PATTERN } from "./signup-src";

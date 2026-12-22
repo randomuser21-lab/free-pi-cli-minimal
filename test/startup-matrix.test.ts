@@ -3,7 +3,7 @@
 // 2. Multi-experiment prompt precedence / non-stacking
 // 3. Non-interactive (stdinIsTTY: false) behavior across auth states
 // 4. startupNotes aggregation & flushNotes() on abort
-// 5. Combined CLI-flag edge cases (--redeem, --model, --ref)
+// 5. Combined CLI-flag edge cases (--model, --ref)
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,13 +22,7 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-const ISOLATED_ENV_KEYS = [
-  "FREEPI_RESUME_RECENT_HOURS",
-  "FREEPI_NO_GRAVITY_PIXEL",
-  "FREEPI_NO_INTRO",
-  "FREEPI_AUTO_UPDATED",
-  "FREEPI_UPDATE_RESUME_ATTEMPTED",
-] as const;
+const ISOLATED_ENV_KEYS = ["FREEPI_NO_GRAVITY_PIXEL", "FREEPI_NO_INTRO"] as const;
 
 let savedEnv: Record<string, string | undefined> = {};
 
@@ -92,13 +86,6 @@ function startStartupStub(cfg: StubConfig = {}) {
       }
       if (req.method === "POST" && url.pathname === "/telemetry/experiment") {
         return Response.json({ ok: true });
-      }
-      if (req.method === "POST" && url.pathname === "/me/redeem") {
-        return Response.json({
-          ok: true,
-          credits_added: 5000,
-          balance: 5000,
-        });
       }
       return new Response("not found", { status: 404 });
     },

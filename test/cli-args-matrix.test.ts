@@ -1,5 +1,5 @@
 // Unified CLI-argument matrix test. Locks down the contract across parseCliArgs,
-// parseResumeFlags, parseAttributionFlags, parseModelFlag and parseRedeemFlag
+// parseResumeFlags, parseAttributionFlags and parseModelFlag
 // before unifying or extending argument parsing.
 import { describe, expect, test } from "bun:test";
 import { parseAttributionFlags, parseCliArgs, parseModelFlag } from "../src/cli-args";

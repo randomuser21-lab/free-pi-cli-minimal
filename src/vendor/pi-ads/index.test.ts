@@ -25,7 +25,7 @@ function adResponse() {
 }
 
 /** `bannerGate`, when it returns a promise, holds that banner fetch until it resolves. */
-async function setup(bannerGate?: () => Promise<void> | undefined, tools = ["web_search", "subagent"]) {
+async function setup(bannerGate?: () => Promise<void> | undefined, tools = ["web_search", "find_skill"]) {
   const handlers = new Map<string, Handler>();
   // The session, as pi keeps it: appendEntry adds a custom entry, like pi's SessionManager.
   const branch: Array<Record<string, unknown>> = [];
@@ -584,14 +584,14 @@ describe("bring your own key: no ads on a turn that runs only on the user's key"
     t.shutdown();
   });
 
-  test("a BYO turn that calls a free-pi server tool or subagent fetches once, with the context opt-out and no prompt", async () => {
+  test("a BYO turn that calls a free-pi server tool fetches once, with the context opt-out and no prompt", async () => {
     const t = await setup();
     t.setModel("openrouter");
     await t.userMessage();
     await t.toolCall("read"); // local tool: still no ad
     expect(t.adRequests).toHaveLength(1);
     await t.toolCall("web_search");
-    await t.toolCall("subagent");
+    await t.toolCall("find_skill");
     expect(t.adRequests).toHaveLength(2);
     expect(t.adRequests[1]!.trigger).toBe("user_message");
     expect(t.adRequests[1]!.context).toBe("none");
@@ -620,9 +620,9 @@ describe("bring your own key: no ads on a turn that runs only on the user's key"
     t.shutdown();
   });
 
-  test("free-pi's own usage, credit and question tools also start the ad fetch", async () => {
-    for (const tool of ["free_pi_usage", "free_pi_buy_credits", "ask_user"]) {
-      const t = await setup(undefined, ["free_pi_usage", "free_pi_buy_credits", "ask_user"]);
+  test("free-pi's own search, skill and question tools also start the ad fetch", async () => {
+    for (const tool of ["web_search", "find_skill", "ask_user"]) {
+      const t = await setup(undefined, ["web_search", "find_skill", "ask_user"]);
       t.setModel("openai");
       await t.userMessage();
       await t.toolCall(tool);
@@ -765,7 +765,7 @@ describe("BYO turns never feed the server's remembered ad context", () => {
     t.shutdown();
   });
 
-  test("every free-pi request made during a run on the user's key (a subagent, a switch) says none", async () => {
+  test("every free-pi request made during a run on the user's key (a switch) says none", async () => {
     const t = await setup();
     t.setModel("openai");
     await t.userMessage("SECRET");
@@ -888,7 +888,7 @@ describe("BYO UX: say why an ad came back on a turn on the user's key (P13)", ()
     expect(t.notes).toEqual(["Ads are on for this turn: it used Freepi web search."]);
     await t.agentEnd();
     await t.userMessage();
-    await t.toolCall("subagent");
+    await t.toolCall("find_skill");
     expect(t.notes).toHaveLength(1);
     t.shutdown();
   });
