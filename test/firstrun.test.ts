@@ -19,6 +19,7 @@ import {
 import { createSessionManager, findLatestSession } from "../src/pi-launch";
 import { buildProviderConfig, MODEL_ID } from "../src/provider";
 import { type RunDeps, run } from "../src/run";
+import { SECRET_SHIELD_REMOVED_NOTICE } from "../src/secret-shield-notice";
 import { checkClientVersion } from "../src/update-check";
 import { CLI_VERSION } from "../src/version";
 
@@ -1497,5 +1498,41 @@ describe("ad context consent gate", () => {
     );
     stub.stop();
     expect(launched).toBe(false);
+  });
+});
+
+describe("Secret Shield migration warning", () => {
+  const runReturning = async (dir: string, configPath: string, logs: string[]) => {
+    const credentialsPath = join(dir, "credentials.json");
+    await saveJwt(credentialsPath, "test-jwt", { issuer: "http://127.0.0.1:1" });
+    return run(
+      baseDeps({
+        baseUrl: "http://127.0.0.1:1",
+        agentDir: dir,
+        credentialsPath,
+        configPath,
+        launchPi: async () => "final-session",
+        log: (m) => logs.push(m),
+      }),
+      ["node", "free-pi-cli"],
+    );
+  };
+
+  test("warns once at startup when secretShield was enabled", async () => {
+    const dir = tempDir();
+    const configPath = join(dir, "config.json");
+    writeFileSync(configPath, JSON.stringify({ secretShield: true }));
+    const logs: string[] = [];
+    expect(await runReturning(dir, configPath, logs)).toBe(0);
+    expect(await runReturning(dir, configPath, logs)).toBe(0);
+    expect(logs.filter((line) => line === SECRET_SHIELD_REMOVED_NOTICE)).toHaveLength(1);
+  });
+
+  test("warns when a legacy vault exists even if config.json is absent", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "secret-vault.json"), "{}");
+    const logs: string[] = [];
+    expect(await runReturning(dir, join(dir, "missing-config.json"), logs)).toBe(0);
+    expect(logs).toContain(SECRET_SHIELD_REMOVED_NOTICE);
   });
 });

@@ -27,6 +27,7 @@ afterAll(() => {
 
 function makeRepo(): string {
   const dir = makeDir();
+  mkdirSync(join(dir, ".git"), { recursive: true });
   mkdirSync(join(dir, "src", "nested"), { recursive: true });
   mkdirSync(join(dir, "docs"), { recursive: true });
   writeFileSync(
@@ -96,7 +97,7 @@ describe("fff hybrid search", () => {
     expect(await fffGrep(dir, { pattern: "TODO", path: "missing" }, undefined, ctx(dir))).toBeUndefined();
   });
 
-  test("grep avoids fff query constraint syntax so path/glob tokens stay literal", async () => {
+  test("grep keeps fff's query tokens and whitespace semantics on ripgrep", async () => {
     const dir = makeRepo();
     expect(await warmFff(dir)).toBe(true);
 
@@ -108,15 +109,54 @@ describe("fff hybrid search", () => {
       "under .* line",
       "foo [a-z]+ bar",
       "!node_modules TODO",
+      "const first",
+      "key:  value",
+      "type: string",
+      "type:ts alias",
+      " return",
+      "foo ",
     ]) {
       expect(await fffGrep(dir, { pattern }, undefined, ctx(dir))).toBeUndefined();
     }
 
-    // Plain phrases without constraint tokens and single-token patterns still use fff.
-    const phrase = await fffGrep(dir, { pattern: "const first" }, undefined, ctx(dir));
-    expect(phrase!.content[0].text).toContain("src/a.ts:1: const first = 1;");
+    // Single-token patterns without whitespace still use fff.
     const singleToken = await fffGrep(dir, { pattern: "*.ts", literal: true }, undefined, ctx(dir));
     expect(singleToken).toBeDefined();
+  });
+
+  test("uses fff only at the root of a git repo without .rgignore or .ignore overrides", async () => {
+    const dir = makeRepo();
+    expect(await warmFff(dir)).toBe(true);
+
+    // Subfolder of a git repo: parent .gitignore rules would be missed by fff.
+    const sub = join(dir, "src");
+    expect(await fffGrep(sub, { pattern: "TODO" }, undefined, ctx(sub))).toBeUndefined();
+    expect(await warmFff(sub)).toBe(false);
+
+    // Outside a git repo: fff omits hidden files and node_modules.
+    const plain = makeDir();
+    expect(await fffGrep(plain, { pattern: "TODO" }, undefined, ctx(plain))).toBeUndefined();
+    expect(await warmFff(plain)).toBe(false);
+
+    // .rgignore at the repo root is ignored by fff.
+    const withRgIgnore = makeRepo();
+    writeFileSync(join(withRgIgnore, ".rgignore"), "secret.env\n");
+    expect(await warmFff(withRgIgnore)).toBe(false);
+    expect(await fffGrep(withRgIgnore, { pattern: "TODO" }, undefined, ctx(withRgIgnore))).toBeUndefined();
+
+    // .ignore in a parent directory applies to rg but not to fff.
+    const parent = makeDir();
+    writeFileSync(join(parent, ".ignore"), "ignored.log\n");
+    const nestedRepo = join(parent, "repo");
+    mkdirSync(join(nestedRepo, ".git"), { recursive: true });
+    writeFileSync(join(nestedRepo, "a.js"), "// TODO nested\n");
+    expect(await warmFff(nestedRepo)).toBe(false);
+
+    // A .git file (worktree/submodule) is accepted like a .git directory.
+    const worktree = makeDir();
+    writeFileSync(join(worktree, ".git"), "gitdir: /tmp/example\n");
+    writeFileSync(join(worktree, "a.js"), "// TODO worktree\n");
+    expect(await warmFff(worktree)).toBe(true);
   });
 
   test("grep formats limits, long lines, no matches and abort", async () => {

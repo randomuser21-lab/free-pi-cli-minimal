@@ -29,6 +29,17 @@ export function readSpendBonusCredits(configPath: string): boolean {
   }
 }
 
+/** Secret Shield preference left by the original CLI: `true`, `false`, or `undefined` when absent/unreadable. */
+export function readSecretShield(configPath: string): boolean | undefined {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(configPath, "utf8"));
+    const value = (parsed as { secretShield?: unknown } | null)?.secretShield;
+    return typeof value === "boolean" ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function writeConfigKey(configPath: string, key: string, value: boolean): boolean {
   const tmpPath = `${configPath}.${process.pid}.tmp`;
   try {

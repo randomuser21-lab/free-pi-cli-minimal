@@ -44,6 +44,41 @@ const ctx = (cwd: string) => ({ cwd });
 const callTool = (tool: any, params: any, cwd: string) =>
   tool.execute("test", params, undefined, undefined, ctx(cwd) as never);
 
+describe("bash child-process grace patch", () => {
+  test("a destroyed, paused stream no longer blocks the post-exit grace timer", async () => {
+    const childProcessPath = join(PKG_DIR, "node_modules/@earendil-works/pi-coding-agent/dist/utils/child-process.js");
+    const { waitForChildProcess } = await import(pathToFileURL(childProcessPath).href);
+    const { EventEmitter } = await import("node:events");
+    const child = new EventEmitter() as any;
+    const makeStream = (state: { destroyed: boolean; paused: boolean }) => ({
+      get destroyed() {
+        return state.destroyed;
+      },
+      get readableEnded() {
+        return state.destroyed;
+      },
+      isPaused: () => state.paused,
+      once() {},
+      on() {},
+      removeListener() {},
+      destroy() {
+        state.destroyed = true;
+      },
+    });
+    child.stdout = makeStream({ destroyed: false, paused: false });
+    child.stderr = makeStream({ destroyed: true, paused: true });
+    const started = Date.now();
+    const promise = waitForChildProcess(child);
+    child.emit("exit", 0);
+    const result = await Promise.race([
+      promise,
+      new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 600)),
+    ]);
+    expect(result).toBe(0);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(80);
+  });
+});
+
 describe("fast read/ls SDK patches", () => {
   test("patches are idempotent", async () => {
     const { piDist } = await loadPatchedTools();

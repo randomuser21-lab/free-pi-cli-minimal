@@ -86,6 +86,7 @@ describe("SDK patch script", () => {
     expect(outputAcc).toContain("waitForDrain()");
     expect(childProcess).toContain("freePiPauseAwareGrace");
     expect(childProcess).toContain("onResume");
+    expect(childProcess).toContain("!stream.destroyed && !stream.readableEnded");
     expect(bash).toContain("freePiBackpressure");
     expect(bash).toContain("handleStreamData");
     expect(bash).toContain("output.waitForDrain()");
@@ -301,7 +302,7 @@ describe("SDK patch script", () => {
     expect(install).toContain("scripts/patch-sdk.ts");
     expect(install).toContain("scripts/build-runtime.ts");
     expect(install).toContain("rtk-oss-");
-    expect(install).toContain("CACHE_VERSION=13");
+    expect(install).toContain("CACHE_VERSION=14");
     expect(install).toContain('rm -rf "$SRC_DIR/node_modules"');
     expect(install).toContain("--compile --aot --minify");
     expect(install).toContain("failed its startup check");

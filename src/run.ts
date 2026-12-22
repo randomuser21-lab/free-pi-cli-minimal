@@ -51,6 +51,7 @@ import {
   sessionFromStats,
 } from "./refill-card";
 import { parseResumeFlags } from "./run-flags";
+import { secretShieldRemovalNotice } from "./secret-shield-notice";
 import {
   formatStarterMenu,
   getStarterMarkerPath,
@@ -114,6 +115,8 @@ export interface RunDeps {
    * consent version (which discloses it). Must not block; run() swallows throws.
    */
   startGravityPixel?: (jwt: string) => GravityContextGetter | undefined;
+  /** Override for the shared ~/.free-pi/config.json path (tests). */
+  configPath?: string;
 }
 
 export const GUEST_SIGNIN_PROMPT = `You're using Freepi as a guest. ${LOGIN_REWARD_LINE}\nPress Enter to sign in, or Esc to keep going as a guest.`;
@@ -776,6 +779,9 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       }
     }
   }
+
+  const shieldNotice = secretShieldRemovalNotice(deps.agentDir, deps.configPath);
+  if (shieldNotice) note(shieldNotice);
 
   let finalSessionId: string | undefined;
   let launchError: unknown | undefined;

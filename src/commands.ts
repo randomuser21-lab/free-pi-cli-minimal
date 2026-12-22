@@ -23,6 +23,7 @@ import {
   type SavedCreditsCheck,
   type SavedCreditsGuard,
 } from "./saved-credits";
+import { SECRET_SHIELD_REMOVED_COMMAND_MESSAGE } from "./secret-shield-notice";
 import { showUsage } from "./usage";
 
 export interface CreateCommandsOptions {
@@ -585,6 +586,17 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
       pi.registerCommand("usage", {
         description: "Show your allowance and credits.",
         handler: (_args, ctx) => showUsage(opts, ctx),
+      });
+      // /secret-shield was removed with Secret Shield: catch it before pi sends it to the model as text.
+      pi.on("input", (event, ctx) => {
+        const e = event as { source?: string; text?: string };
+        if (e.source === "extension") return { action: "continue" as const };
+        const text = (e.text ?? "").trimStart();
+        if (text === "/secret-shield" || text.startsWith("/secret-shield ")) {
+          ctx.ui.notify(SECRET_SHIELD_REMOVED_COMMAND_MESSAGE, "warning");
+          return { action: "handled" as const };
+        }
+        return { action: "continue" as const };
       });
       if (opts.savedCredits) {
         const guard = opts.savedCredits;

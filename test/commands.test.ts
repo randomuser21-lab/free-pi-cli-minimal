@@ -711,11 +711,22 @@ describe("saved-credits input handler", () => {
       setAuto: () => true,
     });
 
+  test("/secret-shield is intercepted with a removal notice and never sent as a message", async () => {
+    const inputs = wire({ savedCredits: premiumGuard() }).filter((h) => h.name === "input");
+    expect(inputs).toHaveLength(2);
+    const { ctx, notes } = inputCtx(NOT_NOW);
+    expect(await inputs[0]!.handler({ text: "/secret-shield on" }, ctx)).toEqual({ action: "handled" });
+    expect(notes).toHaveLength(1);
+    expect(notes[0]!.msg).toContain("Secret Shield was removed");
+    expect(notes[0]!.type).toBe("warning");
+    expect(await inputs[0]!.handler({ text: "not a command" }, ctx)).toEqual({ action: "continue" });
+  });
+
   test("a declined message returns handled, restores the editor text, and notifies the exact decline line", async () => {
     const inputs = wire({ savedCredits: premiumGuard() }).filter((h) => h.name === "input");
-    expect(inputs).toHaveLength(1);
+    expect(inputs).toHaveLength(2);
     const { ctx, notes, edits } = inputCtx(NOT_NOW);
-    expect(await inputs[0]!.handler({ text: "draft message" }, ctx)).toEqual({ action: "handled" });
+    expect(await inputs[1]!.handler({ text: "draft message" }, ctx)).toEqual({ action: "handled" });
     expect(edits).toEqual(["draft message"]);
     expect(notes).toEqual([
       { msg: "Not sent. Your credits are untouched and your message is back in the editor.", type: "info" },
@@ -725,14 +736,14 @@ describe("saved-credits input handler", () => {
   test('"Use them" returns continue and sends', async () => {
     const inputs = wire({ savedCredits: premiumGuard() }).filter((h) => h.name === "input");
     const { ctx } = inputCtx(USE_THEM);
-    expect(await inputs[0]!.handler({ text: "draft message" }, ctx)).toEqual({ action: "continue" });
+    expect(await inputs[1]!.handler({ text: "draft message" }, ctx)).toEqual({ action: "continue" });
   });
 
   test("a message queued while a run streams (streamingBehavior set) returns continue without calling the guard", async () => {
     const { guard, state } = spendGuard();
     const inputs = wire({ savedCredits: guard }).filter((h) => h.name === "input");
     const { ctx } = inputCtx();
-    expect(await inputs[0]!.handler({ text: "queued draft", streamingBehavior: "steer" }, ctx)).toEqual({
+    expect(await inputs[1]!.handler({ text: "queued draft", streamingBehavior: "steer" }, ctx)).toEqual({
       action: "continue",
     });
     expect(state.checks).toBe(0);
@@ -748,13 +759,13 @@ describe("saved-credits input handler", () => {
     const inputs = wire({ savedCredits: guard, bigTurn })
       .filter((h) => h.name === "input")
       .map((h) => h.handler);
-    expect(inputs).toHaveLength(2);
-    // Index 0 must be the saved-credits handler: only it can decline this premium-model message.
+    expect(inputs).toHaveLength(3);
+    // Index 1 must be the saved-credits handler: only it can decline this premium-model message.
     const { ctx } = inputCtx();
-    expect(await inputs[0]!({ text: "draft" }, ctx)).toEqual({ action: "handled" });
+    expect(await inputs[1]!({ text: "draft" }, ctx)).toEqual({ action: "handled" });
     expect(state.checks).toBe(1);
-    // Index 1 is the big-turn handler, which sends here.
+    // Index 2 is the big-turn handler, which sends here.
     const second = inputCtx();
-    expect(await inputs[1]!({ text: "draft" }, second.ctx)).toEqual({ action: "continue" });
+    expect(await inputs[2]!({ text: "draft" }, second.ctx)).toEqual({ action: "continue" });
   });
 });

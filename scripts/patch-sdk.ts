@@ -22,7 +22,7 @@ export interface PatchSdkOptions {
   skipBaselineVerification?: boolean;
 }
 
-export const PATCH_REVISION = 13;
+export const PATCH_REVISION = 14;
 export const PATCH_STATE_FILE = ".free-pi-patch-state.json";
 export const PATCHED_PROVIDER_HELPER = "@earendil-works/pi-ai/dist/providers/free-pi-models.js";
 
@@ -503,7 +503,8 @@ export function patchSdk(srcDir: string, options: PatchSdkOptions = {}): void {
     childAfter = childAfter.replace(
       timerNeedle,
       [
-        "        const streamsPaused = () => Boolean(child.stdout?.isPaused?.() || child.stderr?.isPaused?.());",
+        "        const streamsPaused = () =>",
+        "            [child.stdout, child.stderr].some((stream) => stream && !stream.destroyed && !stream.readableEnded && stream.isPaused?.());",
         "        const armIdleTimer = () => {",
         "            if (postExitTimer)",
         "                clearTimeout(postExitTimer);",

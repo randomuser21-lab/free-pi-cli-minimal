@@ -3,6 +3,12 @@
 Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 `free-pi-cli` 0.6.44.
 
+## Review fixes
+
+- fff search now stays on ripgrep outside the root of a git repository, whenever a `.rgignore`/`.ignore` override exists on the path, and for patterns containing whitespace or `type:` tokens; it cannot skip parent `.gitignore` rules or hidden files anymore.
+- The SDK bash backpressure grace timer ignores destroyed/ended streams, so a background process holding one pipe no longer blocks the tool call (SDK patch revision 14, cache version 14).
+- Users migrating from Secret Shield get a one-time startup warning when `secretShield: true` or a legacy `secret-vault.json` is present, and `/secret-shield` is intercepted with a removal notice instead of being sent to the model as text. README documents that secrets are no longer redacted.
+
 ## Cleanup follow-up (0.6.44)
 
 - Removed the SDK's `/import`, `/share` and `/bug` commands, dispatch branches, implementations, imports and `/bug` crash/report hints.

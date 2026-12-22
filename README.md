@@ -49,7 +49,7 @@ remaining allowance and credits.
 
 - Self-update (`/update`, auto-update on launch)
 - `/whats-new`
-- Secret Shield
+- Secret Shield: secrets read from files or shell output are no longer redacted before being sent to the model. If your old `~/.free-pi/config.json` contains `"secretShield": true`, the CLI warns once at startup; remove that setting. `/secret-shield` is no longer a command.
 - `/feedback` and `/bug` reports
 - `/import` and `--import`
 - `/share` session links
@@ -58,7 +58,6 @@ remaining allowance and credits.
 - Theme selection: the CLI always uses the built-in `dark.json` theme (`Theme` is gone from `/settings`)
 - `/undo` checkpoints (shadow git refs)
 - `/todos` task list tool and widget
-- Loop-guard circuit breaker and its 40-turn/3-compaction "Continue?" prompts
 
 ## Development
 
