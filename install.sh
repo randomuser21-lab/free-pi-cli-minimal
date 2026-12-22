@@ -72,7 +72,7 @@ SRC_MARKER="$SRC_DIR/.free-pi-cli-src"
 if [ -e "$SRC_DIR" ] || [ -L "$SRC_DIR" ]; then
   # Only ever update a source folder this installer created. An arbitrary existing folder is never removed or reset.
   [ -d "$SRC_DIR/.git" ] || die "refusing to use $SRC_DIR: it exists but is not a free-pi-cli git checkout (set FREEPI_SRC_DIR to another folder)"
-  if [ -n "$(git -C "$SRC_DIR" status --porcelain 2>/dev/null || true)" ]; then
+  if [ -n "$(git -C "$SRC_DIR" status --porcelain -- . ':(exclude).free-pi-cli-src' 2>/dev/null || true)" ]; then
     die "refusing to reset $SRC_DIR: it has uncommitted changes (use the default SRC_DIR or commit/stash them)"
   fi
   origin_url="$(git -C "$SRC_DIR" remote get-url origin 2>/dev/null || true)"

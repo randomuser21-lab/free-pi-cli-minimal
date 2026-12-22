@@ -297,6 +297,7 @@ describe("SDK patch script", () => {
   test("install.sh pins the security flags, frozen copyfile install and patch script", () => {
     const install = readFileSync(join(import.meta.dir, "..", "install.sh"), "utf8");
     expect(install).toContain("--no-compile-autoload-bunfig");
+    expect(install).toContain(":(exclude).free-pi-cli-src");
     expect(install).toContain("--no-compile-autoload-dotenv");
     expect(install).toContain("--frozen-lockfile");
     expect(install).toContain("--backend=copyfile");
