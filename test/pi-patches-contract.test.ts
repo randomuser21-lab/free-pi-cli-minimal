@@ -318,6 +318,12 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
         bottomPin: true,
       });
       expect(modelAllowanceInstalled).toBe(true);
+      const settings = (mode as unknown as { settingsManager?: { setLastChangelogVersion?: (v: string) => void } })
+        .settingsManager;
+      settings?.setLastChangelogVersion?.("0.0.1");
+      expect(
+        (mode as unknown as { getChangelogForDisplay?: () => unknown }).getChangelogForDisplay?.(),
+      ).toBeUndefined();
 
       // Verify installSafeUrlOpen intercepts openUrl when InteractiveMode swaps in a fullscreen renderer
       const fakeRenderer = { openUrl: (_u: string) => {} };

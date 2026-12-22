@@ -23,8 +23,11 @@ Then run `free-pi-cli`.
   install, patches, compilation and asset copy. Concurrent installs serialize
   on a cache lock, and old entries unused for 30 days or stale temp dirs are
   pruned automatically. Override with `$FREEPI_BUILD_CACHE`.
-- The default build is fast (`--minify`, about 0.5 s to compile). Set
-  `FREEPI_AOT=1` to build with Bun `--aot` (about 18 s, faster startup).
+- The default build uses Bun `--aot` (faster startup, lower CPU/RAM; about 18 s
+  to compile). Set `FREEPI_FAST=1` (or `FREEPI_AOT=0`) to use the fast
+  `--minify --splitting` fallback build instead. Compiled binaries disable
+  Bun's cwd `bunfig.toml`/`.env` autoload and the SDK's relative image-resize
+  worker path.
 - Install folder: `$FREEPI_INSTALL_DIR` if set, else the folder of an existing
   `free-pi-cli` on `PATH`, else `/usr/local/bin` if writable, else
   `~/.local/bin`.

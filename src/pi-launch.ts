@@ -1111,6 +1111,9 @@ export function installModelAndThinkingPersistence(
 
 export function installPiPatches(mode: object, p: InstallPiPatchesOptions): { modelAllowanceInstalled: boolean } {
   const { opts, auth, cwd, runtime } = p;
+  // free-pi keeps its settings in memory, so the SDK would read and parse its 637 KB
+  // CHANGELOG on every launch only to discard it. `/changelog` still reads the file.
+  (mode as { getChangelogForDisplay?: () => unknown }).getChangelogForDisplay = () => undefined;
   installModelAndThinkingPersistence(mode, runtime as { session?: object }, opts.agentDir);
   p.bigTurn?.attach(mode as never);
   installLoginHandler(mode, loginOptions(opts, auth, p.onLogin));

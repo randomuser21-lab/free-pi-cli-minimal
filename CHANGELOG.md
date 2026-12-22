@@ -35,12 +35,18 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   `~/.free-pi/agent/bin` (system links first; downloads use pinned releases with
   SHA-256 verification). Builds are cached in `~/.cache/free-pi-cli-build` by
   commit/platform/Bun/build mode/patch version; repeat installs reuse the
-  cached binary and runtime assets. The default fast `--minify` build takes
-  ~0.5 s (fresh local install ~1.6 s, cached ~0.3 s) instead of ~18 s for
-  `--aot`; set `FREEPI_AOT=1` to opt into AOT startup. Cache writes are locked
-  against concurrent installs and old entries are pruned after 30 days. pi's
-  `mcp` CLI is bundled in a lazy chunk so it also works in non-AOT compiled
-  binaries.
+  cached binary and runtime assets. The default build uses `--aot` for faster
+  startup and lower CPU/RAM; `FREEPI_FAST=1` (or `FREEPI_AOT=0`) selects the
+  `--minify --splitting` fallback, and AOT failures fall back automatically.
+  Installation uses the frozen lockfile with copyfile installs so SDK patches
+  never touch Bun's global cache. Cache writes are locked against concurrent
+  installs and old entries are pruned after 30 days. pi's `mcp` CLI is bundled
+  in a lazy chunk so it also works in non-AOT compiled binaries.
+- Security/build: compiled binaries pass `--no-compile-autoload-bunfig` and
+  `--no-compile-autoload-dotenv`, and the SDK patch script removes the relative
+  `./src/utils/image-resize-worker.ts` worker path so a repository cannot run
+  code during `--version` or image resizing. SDK patches moved to
+  `scripts/patch-sdk.ts`; startup skips parsing the SDK changelog.
 - Single-file binary support: skips the `node_modules` install check and embeds
   skill helper files.
 - Performance: streaming assistant updates are throttled (80 ms) and rendered

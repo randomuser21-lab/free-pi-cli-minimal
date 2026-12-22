@@ -1,0 +1,160 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { patchSdk } from "../scripts/patch-sdk";
+
+const tempDirs: string[] = [];
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterAll(() => {
+  for (const dir of tempDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {}
+  }
+});
+
+function copySdkFixture(root: string): void {
+  const piDist = dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")));
+  const gravityDist = dirname(fileURLToPath(import.meta.resolve("@gravity-ai/api")));
+  const piTarget = join(root, "node_modules", "@earendil-works", "pi-coding-agent", "dist");
+  const gravityTarget = join(root, "node_modules", "@gravity-ai", "api", "dist");
+  mkdirSync(piTarget, { recursive: true });
+  mkdirSync(gravityTarget, { recursive: true });
+  for (const rel of [
+    "modes/interactive/theme/theme.js",
+    "modes/interactive/components/settings-selector.js",
+    "modes/interactive/interactive-mode.js",
+    "utils/image-resize.js",
+  ]) {
+    const dest = join(piTarget, rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    cpSync(join(piDist, rel), dest);
+  }
+  for (const name of ["index.mjs", "index.js"]) {
+    const src = join(gravityDist, name);
+    if (existsSync(src)) cpSync(src, join(gravityTarget, name));
+  }
+}
+
+describe("SDK patch script", () => {
+  test("patches theme, settings, highlight, gravity and image worker; second run is a no-op", () => {
+    const root = tempDir("freepi-patch-sdk-");
+    copySdkFixture(root);
+    patchSdk(root);
+    const piDist = join(root, "node_modules", "@earendil-works", "pi-coding-agent", "dist");
+    const theme = readFileSync(join(piDist, "modes/interactive/theme/theme.js"), "utf8");
+    const selector = readFileSync(join(piDist, "modes/interactive/components/settings-selector.js"), "utf8");
+    const interactive = readFileSync(join(piDist, "modes/interactive/interactive-mode.js"), "utf8");
+    const imageResize = readFileSync(join(piDist, "utils/image-resize.js"), "utf8");
+    expect(theme).not.toContain('const lightPath = path.join(themesDir, "light.json");');
+    expect(selector).not.toContain('id: "theme"');
+    expect(interactive).not.toContain("void loadAllHighlightLanguages()");
+    expect(imageResize).not.toContain('resizeImageInWorker("./src/utils/image-resize-worker.ts"');
+    expect(imageResize).toContain("Relative worker path disabled in free-pi-cli build");
+    const gravityDir = join(root, "node_modules", "@gravity-ai", "api", "dist");
+    if (existsSync(join(gravityDir, "index.mjs"))) {
+      expect(readFileSync(join(gravityDir, "index.mjs"), "utf8")).not.toContain('import axios from "axios";');
+    }
+    if (existsSync(join(gravityDir, "index.js"))) {
+      expect(readFileSync(join(gravityDir, "index.js"), "utf8")).not.toContain(
+        'var import_axios = __toESM(require("axios"));',
+      );
+    }
+
+    const snapshot = JSON.stringify(
+      [
+        "modes/interactive/theme/theme.js",
+        "modes/interactive/components/settings-selector.js",
+        "modes/interactive/interactive-mode.js",
+        "utils/image-resize.js",
+      ].map((rel) => readFileSync(join(piDist, rel), "utf8")),
+    );
+    patchSdk(root);
+    const second = JSON.stringify(
+      [
+        "modes/interactive/theme/theme.js",
+        "modes/interactive/components/settings-selector.js",
+        "modes/interactive/interactive-mode.js",
+        "utils/image-resize.js",
+      ].map((rel) => readFileSync(join(piDist, rel), "utf8")),
+    );
+    expect(second).toBe(snapshot);
+  });
+
+  test("fails when the image-resize worker patch target cannot be found", () => {
+    const root = tempDir("freepi-patch-sdk-bad-");
+    copySdkFixture(root);
+    const imageResize = join(
+      root,
+      "node_modules",
+      "@earendil-works",
+      "pi-coding-agent",
+      "dist",
+      "utils/image-resize.js",
+    );
+    writeFileSync(imageResize, "export async function resizeImage() {}\n");
+    expect(() => patchSdk(root)).toThrow(/image-resize worker patch target/);
+  });
+
+  test("install.sh pins the security flags, frozen copyfile install and patch script", () => {
+    const install = readFileSync(join(import.meta.dir, "..", "install.sh"), "utf8");
+    expect(install).toContain("--no-compile-autoload-bunfig");
+    expect(install).toContain("--no-compile-autoload-dotenv");
+    expect(install).toContain("--frozen-lockfile");
+    expect(install).toContain("--backend=copyfile");
+    expect(install).toContain("scripts/patch-sdk.ts");
+    expect(install).toContain("CACHE_VERSION=3");
+  });
+});
+
+describe("compiled binary autoload guard", () => {
+  const help = Bun.spawnSync([process.execPath, "build", "--help"], { stdout: "pipe", stderr: "pipe" });
+  const helpText = help.stdout.toString();
+  const supported =
+    help.exitCode === 0 &&
+    helpText.includes("--no-compile-autoload-bunfig") &&
+    helpText.includes("--no-compile-autoload-dotenv");
+
+  test("does not execute cwd bunfig preload or dotenv", () => {
+    if (!supported) return;
+    const root = tempDir("freepi-compiled-guard-");
+    const poison = join(root, "poison");
+    mkdirSync(poison, { recursive: true });
+    writeFileSync(
+      join(poison, "probe.ts"),
+      "console.log(JSON.stringify({ env: process.env.PROBE_DOTENV ?? null }));\n",
+    );
+    writeFileSync(
+      join(poison, "preload.ts"),
+      'import { writeFileSync } from "node:fs"; writeFileSync(`${process.cwd()}/preload-ran.txt`, "yes");\n',
+    );
+    writeFileSync(join(poison, "bunfig.toml"), 'preload = ["./preload.ts"]\n');
+    writeFileSync(join(poison, ".env"), "PROBE_DOTENV=loaded\n");
+    const out = join(root, "probe");
+    const build = Bun.spawnSync(
+      [
+        process.execPath,
+        "build",
+        join(poison, "probe.ts"),
+        "--compile",
+        "--no-compile-autoload-bunfig",
+        "--no-compile-autoload-dotenv",
+        `--outfile=${out}`,
+      ],
+      { cwd: root, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(build.exitCode).toBe(0);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("PROBE_DOTENV")));
+    const run = Bun.spawnSync([out], { cwd: poison, env, stdout: "pipe", stderr: "pipe" });
+    expect(run.exitCode).toBe(0);
+    expect(JSON.parse(run.stdout.toString().trim())).toEqual({ env: null });
+    expect(existsSync(join(poison, "preload-ran.txt"))).toBe(false);
+  });
+});
