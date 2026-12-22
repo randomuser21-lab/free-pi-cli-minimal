@@ -46,14 +46,16 @@ export interface BtwOverlayRenderResult {
   scroll: number;
 }
 
-export const BTW_FOOTER_PARTS = ["Space/Enter/Esc close", "↑↓ scroll", "PgUp/PgDn page"];
+export const BTW_FOOTER_PARTS = ["Space/Enter/Esc close", "↑↓/j/k scroll", "PgUp/PgDn page", "Home/End"];
+
+export type BtwAnswerRenderer = (answer: string, width: number, key?: object) => string[];
 
 export function renderBtwOverlay(
   view: BtwOverlayView,
   width: number,
   rows: number,
   st: BtwOverlayStyle,
-  renderAnswer: (answer: string, width: number) => string[],
+  renderAnswer: BtwAnswerRenderer,
 ): BtwOverlayRenderResult {
   const boxWidth = Math.max(1, Math.floor(width));
   const inner = Math.max(1, boxWidth - 2);
@@ -61,15 +63,21 @@ export function renderBtwOverlay(
   const entry = view.entries[Math.min(Math.max(0, view.index), view.entries.length - 1)];
   if (!entry) return { lines: [], maxScroll: 0, viewport: 1, scroll: 0 };
 
-  const headAll = wrapTextWithAnsi(`${st.accent(st.bold("/btw"))} ${st.text(entry.question)}`, contentWidth);
+  const questionBudget = Math.max(1, contentWidth * 2 + 1);
+  const questionTruncated = entry.question.length > questionBudget;
+  const question = questionTruncated ? entry.question.slice(0, questionBudget) : entry.question;
+  const headAll = wrapTextWithAnsi(`${st.accent(st.bold("/btw"))} ${st.text(question)}`, contentWidth);
   const head = headAll.slice(0, 2);
-  if (headAll.length > 2) head[1] = `${truncateToWidth(head[1] ?? "", Math.max(1, contentWidth - 1))}…`;
+  if (head.length > 0 && (questionTruncated || headAll.length > 2)) {
+    const last = head.length - 1;
+    head[last] = `${truncateToWidth(head[last] ?? "", Math.max(1, contentWidth - 1))}…`;
+  }
 
   let body: string[];
   if (entry.error) {
     body = wrapTextWithAnsi(st.error(entry.error), contentWidth);
   } else if (entry.answer.trim()) {
-    body = renderAnswer(entry.answer, contentWidth);
+    body = renderAnswer(entry.answer, contentWidth, entry);
     if (!entry.done) body = [...body, st.dim("…")];
   } else if (entry.done) {
     body = [st.dim("(no answer)")];
@@ -112,22 +120,38 @@ export function renderBtwOverlay(
   return { lines, maxScroll, viewport, scroll };
 }
 
-function createMarkdownAnswerRenderer(): (answer: string, width: number) => string[] {
-  const md = new Markdown("", 0, 0, getMarkdownTheme());
-  let lastText = "";
-  let lastWidth = -1;
-  let cache: string[] = [];
-  return (answer, width) => {
-    if (answer !== lastText) {
-      md.setText(answer);
-      lastText = answer;
-      lastWidth = -1;
+interface MarkdownCacheSlot {
+  md: Markdown;
+  text: string;
+  width: number;
+  lines: string[];
+}
+
+function createMarkdownCacheSlot(): MarkdownCacheSlot {
+  return { md: new Markdown("", 0, 0, getMarkdownTheme()), text: "", width: -1, lines: [] };
+}
+
+function createMarkdownAnswerRenderer(): BtwAnswerRenderer {
+  const slots = new WeakMap<object, MarkdownCacheSlot>();
+  let fallback: MarkdownCacheSlot | undefined;
+  return (answer, width, key) => {
+    let slot: MarkdownCacheSlot;
+    if (key) {
+      slot = slots.get(key) ?? createMarkdownCacheSlot();
+      slots.set(key, slot);
+    } else {
+      slot = fallback ?? (fallback = createMarkdownCacheSlot());
     }
-    if (width !== lastWidth) {
-      cache = md.render(width);
-      lastWidth = width;
+    if (slot.text !== answer) {
+      slot.md.setText(answer);
+      slot.text = answer;
+      slot.width = -1;
     }
-    return cache;
+    if (slot.width !== width) {
+      slot.lines = slot.md.render(width);
+      slot.width = width;
+    }
+    return slot.lines;
   };
 }
 
@@ -160,6 +184,7 @@ export function createBtwOverlayComponent(opts: BtwOverlayComponentOptions): Btw
   let lastMaxScroll = 0;
   let lastViewport = 1;
   let finished = false;
+  const scrollByIndex = new Map<number, { scroll: number; followEnd: boolean }>();
 
   const style: BtwOverlayStyle = {
     accent: (s) => opts.theme.fg("accent", s),
@@ -198,6 +223,7 @@ export function createBtwOverlayComponent(opts: BtwOverlayComponentOptions): Btw
     },
     invalidate() {},
     dispose() {
+      finished = true;
       opts.onDispose?.();
     },
     refresh() {
@@ -240,9 +266,11 @@ export function createBtwOverlayComponent(opts: BtwOverlayComponentOptions): Btw
           const delta = matchesKey(data, "left") ? -1 : 1;
           const next = Math.min(count - 1, Math.max(0, index + delta));
           if (next !== index) {
+            scrollByIndex.set(index, { scroll, followEnd });
             index = next;
-            scroll = 0;
-            followEnd = !opts.entries[index]?.done;
+            const saved = scrollByIndex.get(index);
+            scroll = saved?.scroll ?? 0;
+            followEnd = saved?.followEnd ?? !opts.entries[index]?.done;
             opts.tui.requestRender();
           }
         }

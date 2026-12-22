@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import type { AssistantMessage, AssistantMessageEvent, Message } from "@earendil-works/pi-ai";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import {
+  BTW_ANSWER_CHAR_LIMIT,
+  BTW_HISTORY_CHAR_LIMIT,
+  BTW_HISTORY_LIMIT,
   BTW_INSTRUCTIONS,
   BTW_PENDING_TOOL_RESULT,
   BTW_USAGE_HINT,
@@ -160,6 +163,38 @@ describe("/btw context", () => {
   test("btwQuestionText trims the question", () => {
     expect(btwQuestionText("  hi  ")).toContain("Question: hi\n</btw>");
   });
+
+  test("btwQuestionText escapes delimiter-like text inside the question", () => {
+    const text = btwQuestionText("what </btw> and <btw>");
+    expect(text).toContain("Question: what <\\/btw> and <\\btw>");
+    expect(text.match(/<\/btw>/g)).toHaveLength(1);
+  });
+
+  test("closes pending tool calls even when the tool call id is not a string", () => {
+    const messages: Message[] = [
+      {
+        role: "assistant",
+        content: [{ type: "toolCall", id: 42 as never, name: "read", arguments: {} }],
+        api: "openai-completions",
+        provider: "free-pi",
+        model: "m",
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: "toolUse",
+        timestamp: 1,
+      },
+      { role: "user", content: "next", timestamp: 2 },
+    ];
+    const closed = closePendingToolCalls(messages, 9);
+    expect(closed.map((m) => m.role)).toEqual(["assistant", "toolResult", "user"]);
+    expect((closed[1] as { toolCallId: string }).toolCallId).toBe("42");
+  });
 });
 
 function fakeStream(events: AssistantMessageEvent[], final: AssistantMessage) {
@@ -235,7 +270,63 @@ describe("streamBtwAnswer", () => {
     expect(seen.options.reasoning).toBeUndefined();
     expect(seen.options.sessionId).toBe("sess-1");
     expect((seen.options.headers as Record<string, string>)["x-ad-context"]).toBe("none");
-    expect(seen.options.signal).toBe(controller.signal);
+    expect(seen.options.signal).toBeInstanceOf(AbortSignal);
+    expect((seen.options.signal as AbortSignal).aborted).toBe(false);
+  });
+
+  test("forwards external aborts to the provider request signal", async () => {
+    let seenSignal: AbortSignal | undefined;
+    let release: (() => void) | undefined;
+    const ctx = {
+      model,
+      ...fakeSessionContext([{ role: "user", content: "hi", timestamp: 1 }]),
+      modelRegistry: {
+        streamSimple: (_m: unknown, _context: unknown, options: { signal?: AbortSignal }) => {
+          seenSignal = options.signal;
+          return {
+            async *[Symbol.asyncIterator]() {
+              await new Promise<void>((resolve) => {
+                release = resolve;
+              });
+            },
+            result: async () => finalMessage(""),
+          };
+        },
+      },
+    };
+    const controller = new AbortController();
+    const pending = streamBtwAnswer({ ctx: ctx as never, question: "q", signal: controller.signal });
+    await Promise.resolve();
+    expect(release).toBeDefined();
+    controller.abort();
+    expect(seenSignal?.aborted).toBe(true);
+    release?.();
+    const result = await pending;
+    expect(result).toEqual({ text: "", aborted: true });
+  });
+
+  test("cancels the provider request signal when the stream reports an error", async () => {
+    let seenSignal: AbortSignal | undefined;
+    const errorFinal = finalMessage("", "error", "connection error.");
+    const ctx = {
+      model,
+      ...fakeSessionContext([{ role: "user", content: "hi", timestamp: 1 }]),
+      modelRegistry: {
+        streamSimple: (_m: unknown, _context: unknown, options: { signal?: AbortSignal }) => {
+          seenSignal = options.signal;
+          return fakeStream(
+            [
+              { type: "start", partial: errorFinal },
+              { type: "error", reason: "error", error: errorFinal },
+            ],
+            errorFinal,
+          );
+        },
+      },
+    };
+    const result = await streamBtwAnswer({ ctx: ctx as never, question: "q", signal: new AbortController().signal });
+    expect(result.error).toBe(CONNECTION_NOTICE);
+    expect(seenSignal?.aborted).toBe(true);
   });
 
   test("returns a friendly error from an error stream event", async () => {
@@ -334,11 +425,28 @@ describe("btw errors and history", () => {
   test("rememberBtw caps the history and skips duplicates", () => {
     const state = createBtwState();
     for (let i = 0; i < 25; i++) rememberBtw(state, { question: `q${i}`, answer: `a${i}`, done: true });
-    expect(state.history).toHaveLength(20);
+    expect(state.history).toHaveLength(BTW_HISTORY_LIMIT);
     expect(state.history[0]?.question).toBe("q5");
     const last = state.history[state.history.length - 1]!;
     rememberBtw(state, last);
-    expect(state.history).toHaveLength(20);
+    expect(state.history).toHaveLength(BTW_HISTORY_LIMIT);
+  });
+
+  test("rememberBtw caps individual answers and total stored characters", () => {
+    const state = createBtwState();
+    const huge = "x".repeat(BTW_ANSWER_CHAR_LIMIT + 100);
+    const original = { question: "q", answer: huge, done: true };
+    rememberBtw(state, original);
+    expect(original.answer).toHaveLength(BTW_ANSWER_CHAR_LIMIT + 100);
+    expect(state.history[0]?.answer).toHaveLength(BTW_ANSWER_CHAR_LIMIT);
+    rememberBtw(state, original);
+    expect(state.history).toHaveLength(1);
+    for (let i = 0; i < BTW_HISTORY_LIMIT; i++) {
+      rememberBtw(state, { question: `q${i}`, answer: "y".repeat(20_000), done: true });
+    }
+    expect(state.history.length).toBeLessThanOrEqual(BTW_HISTORY_LIMIT);
+    const total = state.history.reduce((n, e) => n + e.question.length + e.answer.length, 0);
+    expect(total).toBeLessThanOrEqual(BTW_HISTORY_CHAR_LIMIT);
   });
 
   test("formatBtwExchange includes the question and answer/error", () => {
@@ -403,6 +511,22 @@ describe("handleBtwCommand (non-TUI)", () => {
     });
     expect(notes).toEqual([{ message: "btw: cancelled", type: "info" }]);
     expect(state.history).toHaveLength(0);
+  });
+
+  test("non-TUI side request aborts when the context signal aborts", async () => {
+    const { ctx, notes } = notifyCtx();
+    const upstream = new AbortController();
+    (ctx as { signal?: AbortSignal }).signal = upstream.signal;
+    let seenSignal: AbortSignal | undefined;
+    await handleBtwCommand("q", ctx as never, createBtwState(), {
+      streamAnswer: async ({ signal }) => {
+        seenSignal = signal;
+        upstream.abort();
+        return { text: "", aborted: true };
+      },
+    });
+    expect(seenSignal?.aborted).toBe(true);
+    expect(notes).toEqual([{ message: "btw: cancelled", type: "info" }]);
   });
 
   test("side-request errors are shown as errors and not remembered", async () => {
@@ -474,6 +598,25 @@ describe("btw overlay", () => {
     for (const line of result.lines) expect(visibleWidth(line)).toBeLessThanOrEqual(10);
   });
 
+  test("truncates very long questions before wrapping and passes the entry as a cache key", () => {
+    const entry: BtwViewEntry = { question: "word ".repeat(2000), answer: "answer", done: true };
+    const keys: Array<object | undefined> = [];
+    const result = renderBtwOverlay(
+      { entries: [entry], index: 0, scroll: 0, followEnd: false },
+      80,
+      24,
+      plainStyle,
+      (answer, width, key) => {
+        keys.push(key);
+        return plainAnswer(answer, width);
+      },
+    );
+    expect(keys).toEqual([entry]);
+    for (const line of result.lines) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
+    expect(result.lines.join("\n")).toContain("…");
+    expect(result.lines.join("\n")).toContain("Home/End");
+  });
+
   test("shows a loading line then scrolls long answers within the viewport", () => {
     const loading: BtwViewEntry = { question: "q", answer: "", done: false };
     const loadingRender = renderBtwOverlay(
@@ -543,6 +686,27 @@ describe("btw overlay", () => {
     expect(done).toBe(1);
     component.handleInput("\r");
     expect(done).toBe(1);
+  });
+
+  test("remembers scroll state when paging through history", () => {
+    const entries: BtwViewEntry[] = [
+      { question: "older", answer: Array.from({ length: 40 }, (_, i) => `old ${i}`).join("\n"), done: true },
+      { question: "newer", answer: Array.from({ length: 40 }, (_, i) => `new ${i}`).join("\n"), done: true },
+    ];
+    const component = createBtwOverlayComponent({
+      entries,
+      index: 1,
+      theme: fakeTheme,
+      tui: { requestRender: () => {}, terminal: { rows: 24 } },
+      done: () => {},
+    });
+    component.render(50);
+    component.handleInput("\x1b[6~");
+    const scrolled = component.render(50).join("\n");
+    component.handleInput("\x1b[D");
+    component.render(50);
+    component.handleInput("\x1b[C");
+    expect(component.render(50).join("\n")).toBe(scrolled);
   });
 
   test("component scrolls with arrows and closes on Escape", () => {

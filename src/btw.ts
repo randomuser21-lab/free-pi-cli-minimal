@@ -22,6 +22,9 @@ export const BTW_USAGE = "Usage: /btw <question>";
 export const BTW_USAGE_HINT = `${BTW_USAGE} — ask a quick side question about this conversation without adding it to history.`;
 export const BTW_NO_MODEL = "No model selected. Pick one with /model.";
 export const BTW_HISTORY_LIMIT = 20;
+export const BTW_ANSWER_CHAR_LIMIT = 32_000;
+export const BTW_HISTORY_CHAR_LIMIT = 256_000;
+export const BTW_RENDER_THROTTLE_MS = 50;
 export const BTW_PENDING_TOOL_RESULT = "(tool call still in progress; no result yet)";
 
 export const BTW_INSTRUCTIONS = [
@@ -36,20 +39,43 @@ export type { BtwViewEntry };
 
 export interface BtwState {
   history: BtwHistoryEntry[];
+  /** Identity set so a capped copy is still deduplicated against its source entry. */
+  seen?: WeakSet<BtwHistoryEntry>;
 }
 
 export function createBtwState(): BtwState {
-  return { history: [] };
+  return { history: [], seen: new WeakSet() };
+}
+
+function btwEntryChars(entry: BtwHistoryEntry): number {
+  return entry.question.length + entry.answer.length + (entry.error?.length ?? 0);
 }
 
 export function rememberBtw(state: BtwState, exchange: BtwHistoryEntry): void {
-  if (state.history.includes(exchange)) return;
-  state.history.push(exchange);
-  if (state.history.length > BTW_HISTORY_LIMIT) state.history.splice(0, state.history.length - BTW_HISTORY_LIMIT);
+  state.seen ??= new WeakSet();
+  if (state.seen.has(exchange) || state.history.includes(exchange)) return;
+  state.seen.add(exchange);
+  const answer =
+    exchange.answer.length > BTW_ANSWER_CHAR_LIMIT
+      ? `${exchange.answer.slice(0, BTW_ANSWER_CHAR_LIMIT - 1)}…`
+      : exchange.answer;
+  const stored = answer === exchange.answer ? exchange : { ...exchange, answer };
+  state.history.push(stored);
+  let totalChars = 0;
+  for (const entry of state.history) totalChars += btwEntryChars(entry);
+  while (state.history.length > BTW_HISTORY_LIMIT) {
+    const removed = state.history.shift()!;
+    totalChars -= btwEntryChars(removed);
+  }
+  while (state.history.length > 1 && totalChars > BTW_HISTORY_CHAR_LIMIT) {
+    const removed = state.history.shift()!;
+    totalChars -= btwEntryChars(removed);
+  }
 }
 
 export function btwQuestionText(question: string): string {
-  return `<btw>\n${BTW_INSTRUCTIONS}\n\nQuestion: ${question.trim()}\n</btw>`;
+  const safe = question.trim().replace(/<(\/?)btw/gi, "<\\$1btw");
+  return `<btw>\n${BTW_INSTRUCTIONS}\n\nQuestion: ${safe}\n</btw>`;
 }
 
 /**
@@ -81,11 +107,14 @@ export function closePendingToolCalls(messages: readonly Message[], now = Date.n
       flush();
       closed.push(message);
       for (const block of message.content) {
-        if (block.type === "toolCall" && typeof block.id === "string") pending.set(block.id, block.name);
+        if (block.type !== "toolCall") continue;
+        const id = typeof block.id === "string" ? block.id : block.id == null ? "" : String(block.id);
+        if (id) pending.set(id, block.name);
       }
     } else if (message.role === "toolResult") {
-      if (pending.size > 0 && !pending.has(message.toolCallId)) flush();
-      pending.delete(message.toolCallId);
+      const resultId = typeof message.toolCallId === "string" ? message.toolCallId : String(message.toolCallId ?? "");
+      if (pending.size > 0 && !pending.has(resultId)) flush();
+      pending.delete(resultId);
       closed.push(message);
     } else {
       // tool results must directly follow their assistant tool_calls, before any user/system message.
@@ -156,21 +185,36 @@ export async function streamBtwAnswer(opts: BtwStreamOptions): Promise<BtwStream
   const model = ctx.model;
   if (!model) return { text: "", error: BTW_NO_MODEL };
 
+  // Own signal so a failed request can cancel its in-flight HTTP stream while still forwarding external aborts.
+  const requestController = new AbortController();
+  const forwardAbort = () => {
+    if (!requestController.signal.aborted) requestController.abort(signal.reason);
+  };
+  if (signal.aborted) forwardAbort();
+  else signal.addEventListener("abort", forwardAbort, { once: true });
+  const abortRequest = () => {
+    if (!requestController.signal.aborted) requestController.abort();
+  };
+
   let stream: ReturnType<ExtensionContext["modelRegistry"]["streamSimple"]>;
   try {
     // Omitting reasoning is pi's "off" thinking level (see Agent's stream call).
     stream = ctx.modelRegistry.streamSimple(model, buildBtwContext(ctx, question, opts.now?.() ?? Date.now()), {
-      signal,
+      signal: requestController.signal,
       // Side requests never become ad context for older conversation text.
       headers: { [AD_CONTEXT_HEADER]: AD_CONTEXT_OPT_OUT },
       sessionId: ctx.sessionManager.getSessionId(),
     });
   } catch (err) {
+    signal.removeEventListener("abort", forwardAbort);
+    abortRequest();
     return { text: "", error: thrownBtwError(err) };
   }
 
   let text = "";
   let streamError: string | undefined;
+  let aborted = false;
+  let failure: string | undefined;
   try {
     for await (const event of stream) {
       if (event.type === "text_delta") {
@@ -181,20 +225,39 @@ export async function streamBtwAnswer(opts: BtwStreamOptions): Promise<BtwStream
       }
     }
     const final = await stream.result();
-    if (final.stopReason === "aborted" || signal.aborted) return { text, aborted: true };
-    if (final.stopReason === "error") streamError ??= final.errorMessage;
-    const finalText = contentText(final.content);
-    if (!streamError && finalText && finalText !== text) {
-      text = finalText;
-      onUpdate?.(text);
+    if (final.stopReason === "aborted" || signal.aborted) {
+      aborted = true;
+    } else {
+      if (final.stopReason === "error") streamError ??= final.errorMessage;
+      const finalText = contentText(final.content);
+      if (!streamError && finalText && finalText !== text) {
+        text = finalText;
+        onUpdate?.(text);
+      }
     }
   } catch (err) {
-    if (signal.aborted || isAbortError(err)) return { text, aborted: true };
-    if (streamError) return { text, error: btwErrorText(streamError) };
-    return { text, error: thrownBtwError(err) };
+    if (signal.aborted || isAbortError(err)) {
+      aborted = true;
+    } else {
+      abortRequest();
+      failure = streamError ? btwErrorText(streamError) : thrownBtwError(err);
+    }
+  } finally {
+    signal.removeEventListener("abort", forwardAbort);
   }
-  if (streamError) return { text, error: btwErrorText(streamError) };
-  if (!text.trim()) return { text: "", error: "The model returned no answer. Try again." };
+  if (aborted) {
+    abortRequest();
+    return { text, aborted: true };
+  }
+  if (failure) return { text, error: failure };
+  if (streamError) {
+    abortRequest();
+    return { text, error: btwErrorText(streamError) };
+  }
+  if (!text.trim()) {
+    abortRequest();
+    return { text: "", error: "The model returned no answer. Try again." };
+  }
   return { text };
 }
 
@@ -225,12 +288,22 @@ async function showBtwOverlay(
   if (typeof custom !== "function") return;
   let closed = false;
   let controller: AbortController | undefined;
+  let updateTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingAnswer: string | undefined;
+  const clearUpdateTimer = () => {
+    if (updateTimer !== undefined) {
+      clearTimeout(updateTimer);
+      updateTimer = undefined;
+    }
+    pendingAnswer = undefined;
+  };
 
   await custom<undefined>(
     (tui, theme, _kb, done) => {
       const close = () => {
         if (closed) return;
         closed = true;
+        clearUpdateTimer();
         controller?.abort();
         done(undefined);
       };
@@ -242,24 +315,37 @@ async function showBtwOverlay(
         done: close,
         onDispose: () => {
           closed = true;
+          clearUpdateTimer();
           controller?.abort();
         },
       });
       if (opts.live && !closed) {
         const { entry, state } = opts.live;
         controller = new AbortController();
+        const flushAnswer = () => {
+          updateTimer = undefined;
+          if (closed || pendingAnswer === undefined) return;
+          entry.answer = pendingAnswer;
+          pendingAnswer = undefined;
+          component.refresh();
+        };
         void opts
           .streamAnswer({
             ctx,
             question: entry.question,
             signal: controller.signal,
+            // Coalesce token deltas; the completed answer below always flushes immediately.
             onUpdate: (text) => {
               if (closed) return;
-              entry.answer = text;
-              component.refresh();
+              pendingAnswer = text;
+              if (updateTimer === undefined) {
+                updateTimer = setTimeout(flushAnswer, BTW_RENDER_THROTTLE_MS);
+                (updateTimer as { unref?: () => void }).unref?.();
+              }
             },
           })
           .then((result) => {
+            clearUpdateTimer();
             if (closed) return;
             entry.done = true;
             if (result.aborted) {
@@ -315,7 +401,18 @@ export async function handleBtwCommand(
 
   if (!canOverlay) {
     const controller = new AbortController();
-    const result = await streamAnswer({ ctx, question, signal: controller.signal });
+    const upstream = ctx.signal;
+    const onAbort = () => controller.abort(upstream?.reason);
+    if (upstream) {
+      if (upstream.aborted) controller.abort(upstream.reason);
+      else upstream.addEventListener("abort", onAbort, { once: true });
+    }
+    let result: Awaited<ReturnType<typeof streamAnswer>>;
+    try {
+      result = await streamAnswer({ ctx, question, signal: controller.signal });
+    } finally {
+      upstream?.removeEventListener("abort", onAbort);
+    }
     if (result.error) {
       notify(ctx, `btw: ${result.error}`, "error");
       return;
