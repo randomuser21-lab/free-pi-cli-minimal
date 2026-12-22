@@ -65,6 +65,22 @@ function fileSize(file: string): number | undefined {
   }
 }
 
+function readExactSync(fd: number, length: number, offset: number): Buffer | undefined {
+  if (!Number.isSafeInteger(length) || length < 0) return undefined;
+  const buffer = Buffer.allocUnsafe(length);
+  let read = 0;
+  while (read < length) {
+    const n = readSync(fd, buffer, read, length - read, offset + read);
+    if (n <= 0) return undefined;
+    read += n;
+  }
+  return buffer;
+}
+
+function sidecarRecordChecksum(previous: string, payload: string): string {
+  return createHash("sha256").update(`${previous}\n${payload}`).digest("hex");
+}
+
 function hasCompactionEntry(entries: unknown): boolean {
   return (
     Array.isArray(entries) &&
@@ -195,7 +211,8 @@ function lineOffsetsOfFile(file: string): Array<{ offset: number; length: number
     let carry: Buffer | null = null;
     let carryStart = 0;
     const addLine = (bytes: Buffer, start: number) => {
-      if (bytes.length === 0) return false;
+      // Empty lines are not session entries; skip them instead of disabling the sidecar.
+      if (bytes.length === 0) return true;
       out.push({ offset: start, length: bytes.length });
       return true;
     };
@@ -227,10 +244,6 @@ function lineOffsetsOfFile(file: string): Array<{ offset: number; length: number
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
-}
-
-function sidecarRecordChecksum(previous: string, payload: string): string {
-  return createHash("sha256").update(`${previous}\n${payload}`).digest("hex");
 }
 
 function sidecarStub(entry: unknown): { json: string; flags: number } {
@@ -273,9 +286,15 @@ function writeSidecarFromEntries(file: string, entries: unknown[]): void {
       lines.push(`${payload}\t${checksum}`);
     }
     const target = sidecarPathFor(resolved);
-    const tmp = `${target}.tmp.${process.pid}`;
-    writeFileSync(tmp, `${lines.join("\n")}\n`);
-    renameSync(tmp, target);
+    const tmp = `${target}.tmp.${process.pid}.${Math.random().toString(36).slice(2)}`;
+    try {
+      writeFileSync(tmp, `${lines.join("\n")}\n`);
+      renameSync(tmp, target);
+    } catch {
+      try {
+        rmSync(tmp, { force: true });
+      } catch {}
+    }
   } catch {
     // best effort: resume falls back to the scanning loader
   }
@@ -297,12 +316,13 @@ function attachSidecarLazyField(
     get() {
       if (!loaded) {
         try {
-          const buffer = Buffer.allocUnsafe(length);
-          if (readSync(fd, buffer, 0, length, offset) === length) {
+          const buffer = readExactSync(fd, length, offset);
+          if (buffer) {
             const parsed = JSON.parse(buffer.toString("utf8")) as { id?: unknown; message?: Record<string, unknown> };
-            if (expectedId !== undefined && parsed?.id !== undefined && parsed.id !== expectedId) return;
-            value = parsed?.message?.[key];
-            loaded = true;
+            if (expectedId === undefined || parsed?.id === undefined || parsed.id === expectedId) {
+              value = parsed?.message?.[key];
+              loaded = true;
+            }
           }
         } catch {
           // keep fallback undefined on read failure
@@ -324,7 +344,7 @@ function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
     const file = resolve(sessionFile);
     const idxFile = sidecarPathFor(file);
     if (!existsSync(file)) {
-      // An orphaned sidecar would retain summaries/messages after the session was deleted.
+      // Never keep summaries/messages indexed for a transcript that no longer exists.
       if (existsSync(idxFile)) rmSync(idxFile, { force: true });
       return undefined;
     }
@@ -351,8 +371,7 @@ function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
       if (!Number.isFinite(flags)) return undefined;
       const payload = line.slice(0, tab4);
       const checksum = line.slice(tab4 + 1);
-      const expected = sidecarRecordChecksum(previousChecksum, payload);
-      if (checksum !== expected) return undefined;
+      if (checksum !== sidecarRecordChecksum(previousChecksum, payload)) return undefined;
       previousChecksum = checksum;
       records.push({ offset, length, flags, json: line.slice(tab3 + 1, tab4) });
     }
@@ -367,11 +386,11 @@ function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
       return undefined;
     }
     if (header.type !== "session" || typeof header.id !== "string") return undefined;
-    const headerCheck = Buffer.allocUnsafe(Math.min(records[0]!.length, 4096));
     const checkFd = openSync(file, "r");
     try {
-      const n = readSync(checkFd, headerCheck, 0, headerCheck.length, records[0]!.offset);
-      const parsedHeader = JSON.parse(headerCheck.subarray(0, n).toString("utf8")) as { id?: unknown };
+      const headerCheck = readExactSync(checkFd, records[0]!.length, records[0]!.offset);
+      if (!headerCheck) return undefined;
+      const parsedHeader = JSON.parse(headerCheck.toString("utf8")) as { id?: unknown };
       if (parsedHeader.id !== header.id) return undefined;
     } catch {
       return undefined;
@@ -423,14 +442,8 @@ function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
     }
     // Parse entries from the last compaction onward in one read so the live tail is fully hydrated.
     const tailStart = records[lastCompactionIndex]!.offset;
-    const tailSize = stat.size - tailStart;
-    const tail = Buffer.allocUnsafe(tailSize);
-    let read = 0;
-    while (read < tailSize) {
-      const n = readSync(fd, tail, read, tailSize - read, tailStart + read);
-      if (n <= 0) return undefined;
-      read += n;
-    }
+    const tail = readExactSync(fd, stat.size - tailStart, tailStart);
+    if (!tail) return undefined;
     const tailLines = tail.toString("utf8").split("\n");
     const expected = records.length - lastCompactionIndex;
     let parsedCount = 0;
@@ -476,22 +489,31 @@ function readSidecarLastInfo(idxFile: string): { end: number; checksum: string }
     readSync(fd, head, 0, head.length, 0);
     if (!head.toString("utf8", 0, Math.min(head.length, SIDECAR_MAGIC.length)).startsWith(SIDECAR_MAGIC))
       return undefined;
-    const chunkSize = Math.min(size, 65536);
-    const tail = Buffer.allocUnsafe(chunkSize);
-    readSync(fd, tail, 0, chunkSize, size - chunkSize);
-    const text = tail.toString("utf8");
-    const trimmed = text.endsWith("\n") ? text.slice(0, -1) : text;
-    const lastNl = trimmed.lastIndexOf("\n");
-    const lastLine = lastNl === -1 ? trimmed : trimmed.slice(lastNl + 1);
-    const tab1 = lastLine.indexOf("\t");
-    const tab2 = lastLine.indexOf("\t", tab1 + 1);
-    const tab3 = lastLine.indexOf("\t", tab2 + 1);
-    const tab4 = lastLine.indexOf("\t", tab3 + 1);
-    if (tab1 <= 0 || tab2 <= tab1 || tab3 <= tab2 || tab4 <= tab3) return undefined;
-    const offset = Number(lastLine.slice(0, tab1));
-    const length = Number(lastLine.slice(tab1 + 1, tab2));
-    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length)) return undefined;
-    return { end: offset + length + 1, checksum: lastLine.slice(tab4 + 1) };
+    // Grow the tail window until the last complete line is available, even when a compaction
+    // summary makes the last record larger than the initial 64 KiB window.
+    let chunkSize = Math.min(size, 65536);
+    for (;;) {
+      const tail = readExactSync(fd, chunkSize, size - chunkSize);
+      if (!tail) return undefined;
+      const text = tail.toString("utf8");
+      const trimmed = text.endsWith("\n") ? text.slice(0, -1) : text;
+      const lastNl = trimmed.lastIndexOf("\n");
+      const reachedStart = chunkSize === size;
+      if (lastNl === -1 && !reachedStart) {
+        chunkSize = Math.min(size, chunkSize * 2);
+        continue;
+      }
+      const lastLine = lastNl === -1 ? trimmed : trimmed.slice(lastNl + 1);
+      const tab1 = lastLine.indexOf("\t");
+      const tab2 = lastLine.indexOf("\t", tab1 + 1);
+      const tab3 = lastLine.indexOf("\t", tab2 + 1);
+      const tab4 = lastLine.indexOf("\t", tab3 + 1);
+      if (tab1 <= 0 || tab2 <= tab1 || tab3 <= tab2 || tab4 <= tab3) return undefined;
+      const offset = Number(lastLine.slice(0, tab1));
+      const length = Number(lastLine.slice(tab1 + 1, tab2));
+      if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length)) return undefined;
+      return { end: offset + length + 1, checksum: lastLine.slice(tab4 + 1) };
+    }
   } catch {
     return undefined;
   } finally {
@@ -530,22 +552,28 @@ function appendSidecarEntry(file: string, entry: unknown, startOffset: number, e
 
 function writeEntriesAtomicallyTo(sessionFile: string, entries: unknown[]): Map<string, EntryOffset> {
   const offsets = new Map<string, EntryOffset>();
-  // Materialize cached lazy values before truncating the file the lazy reader points at.
+  // Materialize cached lazy values before replacing the file the lazy reader points at.
   materializeLazyFields(entries);
   mkdirSync(dirname(sessionFile), { recursive: true });
-  const fd = openSync(sessionFile, "w");
+  const tmp = `${sessionFile}.tmp.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  let offset = 0;
+  const chunks: string[] = [];
+  for (const entry of entries) {
+    const line = `${JSON.stringify(entry)}\n`;
+    chunks.push(line);
+    const length = Buffer.byteLength(line, "utf8");
+    const id = entryIdOf(entry);
+    if (id !== undefined) offsets.set(id, { offset, length });
+    offset += length;
+  }
   try {
-    let offset = 0;
-    for (const entry of entries) {
-      const line = `${JSON.stringify(entry)}\n`;
-      writeFileSync(fd, line);
-      const length = Buffer.byteLength(line, "utf8");
-      const id = entryIdOf(entry);
-      if (id !== undefined) offsets.set(id, { offset, length });
-      offset += length;
-    }
-  } finally {
-    closeSync(fd);
+    writeFileSync(tmp, chunks.join(""), { mode: 0o600 });
+    renameSync(tmp, sessionFile);
+  } catch (err) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {}
+    throw err;
   }
   return offsets;
 }
@@ -622,12 +650,13 @@ export function patchSessionManagerPrototype(
     if (!this.persist || !this.sessionFile) return;
     try {
       mkdirSync(dirname(this.sessionFile), { recursive: true });
-      // _rewriteFile truncates the transcript in place: materialize lazy fields before that.
+      // _rewriteFile truncates the transcript in place: materialize lazy fields before that and
+      // close any lazy descriptor that pointed at the old inode.
+      closeLazyFileState(this);
       materializeLazyFields(this.fileEntries);
       origRewrite.call(this);
       removeSidecar(this.sessionFile);
       appendedOffsets.delete(this);
-      closeLazyFileState(this);
       if (Array.isArray(this.fileEntries)) {
         appendedOffsets.set(this, offsetsMapFromFile(this.sessionFile, this.fileEntries));
         writeSidecarFromEntries(this.sessionFile, this.fileEntries);
@@ -641,6 +670,7 @@ export function patchSessionManagerPrototype(
 
   if (typeof origSetSessionFile === "function") {
     p._setSessionFile = function (this: SessionManagerLike, sessionFile: string, preloadedFileEntries?: unknown[]) {
+      closeLazyFileState(this);
       let entriesToLoad = preloadedFileEntries;
       let loadedFromSidecar = false;
       if (entriesToLoad === undefined && this.persist && typeof sessionFile === "string") {
@@ -672,6 +702,7 @@ export function patchSessionManagerPrototype(
           // If an empty placeholder file exists before first flush, populate it cleanly rather than failing on O_EXCL ("wx").
           const size = statSync(file).size;
           if (size === 0) {
+            closeLazyFileState(this);
             appendedOffsets.set(this, writeEntriesAtomicallyTo(file, entries));
             this.flushed = true;
             syncSidecarFromEntries(file, entries);
@@ -688,8 +719,8 @@ export function patchSessionManagerPrototype(
 
       if (!existsSync(file)) {
         // Transcript file or directory was removed mid-session: recreate directory and full header+history cleanly.
-        appendedOffsets.set(this, writeEntriesAtomicallyTo(file, entries));
         closeLazyFileState(this);
+        appendedOffsets.set(this, writeEntriesAtomicallyTo(file, entries));
         syncSidecarFromEntries(file, entries);
         return;
       }
@@ -712,8 +743,8 @@ export function patchSessionManagerPrototype(
         })();
       if (code === "ENOENT" || canOverwriteEmpty) {
         try {
-          appendedOffsets.set(this, writeEntriesAtomicallyTo(file, entries));
           closeLazyFileState(this);
+          appendedOffsets.set(this, writeEntriesAtomicallyTo(file, entries));
           this.flushed = true;
           syncSidecarFromEntries(file, entries);
           return;
@@ -1057,17 +1088,17 @@ function releaseCompactedHistory(sm: {
     state = undefined;
   }
   if (!state) {
-    let fd: number;
-    try {
-      fd = openSync(file, "r");
-    } catch {
-      return;
-    }
+    let fd: number | undefined;
     let info: { dev: number; ino: number };
     try {
+      fd = openSync(file, "r");
       info = statSync(file);
     } catch {
-      closeSync(fd);
+      if (fd !== undefined) {
+        try {
+          closeSync(fd);
+        } catch {}
+      }
       return;
     }
     const offsets = new Map<string, EntryOffset>();
@@ -1080,6 +1111,11 @@ function releaseCompactedHistory(sm: {
     }
     state = { file, fd, dev: info.dev, ino: info.ino, offsets };
     lazyFileStates.set(sm, state);
+  } else {
+    const appended = appendedOffsets.get(sm);
+    if (appended) {
+      for (const [id, pos] of appended) state.offsets.set(id, pos);
+    }
   }
   const missing = oldEntries.some((entry) => !state!.offsets.has(entry.id!));
   if (missing) {
@@ -1092,8 +1128,8 @@ function releaseCompactedHistory(sm: {
     const message = entry.message!;
     const readEntry = () => {
       try {
-        const buffer = Buffer.allocUnsafe(pos.length);
-        if (readSync(state!.fd, buffer, 0, pos.length, pos.offset) !== pos.length) return undefined;
+        const buffer = readExactSync(state!.fd, pos.length, pos.offset);
+        if (!buffer) return undefined;
         const parsed = JSON.parse(buffer.toString("utf8")) as { id?: unknown; message?: Record<string, unknown> };
         if (parsed.id !== undefined && parsed.id !== entry.id) return undefined;
         return parsed;

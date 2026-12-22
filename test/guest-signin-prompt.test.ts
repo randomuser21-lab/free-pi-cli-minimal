@@ -391,6 +391,14 @@ describe("review fixes", () => {
     expect(r.launched).toEqual({ jwt: GUEST_TOKEN, guest: true });
   });
 
+  test("returning guest sign-in with stale account consent asks re-consent and sends it", async () => {
+    const r = await startup({ storedToken: GUEST_TOKEN, choice: "signin", issuedConsent: "1" });
+    expect(r.consentTexts).toHaveLength(1);
+    expect(r.consentTexts[0]).toContain("asks again next time");
+    expect(r.requests).toContain("POST /me/consent");
+    expect(r.launched).toEqual({ jwt: ISSUED_TOKEN, guest: false });
+  });
+
   test("a required update that shows up only after sign-in still blocks the launch", async () => {
     const r = await startup({ storedToken: GUEST_TOKEN, choice: "signin", versionAfterLogin: { action: "block" } });
     expect(r.code).toBe(1);

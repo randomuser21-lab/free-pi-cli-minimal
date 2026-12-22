@@ -14,7 +14,7 @@
 // message and exits on failure, and only then dynamically imports the real CLI —
 // which is when undici finally loads, on a runtime we've confirmed can handle it.
 
-import { enableCompileCache } from "node:module";
+import * as nodeModule from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,7 +26,7 @@ declare const __FREEPI_BUNDLED__: boolean;
 // (~2x faster Node startup). Bun ignores it; skip the call there.
 if (!process.versions.bun) {
   try {
-    enableCompileCache?.();
+    (nodeModule as { enableCompileCache?: () => unknown }).enableCompileCache?.();
   } catch {
     // Best-effort; a read-only cache directory must not prevent startup.
   }

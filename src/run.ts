@@ -652,25 +652,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     me = await fetchMe(deps.baseUrl, jwt).catch(() => null);
     meAt = Date.now();
   }
-  // Signed in again after an expiry without the consent screen: the account's recorded consent must be current.
-  // The local receipt only proves this OS profile accepted; the account's own record is checked here. A screen
-  // already accepted in this run is just sent, not shown twice.
-  if (signedInAfterExpiry && me) {
-    const v = me.consent_version;
-    // Same meaning as the startup check: undefined = an old server that does not report it (consent stays unconfirmed).
-    if (v === CONSENT_VERSION) consentCurrent = true;
-    else if (typeof v === "string" || v === null) {
-      if (!consentAccepted && !(await promptConsent(REPROMPT_CONSENT_TEXT))) {
-        flushNotes();
-        deps.log(DECLINED_CALM_LINE);
-        return 0;
-      }
-      await submitUserConsent(deps.baseUrl, jwt, CONSENT_VERSION).catch(() => {
-        // not recorded this time; the startup check asks again next run
-      });
-      consentCurrent = true;
-    }
-  } else if (signedInAfterExpiry) consentCurrent = consentAccepted;
   // Returning guest (valid stored guest token): offer GitHub sign-in before the TUI takes over.
   // Only once consent is confirmed: the sign-in submits CONSENT_VERSION, so the user must have seen it.
   if (me?.guest && !startedGuestThisRun && canPrompt && consentCurrent) {
@@ -684,6 +665,7 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       if (choice === "signin") {
         jwt = await loginFlow(deps, argv, jwt, false);
         credentialIssuer = startupOrigin;
+        signedInAfterExpiry = true; // account changed: check the account's own consent record below
         me = await fetchMe(deps.baseUrl, jwt).catch(() => null);
         meAt = Date.now();
         // The model list and experiments are per account; a guest's list can be shorter.
@@ -699,6 +681,27 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
         return handleStartupUpgradeRequired(deps, jwt, versionCheck, canPrompt);
       }
       deps.log("\nCouldn't finish sign-in. Continuing as a guest.\n");
+    }
+  }
+  // Signed in again after an expiry, or upgraded from a guest to a GitHub account: the account's recorded
+  // consent must be current. The local receipt only proves this OS profile accepted; the account's own record
+  // is checked here. A screen already accepted in this run is just sent, not shown twice.
+  if (signedInAfterExpiry) {
+    const v = me?.consent_version;
+    // Same meaning as the startup check: undefined = an old server that does not report it (consent stays unconfirmed).
+    if (v === CONSENT_VERSION) consentCurrent = true;
+    else if (typeof v === "string" || v === null) {
+      if (!consentAccepted && !(await promptConsent(REPROMPT_CONSENT_TEXT))) {
+        flushNotes();
+        deps.log(DECLINED_CALM_LINE);
+        return 0;
+      }
+      await submitUserConsent(deps.baseUrl, jwt, CONSENT_VERSION).catch(() => {
+        // not recorded this time; the startup check asks again next run
+      });
+      consentCurrent = true;
+    } else {
+      consentCurrent = consentAccepted;
     }
   }
   let getGravityContext: GravityContextGetter | undefined;

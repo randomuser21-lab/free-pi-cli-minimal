@@ -120,6 +120,9 @@ export async function buildNodeDist(root: string, outdir: string): Promise<void>
     splitting: true,
     minify: true,
     define: { __FREEPI_BUNDLED__: "true" },
+    // Keep the native-backed fff package external: bundling bakes the build machine's absolute
+    // node_modules path into the artifact (the installed copy then cannot find libfff_c).
+    external: ["@ff-labs/fff-node", "ffi-rs"],
     banner: "#!/usr/bin/env node",
   });
   if (!result.success) throw new Error(`node dist build failed:\n${logsText(result.logs)}`);

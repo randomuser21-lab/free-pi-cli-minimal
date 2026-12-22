@@ -11,11 +11,13 @@
 //
 // Everything here returns undefined to mean "use the normal rg/fd fallback".
 // The native module is imported lazily so a session that never searches pays nothing.
+import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DEFAULT_MAX_BYTES, formatSize, truncateHead } from "@earendil-works/pi-coding-agent";
 import type { FileFinder } from "@ff-labs/fff-node";
 import type { FastGrepContext, FastGrepParams, FastGrepResult } from "./fast-grep";
+import { resolveManagedToolPath } from "./managed-tools";
 import { resolveLikePi } from "./tool-guard";
 import { withoutTruncationContent } from "./truncation-details";
 
@@ -24,6 +26,7 @@ const DEFAULT_FIND_LIMIT = 1000;
 const GREP_MAX_LINE_LENGTH = 500; // matches pi-coding-agent 1.2.0 truncate.js
 const SCAN_TIMEOUT_MS = 30_000;
 const MAX_INDEXED_FILE_SIZE = 1024 * 1024 * 1024;
+const FFF_LINE_MAX_BYTES = 512;
 
 export interface FastFindParams {
   pattern: string;
@@ -60,7 +63,10 @@ export function fffEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 function truncateLine(line: string): { text: string; wasTruncated: boolean } {
-  if (line.length <= GREP_MAX_LINE_LENGTH) return { text: line, wasTruncated: false };
+  const byteTruncated = Buffer.byteLength(line, "utf8") >= FFF_LINE_MAX_BYTES;
+  if (line.length <= GREP_MAX_LINE_LENGTH) {
+    return byteTruncated ? { text: `${line}... [truncated]`, wasTruncated: true } : { text: line, wasTruncated: false };
+  }
   return { text: `${line.slice(0, GREP_MAX_LINE_LENGTH)}... [truncated]`, wasTruncated: true };
 }
 
@@ -79,11 +85,19 @@ function destroyFinder(state: FinderState | null): void {
 /** Point fff at the native library bundled in the installed runtime, not the build tree. */
 function ensureFffNativeLib(): void {
   if (process.env.FFF_C_LIB) return;
-  const libName = process.platform === "darwin" ? "libfff_c.dylib" : "libfff_c.so";
   const runtimeDir = process.env.PI_PACKAGE_DIR;
   if (!runtimeDir) return;
-  const candidate = join(runtimeDir, libName);
-  if (existsSync(candidate)) process.env.FFF_C_LIB = candidate;
+  const dirs = [runtimeDir, join(runtimeDir, "fff-native")];
+  const names = process.platform === "darwin" ? ["libfff_c.dylib", "fff_c.dll"] : ["libfff_c.so", "libfff_c.dll", "fff_c.dll"];
+  for (const dir of dirs) {
+    for (const name of names) {
+      const candidate = join(dir, name);
+      if (existsSync(candidate)) {
+        process.env.FFF_C_LIB = candidate;
+        return;
+      }
+    }
+  }
 }
 
 async function loadModule(): Promise<FffModule | null> {
@@ -207,6 +221,47 @@ export function resetFffForTests(): void {
   modulePromise = null;
 }
 
+/** True when rg finds a match in a hidden file or under a hidden directory (fff does not index those). */
+function hiddenMatches(
+  rgPath: string,
+  pattern: string,
+  searchPath: string,
+  params: FastGrepParams,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  const args = ["--hidden", "--quiet", "--glob", ".*", "--glob", "**/.*/**"];
+  if (params.ignoreCase) args.push("--ignore-case");
+  if (params.literal) args.push("--fixed-strings");
+  args.push("--", pattern, searchPath);
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(rgPath, args, { stdio: ["ignore", "ignore", "ignore"] });
+    } catch {
+      done(true);
+      return;
+    }
+    const onAbort = () => {
+      child.kill();
+      done(false);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    child.on("error", () => done(true));
+    child.on("close", (code) => {
+      signal?.removeEventListener("abort", onAbort);
+      // 0 = a hidden match exists: fall back to full rg. 1 = none: fff result is complete.
+      // Any other code means rg failed; stay conservative and fall back.
+      done(code === 0 || (code !== 1 && code !== null));
+    });
+  });
+}
+
 function canUseFffGrep(params: FastGrepParams): boolean {
   if (params.context && params.context > 0) return false;
   if (params.glob) return false;
@@ -251,6 +306,13 @@ export async function fffGrep(
   }
   if (signal?.aborted) throw new Error("Operation aborted");
   if (!result.ok || result.value.regexFallbackError) return undefined;
+
+  // fff never indexes dotfiles or hidden directories. If rg sees a hidden match, fall back to
+  // the normal grep path so the result is not silently incomplete (and deterministic).
+  const rgPath = resolveManagedToolPath("rg");
+  if (!rgPath) return undefined;
+  if (await hiddenMatches(rgPath, params.pattern, searchPath, params, signal)) return undefined;
+  if (signal?.aborted) throw new Error("Operation aborted");
 
   const rawItems = result.value.items;
   const matchLimitReached = rawItems.length >= effectiveLimit || result.value.nextCursor !== null;
@@ -314,13 +376,16 @@ export async function fffGlob(
   if (!pattern.includes("/") || pattern.startsWith("/") || pattern.startsWith("~") || pattern.includes("\\")) {
     return undefined;
   }
-  const firstSegment = pattern.split("/", 1)[0] ?? "";
+  const segments = pattern.split("/");
+  const firstSegment = segments[0] ?? "";
   if (!firstSegment || /[*?[\]{}]/.test(firstSegment)) return undefined;
   // fff's glob is case-sensitive and does not expand `dir/*` to subdirectories like fd does.
   // Only use it for explicitly cased file globs (uppercase present, not a bare directory wildcard);
   // everything else goes through fd's smart-case semantics.
-  const lastSegment = pattern.split("/").at(-1) ?? "";
+  const lastSegment = segments.at(-1) ?? "";
   if (!/[A-Z]/.test(pattern) || !lastSegment || ["*", "**"].includes(lastSegment)) return undefined;
+  // fff omits hidden files/directories from its index; let fd handle hidden globs.
+  if (segments.some((segment) => segment.startsWith("."))) return undefined;
   const basePath = resolve(ctx?.cwd || cwd);
   const searchPath = resolveLikePi(params.path || ".", ctx?.cwd || cwd);
   if (searchPath !== basePath) return undefined;
@@ -364,7 +429,7 @@ export async function fffGlob(
   }
   if (truncation.truncated) {
     notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`);
-    details.truncation = truncation;
+    details.truncation = withoutTruncationContent(truncation);
   }
   if (notices.length > 0) output += `\n\n[${notices.join(". ")}]`;
   return {
