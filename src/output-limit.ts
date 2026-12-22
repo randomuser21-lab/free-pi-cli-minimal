@@ -10,7 +10,7 @@ import type { ExtensionAPI, InlineExtension } from "@earendil-works/pi-coding-ag
 // Max output tokens per model turn; provider.ts passes this to pi as the model's maxTokens.
 // Reasoning tokens count against it, so 8192 cut off long answers from reasoning models (pi then
 // prints "Response was truncated before completion."). 32,768 equals the server's own ceiling
-// (MAX_OUTPUT_TOKENS in packages/shared/src/config.ts), which clamps whatever the CLI sends.
+// (the server's MAX_OUTPUT_TOKENS), which clamps whatever the CLI sends.
 export const MAX_OUTPUT_TOKENS = 32_768;
 
 export const OUTPUT_LIMIT_MESSAGE =

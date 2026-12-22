@@ -1,21 +1,19 @@
 // Startup SDK & OpenAI package integrity preflight (issues #2770, #2240, #1957).
 // Runs in index.ts AFTER --version / --help fast path and BEFORE loading ./main,
 // using only node:fs / node:path / node:url so it never pulls undici or the SDK
-// into memory during the check itself. Catches partial/corrupted npx or npm
-// installs (e.g. missing openai/index.mjs or openai/internal/auth/*)
-// before the user hits an opaque ERR_MODULE_NOT_FOUND stack trace.
+// into memory during the check itself. Catches partial/corrupted or interrupted
+// installs (e.g. missing openai/index.mjs or openai/internal/auth/*) before the
+// user hits an opaque ERR_MODULE_NOT_FOUND stack trace.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { brokenInstallMessage, detectInstallMethod } from "./update-message";
+import { brokenInstallMessage } from "./update-message";
 
 export interface InstallCheckDeps {
   entryDir?: string;
   exists?: (path: string) => boolean;
   readFile?: (path: string) => string;
   realpath?: (path: string) => string;
-  env?: Record<string, string | undefined>;
-  argv1?: string;
 }
 
 function findPackageDir(
@@ -60,15 +58,6 @@ function resolveRealDirs(dir: string, realpath: (p: string) => string): string[]
     if (real && real !== dir) dirs.push(real);
   } catch {}
   return dirs;
-}
-
-function cliRealpathOf(argv1: string, realpath: (p: string) => string): string {
-  if (!argv1) return "";
-  try {
-    return realpath(argv1);
-  } catch {
-    return "";
-  }
 }
 
 /**
@@ -138,12 +127,9 @@ export function findBrokenSdkEntry(deps: InstallCheckDeps = {}): string | null {
   return null;
 }
 
-/** Formats an actionable, copy-pasteable cache-clearing message for a broken install. */
-export function formatBrokenInstallError(detail: string, deps: InstallCheckDeps = {}): string {
-  const env = deps.env ?? process.env;
-  const realpath = deps.realpath ?? ((p: string) => realpathSync(p));
-  const method = detectInstallMethod(env, cliRealpathOf(deps.argv1 ?? process.argv[1] ?? "", realpath));
-  return brokenInstallMessage(detail, method);
+/** Formats an actionable, copy-pasteable reinstall message for a broken install. */
+export function formatBrokenInstallError(detail: string): string {
+  return brokenInstallMessage(detail);
 }
 
 /**
@@ -153,7 +139,7 @@ export function formatBrokenInstallError(detail: string, deps: InstallCheckDeps 
 export function verifySdkInstall(deps: InstallCheckDeps = {}): string | null {
   const problem = findBrokenSdkEntry(deps);
   if (!problem) return null;
-  return formatBrokenInstallError(problem, deps);
+  return formatBrokenInstallError(problem);
 }
 
 /**

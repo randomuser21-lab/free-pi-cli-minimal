@@ -69,7 +69,7 @@ export function createSavedCreditsGuard(opts: {
   const send: SavedCreditsCheck = { decision: "send" };
   return {
     async check({ model, select }) {
-      // A model on the user's own key is not billed in credits; free-pi-defense and free-pi-private bill the same wallets.
+      // A model on the user's own key is not billed in credits; free-pi and free-pi-defense bill the same wallets.
       if (!model?.id || (model.provider !== opts.providerName && model.provider !== DEFENSE_PROVIDER_NAME)) return send;
       // The ultrafast picker ids are virtual aliases of one catalog row (ultrafast.ts); ask on that row's access.
       const catalogId =

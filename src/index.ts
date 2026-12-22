@@ -53,8 +53,8 @@ if (argv.length === 1 && ["--version", "-v", "--help", "-h", "help"].includes(ar
 }
 
 // Guard passed: verify externalized SDK + openai entrypoints before loading ./main,
-// so partial/corrupted npx or npm installs fail with actionable cache-clear guidance
-// instead of an opaque ERR_MODULE_NOT_FOUND stack trace (#2770, #2240, #1957).
+// so partial/corrupted installs fail with actionable reinstall guidance instead of
+// an opaque ERR_MODULE_NOT_FOUND stack trace (#2770, #2240, #1957).
 const { verifySdkInstall, formatBrokenInstallError, missingModuleDetail } = await import("./install-check");
 // A compiled single-file binary carries every module; there is no node_modules to verify.
 const compiledBinary = import.meta.url.includes("/$bunfs/");

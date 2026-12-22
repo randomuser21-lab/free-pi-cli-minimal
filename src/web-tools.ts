@@ -2,7 +2,7 @@
 // The server runs the search / Context7 call and meters it against the user's
 // daily allowance; this file only POSTs with the user's JWT and returns text.
 // Errors come back as text, never thrown. cost_usd stays in `details`, out of
-// model context. Outside packages/pi-ads on the same grounds as usage-tool.ts.
+// model context.
 import type { ExtensionAPI, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { MICROS_PER_CREDIT } from "@freepi/shared/credits";

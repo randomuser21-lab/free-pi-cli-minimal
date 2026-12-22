@@ -48,11 +48,10 @@ resolved through the `@freepi/*` aliases in `tsconfig.json`. Edit them if a fix
 genuinely belongs there — just say so in the PR, because those files need a
 maintainer to carry the change back by hand.
 
-Two files under `src/vendor/shared` are deliberately **not** copies:
-`config.ts` and `index.ts`. The private originals carry server-owned spend caps,
-account tiers and rate ceilings, which do not ship in a client. `config.ts` here
-is a hand-written client-only rewrite with the two ad display knobs and nothing
-else.
+`src/vendor/shared/index.ts` is deliberately **not** a copy: the private original
+carries server-owned spend caps, account tiers and rate ceilings, which do not
+ship in a client. Client-only ad display config lives in
+`src/vendor/pi-ads/config.ts`.
 
 ## Working on it
 

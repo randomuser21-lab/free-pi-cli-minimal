@@ -540,7 +540,6 @@ export interface MeSnapshot {
   premium_credits?: number;
   premium_bought_credits?: number;
   credit_tiers?: boolean;
-  owner_unlimited?: boolean;
   visible_allowance?: boolean;
   guest_requests_remaining?: number;
   guest_near_wall?: boolean;

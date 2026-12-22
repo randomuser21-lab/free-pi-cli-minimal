@@ -12,11 +12,8 @@ import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT } from "@freepi/shared/constants"
 
 const trimSlash = (u: string | undefined) => (u ?? "").replace(/\/+$/, "");
 
-/** pi's side requests that serialize the conversation into one new message (compaction, branch summaries, bug-report summaries). */
-const SIDE_REQUEST_PROMPTS = [
-  "You are a context summarization assistant.",
-  "You are helping a user file a bug report about pi",
-];
+/** pi's side requests that serialize the conversation into one new message (compaction, branch summaries). */
+const SIDE_REQUEST_PROMPTS = ["You are a context summarization assistant."];
 export function isSummaryRequest(
   context: { systemPrompt?: unknown; messages?: ReadonlyArray<{ role?: string; content?: unknown }> } | undefined,
 ): boolean {

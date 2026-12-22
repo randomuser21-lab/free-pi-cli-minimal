@@ -51,11 +51,6 @@ export function rewriteTerminalTitle(chunk: string): string {
   return chunk.includes("\u001b]0;π - ") ? chunk.replaceAll("\u001b]0;π - ", "\u001b]0;Freepi - ") : chunk;
 }
 
-/** The same command inside a pi notice, in backticks: "Restart with `pi --session <id>` to continue this session." */
-export function rewriteResumeCommand(text: string): string {
-  return text.replace(/`pi( --session-dir (?:'(?:[^']|'\\'')*'|\S+))?(?= --session )/, "`npx -y free-pi-cli@latest");
-}
-
 /** Names this process "free-pi" for `ps`, `top` and tools that read the process title. */
 export function brandProcessTitle(proc: { title: string } = process): void {
   proc.title = "free-pi";

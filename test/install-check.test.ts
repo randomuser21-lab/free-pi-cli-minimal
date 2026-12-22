@@ -122,30 +122,28 @@ describe("SDK & openai install integrity preflight (#2770, #2240, #1957)", () =>
     expect(findBrokenSdkEntry({ entryDir: join(PKG_DIR, "src") })).toBeNull();
   });
 
-  test("detects missing openai/index.mjs and formats npx cache-clear guidance", () => {
+  test("detects missing openai/index.mjs and formats reinstall guidance", () => {
     const { root, entryDir } = createIntactSdkFixture();
     rmSync(join(root, "node_modules/openai/index.mjs"));
-    const msg = verifySdkInstall({
-      entryDir,
-      env: { npm_lifecycle_event: "npx" },
-    });
+    const msg = verifySdkInstall({ entryDir });
     expect(msg).not.toBeNull();
     expect(msg).toContain("missing openai/index.mjs");
-    expect(msg).toContain("npm cache clean --force");
-    expect(msg).toContain("rm -rf ~/.npm/_npx");
-    expect(msg).toContain("npx --yes free-pi-cli@latest");
+    expect(msg).toContain("reinstall free-pi-cli");
+    expect(msg).toContain("install.sh | bash");
+    expect(msg).toContain("cd ~");
+    expect(msg).not.toContain("npx");
+    expect(msg).not.toContain("npm i -g");
   });
 
-  test("detects missing openai/internal/auth module and formats POSIX cache-clear guidance", () => {
+  test("detects missing openai/internal/auth module and formats reinstall guidance", () => {
     const { root, entryDir } = createIntactSdkFixture();
     rmSync(join(root, "node_modules/openai/internal/auth/x509-workload-identity-auth.mjs"));
-    const msg = verifySdkInstall({
-      entryDir,
-      env: { npm_command: "exec" },
-    });
+    const msg = verifySdkInstall({ entryDir });
     expect(msg).not.toBeNull();
     expect(msg).toContain("missing openai/internal/auth/x509-workload-identity-auth.mjs");
-    expect(msg).toContain("rm -rf ~/.npm/_npx && npm cache clean --force && npx --yes free-pi-cli@latest");
+    expect(msg).toContain("reinstall free-pi-cli");
+    expect(msg).toContain("install.sh | bash");
+    expect(msg).not.toContain("npx");
   });
 
   test("detects missing @earendil-works/pi-coding-agent or pi-ai entrypoint", () => {
@@ -165,9 +163,9 @@ describe("SDK & openai install integrity preflight (#2770, #2240, #1957)", () =>
       { code: "ERR_MODULE_NOT_FOUND" },
     );
     expect(missingModuleDetail(err)).toBe("missing openai/index.mjs");
-    const msg = formatBrokenInstallError("missing openai/index.mjs", { env: {} });
-    expect(msg).toContain("npx --yes free-pi-cli@latest");
-    expect(msg).toContain("npm i -g free-pi-cli@latest");
+    const msg = formatBrokenInstallError("missing openai/index.mjs");
+    expect(msg).toContain("reinstall free-pi-cli");
+    expect(msg).toContain("install.sh | bash");
     expect(missingModuleDetail(new Error("boom"))).toBeNull();
   });
 });
