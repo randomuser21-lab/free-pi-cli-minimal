@@ -1,0 +1,134 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { patchEditDiffFast } from "../scripts/patch-sdk";
+
+const PKG_DIR = join(import.meta.dir, "..");
+const tempDirs: string[] = [];
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+afterAll(() => {
+  for (const dir of tempDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {}
+  }
+});
+
+async function loadPatchedEditDiff() {
+  const root = tempDir("freepi-edit-fast-");
+  const piDist = join(root, "pi-dist");
+  const files = [
+    "core/tools/edit.js",
+    "core/tools/edit-diff.js",
+    "core/tools/path-utils.js",
+    "utils/paths.js",
+    "utils/child-process.js",
+    "utils/text.js",
+  ];
+  const sdkDist = join(PKG_DIR, "node_modules/@earendil-works/pi-coding-agent/dist");
+  for (const rel of files) {
+    const dest = join(piDist, rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    copyFileSync(join(sdkDist, rel), dest);
+  }
+  writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));
+  symlinkSync(join(PKG_DIR, "node_modules"), join(root, "node_modules"), "dir");
+  patchEditDiffFast(piDist);
+  return import(pathToFileURL(join(piDist, "core/tools/edit-diff.js")).href);
+}
+
+function originalEditDiffModule() {
+  const sdkDist = join(PKG_DIR, "node_modules/@earendil-works/pi-coding-agent/dist/core/tools/edit-diff.js");
+  return import(pathToFileURL(sdkDist).href);
+}
+
+describe("fast bounded edit diff", () => {
+  test("matches the original output for common edits", async () => {
+    const [patched, original] = await Promise.all([loadPatchedEditDiff(), originalEditDiffModule()]);
+    const lines = Array.from({ length: 400 }, (_, i) => `line ${i}: abcdef ${i * 7}`);
+    const oldContent = `${lines.join("\n")}\n`;
+    const cases: Array<[string, string]> = [
+      ["one line", oldContent.replace("line 10: abcdef 70\n", "CHANGED\n")],
+      ["five lines", `${lines.map((l, i) => (i >= 10 && i < 15 ? `X${i}` : l)).join("\n")}\n`],
+      [
+        "block",
+        oldContent.replace(
+          lines.slice(100, 200).join("\n"),
+          Array.from({ length: 100 }, (_, i) => `NEW ${i}`).join("\n"),
+        ),
+      ],
+      ["no trailing newline", oldContent.slice(0, -1).replace("line 5:", "X5:")],
+    ];
+    for (const [name, newContent] of cases) {
+      const a = original.generateDiffString(oldContent, newContent);
+      const b = patched.generateDiffString(oldContent, newContent);
+      expect(b.diff, name).toBe(a.diff);
+      expect(b.firstChangedLine, name).toBe(a.firstChangedLine);
+    }
+  });
+
+  test("window hint produces the same diff as the full diff and avoids full-file Myers work", async () => {
+    const patched = await loadPatchedEditDiff();
+    const lines = Array.from({ length: 40000 }, (_, i) => `line ${i}: abcdefghijklmnopqrstuvwxyz 0123456789`);
+    const content = `${lines.join("\n")}\n`;
+    const oldText = lines[30000]!;
+    const newText = `CHANGED ${oldText}`;
+    const result = patched.applyEditsToNormalizedContent(content, [{ oldText, newText }], "f.txt");
+    expect(result.hint).toEqual({
+      oldStart: content.indexOf(oldText),
+      oldEnd: content.indexOf(oldText) + oldText.length,
+      newEnd: content.indexOf(oldText) + newText.length,
+    });
+    const withHint = patched.generateDiffString(result.baseContent, result.newContent, 4, result.hint);
+    const withoutHint = patched.generateDiffString(result.baseContent, result.newContent);
+    expect(withHint.diff).toBe(withoutHint.diff);
+    expect(withHint.firstChangedLine).toBe(withoutHint.firstChangedLine);
+  });
+
+  test("window hint matches the full diff for two far-apart edits", async () => {
+    const patched = await loadPatchedEditDiff();
+    const lines = Array.from({ length: 2000 }, (_, i) => `line ${i}: abcdef ${i}`);
+    const content = `${lines.join("\n")}\n`;
+    const first = lines[10]!;
+    const second = lines[1900]!;
+    const result = patched.applyEditsToNormalizedContent(
+      content,
+      [
+        { oldText: first, newText: `FIRST ${first}` },
+        { oldText: second, newText: `SECOND ${second}` },
+      ],
+      "f.txt",
+    );
+    const withHint = patched.generateDiffString(result.baseContent, result.newContent, 4, result.hint);
+    const withoutHint = patched.generateDiffString(result.baseContent, result.newContent);
+    expect(withHint.diff).toBe(withoutHint.diff);
+    expect(withHint.firstChangedLine).toBe(withoutHint.firstChangedLine);
+  });
+
+  test("exact matches skip whole-file fuzzy normalization and keep fuzzy matching working", async () => {
+    const patched = await loadPatchedEditDiff();
+    const big = `${"plain ascii line\n".repeat(200000)}needle line\n`;
+    const exact = patched.applyEditsToNormalizedContent(big, [{ oldText: "needle line", newText: "changed" }], "p");
+    expect(exact.hint).toBeDefined();
+    expect(exact.newContent).toContain("changed");
+    const fuzzy = patched.applyEditsToNormalizedContent(
+      'const label = "smart“quote”";\n',
+      [{ oldText: 'smart"quote"', newText: "ascii" }],
+      "p",
+    );
+    expect(fuzzy.hint).toBeUndefined();
+    expect(fuzzy.newContent).toContain("ascii");
+    expect(() => patched.applyEditsToNormalizedContent("axbxc\n", [{ oldText: "x", newText: "y" }], "p")).toThrow(
+      /Found 2 occurrences/,
+    );
+    expect(() =>
+      patched.applyEditsToNormalizedContent("a xx b xx c\n", [{ oldText: "xx", newText: "y" }], "p"),
+    ).toThrow(/Found 2 occurrences/);
+  });
+});

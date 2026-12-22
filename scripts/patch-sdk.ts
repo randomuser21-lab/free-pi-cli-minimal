@@ -150,161 +150,11 @@ export function patchSdk(srcDir: string): void {
     writeIfChanged(openAiCompletionsPath, completionsBefore, completionsAfter);
   }
 
-  // O1: edit.js computed details.patch (never read) and duplicated the diff in session data.
-  const editPath = requireFile(join(piDist, "core", "tools", "edit.js"), "edit.js");
-  const editBefore = read(editPath);
-  let editAfter = editBefore;
-  const editMarker = "freePiEditNoPatch";
-  if (!editAfter.includes(editMarker)) {
-    const editImport =
-      'import { applyEditsToNormalizedContent, detectLineEnding, generateDiffString, generateUnifiedPatch, normalizeToLF, restoreLineEndings, } from "./edit-diff.js";';
-    if (!editAfter.includes(editImport)) throw new Error("edit.js import target not found");
-    editAfter = editAfter.replace(
-      editImport,
-      'import { applyEditsToNormalizedContent, detectLineEnding, generateDiffString, normalizeToLF, restoreLineEndings, } from "./edit-diff.js";',
-    );
-    const editDiffBlock = [
-      "                const diffResult = generateDiffString(baseContent, newContent);",
-      "                const patch = generateUnifiedPatch(path, baseContent, newContent);",
-    ].join("\n");
-    if (!editAfter.includes(editDiffBlock)) throw new Error("edit.js unified patch target not found");
-    editAfter = editAfter.replace(
-      editDiffBlock,
-      [
-        `                // ${editMarker}: details.patch is unused and duplicates the diff stored in sessions.`,
-        "                const diffResult = generateDiffString(baseContent, newContent);",
-      ].join("\n"),
-    );
-    const editDetails = "details: { diff: diffResult.diff, patch, firstChangedLine: diffResult.firstChangedLine }";
-    if (!editAfter.includes(editDetails)) throw new Error("edit.js details target not found");
-    editAfter = editAfter.replace(
-      editDetails,
-      "details: { diff: diffResult.diff, firstChangedLine: diffResult.firstChangedLine }",
-    );
-    writeIfChanged(editPath, editBefore, editAfter);
-  }
-
-  // O1 + O7: bound Myers diff work with a prefix/suffix block fallback, and normalize the
-  // edited content once per call instead of once per replacement.
-  const editDiffPath = requireFile(join(piDist, "core", "tools", "edit-diff.js"), "edit-diff.js");
-  const editDiffBefore = read(editDiffPath);
-  let editDiffAfter = editDiffBefore;
-  if (!editDiffAfter.includes("freePiBlockParts")) {
-    const helper = [
-      "const freePiMaxDiffEditLength = 300;",
-      "function freePiSplitLines(content) {",
-      "    return content.match(/[^\\n]*\\n|[^\\n]+/g) ?? [];",
-      "}",
-      "function freePiBlockParts(oldContent, newContent) {",
-      "    const oldLines = freePiSplitLines(oldContent);",
-      "    const newLines = freePiSplitLines(newContent);",
-      "    let prefix = 0;",
-      "    const maxPrefix = Math.min(oldLines.length, newLines.length);",
-      "    while (prefix < maxPrefix && oldLines[prefix] === newLines[prefix])",
-      "        prefix++;",
-      "    let suffix = 0;",
-      "    const maxSuffix = Math.min(oldLines.length - prefix, newLines.length - prefix);",
-      "    while (suffix < maxSuffix && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix])",
-      "        suffix++;",
-      "    const parts = [];",
-      "    const addPart = (lines, added, removed) => {",
-      "        if (lines.length === 0)",
-      "            return;",
-      '        parts.push({ count: lines.length, added, removed, value: lines.join("") });',
-      "    };",
-      "    addPart(oldLines.slice(0, prefix), false, false);",
-      "    addPart(oldLines.slice(prefix, oldLines.length - suffix), false, true);",
-      "    addPart(newLines.slice(prefix, newLines.length - suffix), true, false);",
-      "    addPart(oldLines.slice(oldLines.length - suffix), false, false);",
-      "    return parts;",
-      "}",
-      "",
-    ].join("\n");
-    const diffMarker = "export function generateDiffString(";
-    if (!editDiffAfter.includes(diffMarker)) throw new Error("edit-diff.js generateDiffString target not found");
-    editDiffAfter = editDiffAfter.replace(diffMarker, helper + diffMarker);
-    const diffNeedle = "    const parts = Diff.diffLines(oldContent, newContent);";
-    if (!editDiffAfter.includes(diffNeedle)) throw new Error("edit-diff.js diffLines target not found");
-    editDiffAfter = editDiffAfter.replace(
-      diffNeedle,
-      [
-        "    // freePiBlockParts: cap Myers diff work; fall back to prefix/suffix block parts for huge edits.",
-        "    const parts = Diff.diffLines(oldContent, newContent, { maxEditLength: freePiMaxDiffEditLength }) ?? freePiBlockParts(oldContent, newContent);",
-      ].join("\n"),
-    );
-  }
-  if (!editDiffAfter.includes("freePiCountOnce")) {
-    const fuzzyHeader = "export function fuzzyFindText(content, oldText) {";
-    if (!editDiffAfter.includes(fuzzyHeader)) throw new Error("edit-diff.js fuzzyFindText target not found");
-    editDiffAfter = editDiffAfter.replace(
-      fuzzyHeader,
-      "export function fuzzyFindText(content, oldText, fuzzyContentOverride) {",
-    );
-    const fuzzyNormalize = [
-      "    const fuzzyContent = normalizeForFuzzyMatch(content);",
-      "    const fuzzyOldText = normalizeForFuzzyMatch(oldText);",
-    ].join("\n");
-    if (!editDiffAfter.includes(fuzzyNormalize)) throw new Error("edit-diff.js fuzzy normalize target not found");
-    editDiffAfter = editDiffAfter.replace(
-      fuzzyNormalize,
-      [
-        "    const fuzzyContent = fuzzyContentOverride ?? normalizeForFuzzyMatch(content);",
-        "    const fuzzyOldText = normalizeForFuzzyMatch(oldText);",
-      ].join("\n"),
-    );
-    const countBlock = [
-      "function countOccurrences(content, oldText) {",
-      "    const fuzzyContent = normalizeForFuzzyMatch(content);",
-      "    const fuzzyOldText = normalizeForFuzzyMatch(oldText);",
-      "    return fuzzyContent.split(fuzzyOldText).length - 1;",
-      "}",
-    ].join("\n");
-    if (!editDiffAfter.includes(countBlock)) throw new Error("edit-diff.js countOccurrences target not found");
-    editDiffAfter = editDiffAfter.replace(
-      countBlock,
-      [
-        "function countOccurrences(fuzzyContent, fuzzyOldText) {",
-        "    // freePiCountOnce: both arguments are already normalized by applyEditsToNormalizedContent.",
-        "    return fuzzyContent.split(fuzzyOldText).length - 1;",
-        "}",
-      ].join("\n"),
-    );
-    const applyBlock = [
-      "    const initialMatches = normalizedEdits.map((edit) => fuzzyFindText(normalizedContent, edit.oldText));",
-      "    const usedFuzzyMatch = initialMatches.some((match) => match.usedFuzzyMatch);",
-      "    const replacementBaseContent = usedFuzzyMatch ? normalizeForFuzzyMatch(normalizedContent) : normalizedContent;",
-      "    const matchedEdits = [];",
-      "    for (let i = 0; i < normalizedEdits.length; i++) {",
-      "        const edit = normalizedEdits[i];",
-      "        const matchResult = fuzzyFindText(replacementBaseContent, edit.oldText);",
-      "        if (!matchResult.found) {",
-      "            throw getNotFoundError(path, i, normalizedEdits.length);",
-      "        }",
-      "        const occurrences = countOccurrences(replacementBaseContent, edit.oldText);",
-    ].join("\n");
-    if (!editDiffAfter.includes(applyBlock)) throw new Error("edit-diff.js applyEdits target not found");
-    editDiffAfter = editDiffAfter.replace(
-      applyBlock,
-      [
-        "    // freePiCountOnce: normalize the whole file at most once and reuse it for matching and duplicate checks.",
-        "    const fuzzyNormalizedContent = normalizeForFuzzyMatch(normalizedContent);",
-        "    const initialMatches = normalizedEdits.map((edit) =>",
-        "        fuzzyFindText(normalizedContent, edit.oldText, fuzzyNormalizedContent),",
-        "    );",
-        "    const usedFuzzyMatch = initialMatches.some((match) => match.usedFuzzyMatch);",
-        "    const replacementBaseContent = usedFuzzyMatch ? fuzzyNormalizedContent : normalizedContent;",
-        "    const matchedEdits = [];",
-        "    for (let i = 0; i < normalizedEdits.length; i++) {",
-        "        const edit = normalizedEdits[i];",
-        "        const matchResult = fuzzyFindText(replacementBaseContent, edit.oldText, fuzzyNormalizedContent);",
-        "        if (!matchResult.found) {",
-        "            throw getNotFoundError(path, i, normalizedEdits.length);",
-        "        }",
-        "        const occurrences = countOccurrences(fuzzyNormalizedContent, normalizeForFuzzyMatch(edit.oldText));",
-      ].join("\n"),
-    );
-  }
-  writeIfChanged(editDiffPath, editDiffBefore, editDiffAfter);
+  patchEditDiffFast(piDist);
+  patchSurrogateSanitizer(modules);
+  patchTransformMessages(modules);
+  patchRunnerContextReadOnly(piDist);
+  patchStreamingRead(piDist);
 
   // O2: pause child stdout/stderr while the temp-file stream needs drain, and keep the
   // post-exit stdio grace timer suspended while the pipes are paused so the tail is not lost.
@@ -594,17 +444,17 @@ function patchLazySessionLoading(piDist: string): void {
     "}",
     "function freePiSkipString(text, i) {",
     "    i++;",
-    "    while (i < text.length) {",
-    "        const c = text.charCodeAt(i);",
-    "        if (c === 92) {",
-    "            i += 2;",
-    "            continue;",
-    "        }",
-    "        if (c === 34)",
-    "            return i + 1;",
-    "        i++;",
+    "    for (;;) {",
+    '        const quote = text.indexOf("\\"", i);',
+    "        if (quote === -1)",
+    "            return text.length;",
+    "        let backslashes = 0;",
+    "        for (let k = quote - 1; k >= i && text.charCodeAt(k) === 92; k--)",
+    "            backslashes++;",
+    "        if ((backslashes & 1) === 0)",
+    "            return quote + 1;",
+    "        i = quote + 1;",
     "    }",
-    "    return i;",
     "}",
     "function freePiSkipValue(text, i) {",
     "    i = freePiSkipWs(text, i);",
@@ -656,13 +506,8 @@ function patchLazySessionLoading(piDist: string): void {
     "            return null;",
     "        const keyStart = i;",
     "        const keyEnd = freePiSkipString(raw, i);",
-    "        let key;",
-    "        try {",
-    "            key = JSON.parse(raw.slice(keyStart, keyEnd));",
-    "        }",
-    "        catch {",
-    "            return null;",
-    "        }",
+    "        const keyRaw = raw.slice(keyStart, keyEnd);",
+    '        const key = keyRaw.indexOf("\\\\") === -1 ? keyRaw.slice(1, -1) : JSON.parse(keyRaw);',
     "        i = freePiSkipWs(raw, keyEnd);",
     "        if (raw.charCodeAt(i) !== 58)",
     "            return null;",
@@ -680,13 +525,8 @@ function patchLazySessionLoading(piDist: string): void {
     "                    return null;",
     "                const mKeyStart = j;",
     "                const mKeyEnd = freePiSkipString(raw, j);",
-    "                let mKey;",
-    "                try {",
-    "                    mKey = JSON.parse(raw.slice(mKeyStart, mKeyEnd));",
-    "                }",
-    "                catch {",
-    "                    return null;",
-    "                }",
+    "                const mKeyRaw = raw.slice(mKeyStart, mKeyEnd);",
+    '                const mKey = mKeyRaw.indexOf("\\\\") === -1 ? mKeyRaw.slice(1, -1) : JSON.parse(mKeyRaw);',
     "                j = freePiSkipWs(raw, mKeyEnd);",
     "                if (raw.charCodeAt(j) !== 58)",
     "                    return null;",
@@ -915,6 +755,619 @@ function patchLazySessionLoading(piDist: string): void {
   ].join("\n");
   const after = before.slice(0, start) + code + before.slice(end);
   writeIfChanged(sessionManagerPath, before, after);
+}
+
+export function patchSurrogateSanitizer(modules: string): void {
+  const path = requireFile(
+    join(modules, "@earendil-works", "pi-ai", "dist", "utils", "sanitize-unicode.js"),
+    "sanitize-unicode.js",
+  );
+  const before = read(path);
+  let after = before;
+  if (!after.includes("freePiWellFormed")) {
+    const target = [
+      "export function sanitizeSurrogates(text) {",
+      "    // Replace unpaired high surrogates (0xD800-0xDBFF not followed by low surrogate)",
+      "    // Replace unpaired low surrogates (0xDC00-0xDFFF not preceded by high surrogate)",
+      '    return text.replace(/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/g, "");',
+      "}",
+    ].join("\n");
+    if (!after.includes(target)) throw new Error("sanitize-unicode.js target not found");
+    after = after.replace(
+      target,
+      [
+        "export function sanitizeSurrogates(text) {",
+        "    // freePiWellFormed: well-formed strings need no rewriting (O(1) for one-byte strings).",
+        '    if (typeof text.isWellFormed === "function" && text.isWellFormed())',
+        "        return text;",
+        "    // Replace unpaired high surrogates (0xD800-0xDBFF not followed by low surrogate)",
+        "    // Replace unpaired low surrogates (0xDC00-0xDFFF not preceded by high surrogate)",
+        '    return text.replace(/[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF]/g, "");',
+        "}",
+      ].join("\n"),
+    );
+  }
+  writeIfChanged(path, before, after);
+}
+
+export function patchTransformMessages(modules: string): void {
+  const path = requireFile(
+    join(modules, "@earendil-works", "pi-ai", "dist", "api", "transform-messages.js"),
+    "transform-messages.js",
+  );
+  const before = read(path);
+  let after = before;
+  if (!after.includes("freePiNoImages")) {
+    const target = [
+      "function replaceImagesWithPlaceholder(content, placeholder) {",
+      "    const result = [];",
+      "    let previousWasPlaceholder = false;",
+    ].join("\n");
+    if (!after.includes(target)) throw new Error("transform-messages.js replaceImagesWithPlaceholder target not found");
+    after = after.replace(
+      target,
+      [
+        "function replaceImagesWithPlaceholder(content, placeholder) {",
+        "    // freePiNoImages: avoid copying every text-only message content array on each request.",
+        "    let hasImage = false;",
+        "    for (let i = 0; i < content.length; i++) {",
+        '        if (content[i] && content[i].type === "image") {',
+        "            hasImage = true;",
+        "            break;",
+        "        }",
+        "    }",
+        "    if (!hasImage)",
+        "        return content;",
+        "    const result = [];",
+        "    let previousWasPlaceholder = false;",
+      ].join("\n"),
+    );
+  }
+  writeIfChanged(path, before, after);
+}
+
+export function patchEditDiffFast(piDist: string): void {
+  const editPath = requireFile(join(piDist, "core", "tools", "edit.js"), "edit.js");
+  const editBefore = read(editPath);
+  let editAfter = editBefore;
+  const editMarker = "freePiEditNoPatch";
+  if (!editAfter.includes("freePiFastEditDiff")) {
+    if (!editAfter.includes(editMarker)) {
+      const editImport =
+        'import { applyEditsToNormalizedContent, detectLineEnding, generateDiffString, generateUnifiedPatch, normalizeToLF, restoreLineEndings, } from "./edit-diff.js";';
+      if (!editAfter.includes(editImport)) throw new Error("edit.js import target not found");
+      editAfter = editAfter.replace(
+        editImport,
+        'import { applyEditsToNormalizedContent, detectLineEnding, generateDiffString, normalizeToLF, restoreLineEndings, } from "./edit-diff.js";',
+      );
+      const editDiffBlock = [
+        "                const diffResult = generateDiffString(baseContent, newContent);",
+        "                const patch = generateUnifiedPatch(path, baseContent, newContent);",
+      ].join("\n");
+      if (!editAfter.includes(editDiffBlock)) throw new Error("edit.js unified patch target not found");
+      editAfter = editAfter.replace(
+        editDiffBlock,
+        [
+          `                // ${editMarker}: details.patch is unused and duplicates the diff stored in sessions.`,
+          "                const diffResult = generateDiffString(baseContent, newContent);",
+        ].join("\n"),
+      );
+      const editDetails = "details: { diff: diffResult.diff, patch, firstChangedLine: diffResult.firstChangedLine }";
+      if (!editAfter.includes(editDetails)) throw new Error("edit.js details target not found");
+      editAfter = editAfter.replace(
+        editDetails,
+        "details: { diff: diffResult.diff, firstChangedLine: diffResult.firstChangedLine }",
+      );
+    }
+    const applyLine =
+      "                const { baseContent, newContent } = applyEditsToNormalizedContent(normalizedContent, edits, path);";
+    if (!editAfter.includes(applyLine)) throw new Error("edit.js apply line target not found");
+    editAfter = editAfter.replace(
+      applyLine,
+      [
+        "                // freePiFastEditDiff: hint passes the matched offsets so the diff only covers a window.",
+        "                const { baseContent, newContent, hint } = applyEditsToNormalizedContent(normalizedContent, edits, path);",
+      ].join("\n"),
+    );
+    const diffLine = "                const diffResult = generateDiffString(baseContent, newContent);";
+    if (!editAfter.includes(diffLine)) throw new Error("edit.js diff call target not found");
+    editAfter = editAfter.replace(
+      diffLine,
+      "                const diffResult = generateDiffString(baseContent, newContent, 4, hint);",
+    );
+  }
+  writeIfChanged(editPath, editBefore, editAfter);
+
+  const editDiffPath = requireFile(join(piDist, "core", "tools", "edit-diff.js"), "edit-diff.js");
+  const before = read(editDiffPath);
+  if (before.includes("freePiFastEditDiff")) return;
+  let after = before;
+
+  const countTarget = [
+    "function countOccurrences(content, oldText) {",
+    "    const fuzzyContent = normalizeForFuzzyMatch(content);",
+    "    const fuzzyOldText = normalizeForFuzzyMatch(oldText);",
+    "    return fuzzyContent.split(fuzzyOldText).length - 1;",
+    "}",
+  ].join("\n");
+  if (!after.includes(countTarget)) throw new Error("edit-diff.js countOccurrences target not found");
+  after = after.replace(
+    countTarget,
+    [
+      "function countOccurrences(content, oldText) {",
+      "    // freePiFastEditDiff: indexOf loop avoids allocating a huge split() array.",
+      "    let count = 0;",
+      "    let at = 0;",
+      "    while ((at = content.indexOf(oldText, at)) !== -1) {",
+      "        count++;",
+      "        at += Math.max(1, oldText.length);",
+      "    }",
+      "    return count;",
+      "}",
+    ].join("\n"),
+  );
+
+  const applyTarget = [
+    "    const initialMatches = normalizedEdits.map((edit) => fuzzyFindText(normalizedContent, edit.oldText));",
+    "    const usedFuzzyMatch = initialMatches.some((match) => match.usedFuzzyMatch);",
+    "    const replacementBaseContent = usedFuzzyMatch ? normalizeForFuzzyMatch(normalizedContent) : normalizedContent;",
+    "    const matchedEdits = [];",
+    "    for (let i = 0; i < normalizedEdits.length; i++) {",
+    "        const edit = normalizedEdits[i];",
+    "        const matchResult = fuzzyFindText(replacementBaseContent, edit.oldText);",
+    "        if (!matchResult.found) {",
+    "            throw getNotFoundError(path, i, normalizedEdits.length);",
+    "        }",
+    "        const occurrences = countOccurrences(replacementBaseContent, edit.oldText);",
+    "        if (occurrences > 1) {",
+    "            throw getDuplicateError(path, i, normalizedEdits.length, occurrences);",
+    "        }",
+  ].join("\n");
+  if (!after.includes(applyTarget)) throw new Error("edit-diff.js apply target not found");
+  const applyReplacement = [
+    "    // freePiFastEditDiff: exact matches first; normalize the whole file only when an exact match fails.",
+    "    const exactMatches = normalizedEdits.map((edit) => normalizedContent.indexOf(edit.oldText));",
+    "    const usedFuzzyMatch = exactMatches.some((index) => index === -1);",
+    "    let fuzzyNormalizedContent;",
+    "    let fuzzyOldTexts;",
+    "    const freePiEnsureFuzzy = () => {",
+    "        if (fuzzyNormalizedContent === undefined) {",
+    "            fuzzyNormalizedContent = normalizeForFuzzyMatch(normalizedContent);",
+    "            fuzzyOldTexts = normalizedEdits.map((edit) => normalizeForFuzzyMatch(edit.oldText));",
+    "        }",
+    "    };",
+    "    if (usedFuzzyMatch)",
+    "        freePiEnsureFuzzy();",
+    "    const replacementBaseContent = usedFuzzyMatch ? fuzzyNormalizedContent : normalizedContent;",
+    "    const matchedEdits = [];",
+    "    for (let i = 0; i < normalizedEdits.length; i++) {",
+    "        const edit = normalizedEdits[i];",
+    "        const matchResult = usedFuzzyMatch",
+    "            ? fuzzyFindText(replacementBaseContent, edit.oldText)",
+    "            : { found: true, index: exactMatches[i], matchLength: edit.oldText.length, usedFuzzyMatch: false };",
+    "        if (!matchResult.found) {",
+    "            throw getNotFoundError(path, i, normalizedEdits.length);",
+    "        }",
+    "        let occurrences;",
+    "        if (usedFuzzyMatch) {",
+    "            occurrences = countOccurrences(fuzzyNormalizedContent, fuzzyOldTexts[i]);",
+    "        } else {",
+    "            occurrences = 1;",
+    "            let at = exactMatches[i] + edit.oldText.length;",
+    "            while ((at = normalizedContent.indexOf(edit.oldText, at)) !== -1) {",
+    "                occurrences++;",
+    "                at += Math.max(1, edit.oldText.length);",
+    "            }",
+    "        }",
+    "        if (occurrences > 1) {",
+    "            throw getDuplicateError(path, i, normalizedEdits.length, occurrences);",
+    "        }",
+  ].join("\n");
+  after = after.replace(applyTarget, applyReplacement);
+
+  const returnTarget = [
+    "    if (baseContent === newContent) {",
+    "        throw getNoChangeError(path, normalizedEdits.length);",
+    "    }",
+    "    return { baseContent, newContent };",
+    "}",
+  ].join("\n");
+  if (!after.includes(returnTarget)) throw new Error("edit-diff.js apply return target not found");
+  after = after.replace(
+    returnTarget,
+    [
+      "    if (baseContent === newContent) {",
+      "        throw getNoChangeError(path, normalizedEdits.length);",
+      "    }",
+      "    let hint;",
+      "    if (!usedFuzzyMatch && matchedEdits.length > 0) {",
+      "        const first = matchedEdits[0];",
+      "        const last = matchedEdits[matchedEdits.length - 1];",
+      "        const oldStart = first.matchIndex;",
+      "        const oldEnd = last.matchIndex + last.matchLength;",
+      "        let delta = 0;",
+      "        for (const edit of matchedEdits)",
+      "            delta += edit.newText.length - edit.matchLength;",
+      "        hint = { oldStart, oldEnd, newEnd: oldEnd + delta };",
+      "    }",
+      "    return { baseContent, newContent, hint };",
+      "}",
+    ].join("\n"),
+  );
+
+  // Replace the whole generateDiffString function with a fast prefix/suffix version that
+  // supports a known-edit window hint (same output format as before).
+  const genStart = after.indexOf("export function generateDiffString(oldContent, newContent, contextLines = 4) {");
+  const genEndMarker = "/**\n * Compute the diff for one or more edit operations without applying them.";
+  const genEnd = after.indexOf(genEndMarker, genStart);
+  if (genStart < 0 || genEnd < 0) throw new Error("edit-diff.js generateDiffString target not found");
+  const genReplacement = [
+    "// freePiFastEditDiff: prefix/suffix line matching + Myers only on the changed middle;",
+    "// optional hint diffs only a small window around the known edit offsets.",
+    "const freePiMaxDiffEditLength = 300;",
+    "function freePiSplitLines(content) {",
+    "    return content.match(/[^\\n]*\\n|[^\\n]+/g) ?? [];",
+    "}",
+    "function freePiBlockParts(oldContent, newContent) {",
+    "    const oldLines = freePiSplitLines(oldContent);",
+    "    const newLines = freePiSplitLines(newContent);",
+    "    let prefix = 0;",
+    "    const maxPrefix = Math.min(oldLines.length, newLines.length);",
+    "    while (prefix < maxPrefix && oldLines[prefix] === newLines[prefix])",
+    "        prefix++;",
+    "    let suffix = 0;",
+    "    const maxSuffix = Math.min(oldLines.length - prefix, newLines.length - prefix);",
+    "    while (suffix < maxSuffix && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix])",
+    "        suffix++;",
+    "    const parts = [];",
+    "    const addPart = (lines, added, removed) => {",
+    "        if (lines.length === 0)",
+    "            return;",
+    '        parts.push({ count: lines.length, added, removed, value: lines.join("") });',
+    "    };",
+    "    addPart(oldLines.slice(0, prefix), false, false);",
+    "    addPart(oldLines.slice(prefix, oldLines.length - suffix), false, true);",
+    "    addPart(newLines.slice(prefix, newLines.length - suffix), true, false);",
+    "    addPart(oldLines.slice(oldLines.length - suffix), false, false);",
+    "    return parts;",
+    "}",
+    "function freePiCountNewlines(content) {",
+    "    let count = 0;",
+    "    let at = -1;",
+    '    while ((at = content.indexOf("\\n", at + 1)) !== -1)',
+    "        count++;",
+    "    return count;",
+    "}",
+    "function freePiCountNewlinesBefore(content, position) {",
+    "    let count = 0;",
+    "    let at = -1;",
+    '    while ((at = content.indexOf("\\n", at + 1)) !== -1 && at < position)',
+    "        count++;",
+    "    return count;",
+    "}",
+    "function freePiFirstLines(text, limit) {",
+    "    const out = [];",
+    "    let at = 0;",
+    "    while (out.length < limit && at < text.length) {",
+    '        const nl = text.indexOf("\\n", at);',
+    "        if (nl === -1) {",
+    "            out.push(text.slice(at));",
+    "            break;",
+    "        }",
+    "        out.push(text.slice(at, nl));",
+    "        at = nl + 1;",
+    "    }",
+    "    return out;",
+    "}",
+    "function freePiLastLines(text, limit) {",
+    "    const out = [];",
+    '    let end = text.endsWith("\\n") ? text.length - 1 : text.length;',
+    "    while (out.length < limit && end > 0) {",
+    '        const start = text.lastIndexOf("\\n", end - 1);',
+    "        out.push(text.slice(start + 1, end));",
+    "        if (start === -1)",
+    "            break;",
+    "        end = start;",
+    "    }",
+    "    return out.reverse();",
+    "}",
+    "function freePiBuildDiff(oldContent, newContent, contextLines, oldLineBase, newLineBase, lineNumWidth) {",
+    "    const oldL = freePiSplitLines(oldContent);",
+    "    const newL = freePiSplitLines(newContent);",
+    "    let prefix = 0;",
+    "    const maxPrefix = Math.min(oldL.length, newL.length);",
+    "    while (prefix < maxPrefix && oldL[prefix] === newL[prefix])",
+    "        prefix++;",
+    "    let suffix = 0;",
+    "    const maxSuffix = Math.min(oldL.length - prefix, newL.length - prefix);",
+    "    while (suffix < maxSuffix && oldL[oldL.length - 1 - suffix] === newL[newL.length - 1 - suffix])",
+    "        suffix++;",
+    '    const oldMid = oldL.slice(prefix, oldL.length - suffix).join("");',
+    '    const newMid = newL.slice(prefix, newL.length - suffix).join("");',
+    "    let midParts = [];",
+    "    if (oldMid !== newMid || oldL.length - suffix - prefix > 0 || newL.length - suffix - prefix > 0) {",
+    "        const changed = oldL.length - suffix - prefix + (newL.length - suffix - prefix);",
+    '        const newlineMismatch = oldContent.endsWith("\\n") !== newContent.endsWith("\\n");',
+    "        midParts = changed > freePiMaxDiffEditLength && !newlineMismatch",
+    "            ? freePiBlockParts(oldMid, newMid)",
+    "            : Diff.diffLines(oldMid, newMid, { maxEditLength: freePiMaxDiffEditLength }) ?? freePiBlockParts(oldMid, newMid);",
+    "    }",
+    "    const parts = [];",
+    "    if (prefix > 0)",
+    '        parts.push({ count: prefix, added: false, removed: false, value: oldL.slice(0, prefix).join("") });',
+    "    for (const part of midParts)",
+    "        parts.push(part);",
+    "    if (suffix > 0)",
+    '        parts.push({ count: suffix, added: false, removed: false, value: oldL.slice(oldL.length - suffix).join("") });',
+    "    const output = [];",
+    "    let oldLineNum = oldLineBase;",
+    "    let newLineNum = newLineBase;",
+    "    let lastWasChange = false;",
+    "    let firstChangedLine;",
+    "    for (let i = 0; i < parts.length; i++) {",
+    "        const part = parts[i];",
+    "        if (part.added || part.removed) {",
+    "            if (firstChangedLine === undefined)",
+    "                firstChangedLine = newLineNum;",
+    '            const raw = part.value.split("\\n");',
+    '            if (raw[raw.length - 1] === "")',
+    "                raw.pop();",
+    "            for (const line of raw) {",
+    "                if (part.added) {",
+    '                    output.push(`+${String(newLineNum).padStart(lineNumWidth, " ")} ${line}`);',
+    "                    newLineNum++;",
+    "                } else {",
+    '                    output.push(`-${String(oldLineNum).padStart(lineNumWidth, " ")} ${line}`);',
+    "                    oldLineNum++;",
+    "                }",
+    "            }",
+    "            lastWasChange = true;",
+    "            continue;",
+    "        }",
+    '        const lineCount = part.count ?? (freePiCountNewlines(part.value) + (part.value.endsWith("\\n") || part.value.length === 0 ? 0 : 1));',
+    "        const nextPartIsChange = i < parts.length - 1 && (parts[i + 1].added || parts[i + 1].removed);",
+    "        const hasLeadingChange = lastWasChange;",
+    "        const hasTrailingChange = nextPartIsChange;",
+    "        const pushContext = (line) => {",
+    '            output.push(` ${String(oldLineNum).padStart(lineNumWidth, " ")} ${line}`);',
+    "            oldLineNum++;",
+    "            newLineNum++;",
+    "        };",
+    "        const pushSkipped = (count) => {",
+    "            if (count <= 0)",
+    "                return;",
+    '            output.push(` ${"".padStart(lineNumWidth, " ")} ...`);',
+    "            oldLineNum += count;",
+    "            newLineNum += count;",
+    "        };",
+    "        if (hasLeadingChange && hasTrailingChange) {",
+    "            if (lineCount <= contextLines * 2) {",
+    "                for (const line of freePiFirstLines(part.value, lineCount))",
+    "                    pushContext(line);",
+    "            } else {",
+    "                const leading = freePiFirstLines(part.value, contextLines);",
+    "                const trailing = freePiLastLines(part.value, contextLines);",
+    "                for (const line of leading)",
+    "                    pushContext(line);",
+    "                pushSkipped(lineCount - leading.length - trailing.length);",
+    "                for (const line of trailing)",
+    "                    pushContext(line);",
+    "            }",
+    "        } else if (hasLeadingChange) {",
+    "            const shown = Math.min(contextLines, lineCount);",
+    "            for (const line of freePiFirstLines(part.value, shown))",
+    "                pushContext(line);",
+    "            pushSkipped(lineCount - shown);",
+    "        } else if (hasTrailingChange) {",
+    "            const shown = Math.min(contextLines, lineCount);",
+    "            const skipped = lineCount - shown;",
+    "            pushSkipped(skipped);",
+    "            for (const line of freePiLastLines(part.value, shown))",
+    "                pushContext(line);",
+    "        } else {",
+    "            oldLineNum += lineCount;",
+    "            newLineNum += lineCount;",
+    "        }",
+    "        lastWasChange = false;",
+    "    }",
+    '    return { diff: output.join("\\n"), firstChangedLine };',
+    "}",
+    "export function generateDiffString(oldContent, newContent, contextLines = 4, hint) {",
+    "    const lineNumWidth = String(Math.max(freePiCountNewlines(oldContent), freePiCountNewlines(newContent)) + 1).length;",
+    "    if (hint && hint.oldStart >= 0 && hint.oldEnd >= hint.oldStart && hint.oldEnd <= oldContent.length && hint.newEnd <= newContent.length) {",
+    "        const findLineStart = (text, position, back) => {",
+    "            let p = position;",
+    "            for (let i = 0; i <= back; i++) {",
+    "                if (p <= 0)",
+    "                    return 0;",
+    '                const prev = text.lastIndexOf("\\n", p - 1);',
+    "                if (prev === -1)",
+    "                    return 0;",
+    "                p = prev;",
+    "            }",
+    "            return p === 0 ? 0 : p + 1;",
+    "        };",
+    "        const winStart = findLineStart(oldContent, hint.oldStart, contextLines);",
+    "        let winEndOld = hint.oldEnd;",
+    '        if (winEndOld > 0 && oldContent[winEndOld - 1] !== "\\n") {',
+    '            const nl = oldContent.indexOf("\\n", winEndOld);',
+    "            winEndOld = nl === -1 ? oldContent.length : nl + 1;",
+    "        }",
+    "        for (let i = 0; i < contextLines && winEndOld < oldContent.length; i++) {",
+    '            const nl = oldContent.indexOf("\\n", winEndOld);',
+    "            winEndOld = nl === -1 ? oldContent.length : nl + 1;",
+    "        }",
+    "        const winEndNew = hint.newEnd + (winEndOld - hint.oldEnd);",
+    "        const lineBase = freePiCountNewlinesBefore(oldContent, winStart) + 1;",
+    "        const core = freePiBuildDiff(oldContent.slice(winStart, winEndOld), newContent.slice(winStart, winEndNew), contextLines, lineBase, lineBase, lineNumWidth);",
+    '        const lines = core.diff.length > 0 ? core.diff.split("\\n") : [];',
+    '        const prefix = winStart > 0 ? [` ${"".padStart(lineNumWidth, " ")} ...`] : [];',
+    '        const suffix = winEndOld < oldContent.length ? [` ${"".padStart(lineNumWidth, " ")} ...`] : [];',
+    '        return { diff: [...prefix, ...lines, ...suffix].join("\\n"), firstChangedLine: core.firstChangedLine };',
+    "    }",
+    "    return freePiBuildDiff(oldContent, newContent, contextLines, 1, 1, lineNumWidth);",
+    "}",
+  ].join("\n");
+  after = `${after.slice(0, genStart) + genReplacement}\n${after.slice(genEnd)}`;
+
+  const computeTarget = [
+    "        const { baseContent, newContent } = applyEditsToNormalizedContent(normalizedContent, edits, path);",
+    "        // Generate the diff",
+    "        return generateDiffString(baseContent, newContent);",
+  ].join("\n");
+  if (!after.includes(computeTarget)) throw new Error("edit-diff.js computeEditsDiff target not found");
+  after = after.replace(
+    computeTarget,
+    [
+      "        const { baseContent, newContent, hint } = applyEditsToNormalizedContent(normalizedContent, edits, path);",
+      "        // Generate the diff",
+      "        return generateDiffString(baseContent, newContent, 4, hint);",
+    ].join("\n"),
+  );
+
+  writeIfChanged(editDiffPath, before, after);
+}
+
+function patchRunnerContextReadOnly(piDist: string): void {
+  const runnerPath = requireFile(join(piDist, "core", "extensions", "runner.js"), "runner.js");
+  const before = read(runnerPath);
+  if (before.includes("freePiReadOnlyContext")) return;
+  const target = [
+    "    async emitContext(messages) {",
+    "        const ctx = this.createContext();",
+    "        let currentMessages = structuredClone(messages);",
+  ].join("\n");
+  if (!before.includes(target)) throw new Error("runner.js emitContext target not found");
+  const replacement = [
+    "    async emitContext(messages) {",
+    "        const ctx = this.createContext();",
+    "        // freePiReadOnlyContext: skip structuredClone when every context handler is marked read-only.",
+    "        let freePiCloneNeeded = false;",
+    '        for (const { handlers } of snapshotEventHandlers(this.extensions, "context")) {',
+    "            for (const handler of handlers) {",
+    "                if (!handler || handler.freePiReadOnlyContext !== true) {",
+    "                    freePiCloneNeeded = true;",
+    "                    break;",
+    "                }",
+    "            }",
+    "            if (freePiCloneNeeded)",
+    "                break;",
+    "        }",
+    "        if (!freePiCloneNeeded) {",
+    '            for (const { handlers } of snapshotEventHandlers(this.extensions, "context_with_system")) {',
+    "                for (const handler of handlers) {",
+    "                    if (!handler || handler.freePiReadOnlyContext !== true) {",
+    "                        freePiCloneNeeded = true;",
+    "                        break;",
+    "                    }",
+    "                }",
+    "                if (freePiCloneNeeded)",
+    "                    break;",
+    "            }",
+    "        }",
+    "        let currentMessages = freePiCloneNeeded ? structuredClone(messages) : messages;",
+  ].join("\n");
+  writeIfChanged(runnerPath, before, before.replace(target, replacement));
+}
+
+function patchStreamingRead(piDist: string): void {
+  const path = requireFile(join(piDist, "core", "tools", "read.js"), "read.js");
+  const before = read(path);
+  if (before.includes("freePiStreamRead")) return;
+  let after = before;
+  const fsImportTarget = 'import { constants } from "fs";';
+  if (!after.includes(fsImportTarget)) throw new Error("read.js fs import target not found");
+  after = after.replace(fsImportTarget, 'import { closeSync, constants, openSync, readSync, statSync } from "fs";');
+  const readTarget = [
+    "                            // Read text content.",
+    "                            const buffer = await ops.readFile(absolutePath);",
+    '                            const textContent = buffer.toString("utf-8");',
+    '                            const allLines = textContent.split("\\n");',
+  ].join("\n");
+  if (!after.includes(readTarget)) throw new Error("read.js text read target not found");
+  const readReplacement = [
+    "                            // Read text content.",
+    "                            // freePiStreamRead: for large files with offset/limit, scan chunks and keep only the requested line window.",
+    "                            let allLines;",
+    "                            let freePiStat;",
+    "                            if (ops === defaultReadOperations) {",
+    "                                try {",
+    "                                    freePiStat = statSync(absolutePath);",
+    "                                }",
+    "                                catch {",
+    "                                    freePiStat = undefined;",
+    "                                }",
+    "                            }",
+    "                            if (freePiStat && freePiStat.size > 8 * 1024 * 1024 && limit !== undefined && ops === defaultReadOperations) {",
+    "                                allLines = freePiReadWindow(absolutePath, offset ? Math.max(0, offset - 1) : 0, limit);",
+    "                            }",
+    "                            else {",
+    "                                const buffer = await ops.readFile(absolutePath);",
+    '                                const textContent = buffer.toString("utf-8");',
+    '                                allLines = textContent.split("\\n");',
+    "                            }",
+  ].join("\n");
+  after = after.replace(readTarget, readReplacement);
+  const helperMarker = "const defaultReadOperations = {";
+  if (!after.includes(helperMarker)) throw new Error("read.js defaultReadOperations target not found");
+  const helper = [
+    '// freePiStreamRead: streaming line-window reader matching text.split("\\n") indices for huge files.',
+    "function freePiReadWindow(filePath, startLine, limit) {",
+    '    const fd = openSync(filePath, "r");',
+    "    const lines = [];",
+    "    let totalLines = 0;",
+    '    let carry = "";',
+    "    const chunkSize = 1 << 20;",
+    "    const buffer = Buffer.allocUnsafe(chunkSize);",
+    '    const decoder = new TextDecoder("utf-8");',
+    "    const pushLine = (line) => {",
+    "        if (totalLines >= startLine && totalLines < startLine + limit)",
+    "            lines[totalLines] = line;",
+    "        totalLines++;",
+    "    };",
+    "    const consume = (text) => {",
+    "        let start = 0;",
+    "        for (;;) {",
+    '            const nl = text.indexOf("\\n", start);',
+    "            if (nl === -1)",
+    "                break;",
+    "            const piece = text.slice(start, nl);",
+    "            pushLine(carry.length > 0 ? carry + piece : piece);",
+    '            carry = "";',
+    "            start = nl + 1;",
+    "        }",
+    "        if (start < text.length)",
+    "            carry += text.slice(start);",
+    "    };",
+    "    try {",
+    "        let position = 0;",
+    "        for (;;) {",
+    "            const bytesRead = readSync(fd, buffer, 0, chunkSize, position);",
+    "            if (bytesRead === 0)",
+    "                break;",
+    "            position += bytesRead;",
+    "            consume(decoder.decode(buffer.subarray(0, bytesRead), { stream: true }));",
+    "        }",
+    "        consume(decoder.decode());",
+    "        pushLine(carry);",
+    "    }",
+    "    finally {",
+    "        closeSync(fd);",
+    "    }",
+    "    const sparse = new Array(totalLines);",
+    "    for (let i = 0; i < lines.length; i++) {",
+    "        if (lines[i] !== undefined)",
+    "            sparse[i] = lines[i];",
+    "    }",
+    "    if (totalLines === 1 && lines.length === 0)",
+    '        sparse[0] = "";',
+    "    return sparse;",
+    "}",
+    "",
+    "const defaultReadOperations = {",
+  ].join("\n");
+  after = after.replace(helperMarker, helper);
+  writeIfChanged(path, before, after);
 }
 
 function patchTruncateDefaults(piDist: string): void {

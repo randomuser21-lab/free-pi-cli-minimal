@@ -10,9 +10,26 @@
 //    context handlers are registered, and catch clone/memory errors
 //    gracefully when handlers are present so the session stays resumable.
 
-import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { AgentSession, ExtensionRunner, SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, resolve } from "node:path";
+import {
+  AgentSession,
+  ExtensionRunner,
+  SessionManager,
+  sessionEntryToContextMessages,
+} from "@earendil-works/pi-coding-agent";
 
 const SESSION_MANAGER_PATCHED = Symbol.for("free-pi.session-manager-resilience");
 const EXTENSION_RUNNER_PATCHED = Symbol.for("free-pi.extension-runner-resilience");
@@ -96,8 +113,328 @@ export interface SessionManagerLike {
   flushed?: boolean;
   fileEntries?: unknown[];
   _hasConversation?: () => boolean;
+  _setSessionFile?(sessionFile: string, preloadedFileEntries?: unknown[]): void;
   _persist(entry: unknown): void;
   _rewriteFile(): void;
+}
+
+// Sidecar byte-offset index next to the JSONL transcript: O(1) resume without scanning the whole file.
+const SIDECAR_MAGIC = "FPIIDX1";
+function sidecarPathFor(file: string): string {
+  return `${file}.idx`;
+}
+function removeSidecar(file: string): void {
+  try {
+    unlinkSync(sidecarPathFor(file));
+  } catch {
+    // best effort
+  }
+}
+function lineOffsetsOfFile(file: string): Array<{ offset: number; length: number }> | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, "r");
+    const size = statSync(file).size;
+    if (size === 0) {
+      const empty = Buffer.allocUnsafe(1);
+      if (readSync(fd, empty, 0, 1, 0) !== 0) return undefined;
+      return [];
+    }
+    const last = Buffer.allocUnsafe(1);
+    if (readSync(fd, last, 0, 1, size - 1) !== 1 || last[0] !== 10) return undefined;
+    const buffer = Buffer.allocUnsafe(1 << 20);
+    const out: Array<{ offset: number; length: number }> = [];
+    let fileOffset = 0;
+    let carry: Buffer | null = null;
+    let carryStart = 0;
+    const addLine = (bytes: Buffer, start: number) => {
+      if (bytes.length === 0) return false;
+      out.push({ offset: start, length: bytes.length });
+      return true;
+    };
+    for (;;) {
+      const bytesRead = readSync(fd, buffer, 0, buffer.length, fileOffset);
+      if (bytesRead === 0) break;
+      const chunkStart = fileOffset;
+      fileOffset += bytesRead;
+      let start = 0;
+      for (;;) {
+        const nl = buffer.indexOf(10, start);
+        if (nl === -1 || nl >= bytesRead) break;
+        const ok = carry
+          ? addLine(Buffer.concat([carry, buffer.subarray(start, nl)]), carryStart)
+          : addLine(buffer.subarray(start, nl), chunkStart + start);
+        if (!ok) return undefined;
+        carry = null;
+        start = nl + 1;
+      }
+      if (start < bytesRead) {
+        const tail = buffer.subarray(start, bytesRead);
+        if (!carry) carryStart = chunkStart + start;
+        carry = carry ? Buffer.concat([carry, tail]) : Buffer.from(tail);
+      }
+    }
+    return out;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function sidecarStub(entry: unknown): { json: string; flags: number } {
+  const record = entry as {
+    type?: unknown;
+    message?: Record<string, unknown>;
+  };
+  if (record?.type === "message" && record.message && typeof record.message === "object") {
+    const message = record.message;
+    let flags = 0;
+    if (Object.hasOwn(message, "content")) flags |= 1;
+    if (Object.hasOwn(message, "details")) flags |= 2;
+    const stubMessage: Record<string, unknown> = {};
+    for (const key of Object.keys(message)) {
+      if (key !== "content" && key !== "details") stubMessage[key] = message[key];
+    }
+    return { json: JSON.stringify({ ...record, message: stubMessage }), flags };
+  }
+  return { json: JSON.stringify(entry), flags: 0 };
+}
+
+function writeSidecarFromEntries(file: string, entries: unknown[]): void {
+  try {
+    if (!Array.isArray(entries) || entries.length === 0) return;
+    const resolved = resolve(file);
+    const offsets = lineOffsetsOfFile(resolved);
+    if (!offsets || offsets.length !== entries.length) return;
+    const lines = [SIDECAR_MAGIC];
+    for (let i = 0; i < entries.length; i++) {
+      const { json, flags } = sidecarStub(entries[i]);
+      if (json.includes("\n")) return;
+      lines.push(`${offsets[i]!.offset}\t${offsets[i]!.length}\t${flags}\t${json}`);
+    }
+    const target = sidecarPathFor(resolved);
+    const tmp = `${target}.tmp.${process.pid}`;
+    writeFileSync(tmp, `${lines.join("\n")}\n`);
+    renameSync(tmp, target);
+  } catch {
+    // best effort: resume falls back to the scanning loader
+  }
+}
+
+function attachSidecarLazyField(
+  target: Record<string, unknown>,
+  key: string,
+  fd: number,
+  offset: number,
+  length: number,
+): void {
+  let loaded = false;
+  let value: unknown;
+  Object.defineProperty(target, key, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      if (!loaded) {
+        try {
+          const buffer = Buffer.allocUnsafe(length);
+          if (readSync(fd, buffer, 0, length, offset) === length) {
+            const parsed = JSON.parse(buffer.toString("utf8")) as { message?: Record<string, unknown> };
+            value = parsed?.message?.[key];
+            loaded = true;
+          }
+        } catch {
+          // keep fallback undefined on read failure
+        }
+      }
+      return value;
+    },
+    set(next: unknown) {
+      value = next;
+      loaded = true;
+    },
+  });
+}
+
+function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
+  let fd: number | undefined;
+  let keepFd = false;
+  try {
+    const file = resolve(sessionFile);
+    const idxFile = sidecarPathFor(file);
+    if (!existsSync(file) || !existsSync(idxFile)) return undefined;
+    const stat = statSync(file);
+    if (!stat.isFile() || stat.size === 0) return undefined;
+    const raw = readFileSync(idxFile, "utf8");
+    const lines = raw.split("\n");
+    if (lines[0] !== SIDECAR_MAGIC) return undefined;
+    const records: Array<{ offset: number; length: number; flags: number; json: string }> = [];
+    for (let i = 1; i < lines.length; i++) {
+      const line = lines[i]!;
+      if (!line) continue;
+      const tab1 = line.indexOf("\t");
+      const tab2 = line.indexOf("\t", tab1 + 1);
+      const tab3 = line.indexOf("\t", tab2 + 1);
+      if (tab1 <= 0 || tab2 <= tab1 || tab3 <= tab2) return undefined;
+      const offset = Number(line.slice(0, tab1));
+      const length = Number(line.slice(tab1 + 1, tab2));
+      const flags = Number(line.slice(tab2 + 1, tab3));
+      if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0) return undefined;
+      if (!Number.isFinite(flags)) return undefined;
+      records.push({ offset, length, flags, json: line.slice(tab3 + 1) });
+    }
+    if (records.length === 0) return undefined;
+    const last = records[records.length - 1]!;
+    if (last.offset + last.length + 1 !== stat.size) return undefined;
+    // Verify the session header still matches the sidecar first record.
+    let header: { type?: unknown; id?: unknown };
+    try {
+      header = JSON.parse(records[0]!.json) as { type?: unknown; id?: unknown };
+    } catch {
+      return undefined;
+    }
+    if (header.type !== "session" || typeof header.id !== "string") return undefined;
+    const headerCheck = Buffer.allocUnsafe(Math.min(records[0]!.length, 4096));
+    const checkFd = openSync(file, "r");
+    try {
+      const n = readSync(checkFd, headerCheck, 0, headerCheck.length, records[0]!.offset);
+      const parsedHeader = JSON.parse(headerCheck.subarray(0, n).toString("utf8")) as { id?: unknown };
+      if (parsedHeader.id !== header.id) return undefined;
+    } catch {
+      return undefined;
+    } finally {
+      closeSync(checkFd);
+    }
+    let lastCompactionIndex = -1;
+    for (let i = records.length - 1; i >= 0; i--) {
+      if (records[i]!.json.includes('"type":"compaction"')) {
+        try {
+          const parsed = JSON.parse(records[i]!.json) as { type?: unknown };
+          if (parsed?.type === "compaction") {
+            lastCompactionIndex = i;
+            break;
+          }
+        } catch {
+          // ignore malformed compaction stub
+        }
+      }
+    }
+    if (lastCompactionIndex < 0) return undefined;
+    const needsReadFd = records.slice(0, lastCompactionIndex).some((record) => record.flags !== 0);
+    fd = openSync(file, "r");
+    const entries: unknown[] = [];
+    for (let i = 0; i < lastCompactionIndex; i++) {
+      const record = records[i]!;
+      let entry: Record<string, unknown>;
+      try {
+        entry = JSON.parse(record.json) as Record<string, unknown>;
+      } catch {
+        return undefined;
+      }
+      if (
+        record.flags &&
+        fd !== undefined &&
+        entry.type === "message" &&
+        entry.message &&
+        typeof entry.message === "object"
+      ) {
+        const message = entry.message as Record<string, unknown>;
+        if (record.flags & 1) attachSidecarLazyField(message, "content", fd, record.offset, record.length);
+        if (record.flags & 2) attachSidecarLazyField(message, "details", fd, record.offset, record.length);
+        LAZY_ENTRIES.add(entry);
+      }
+      entries.push(entry);
+    }
+    // Parse entries from the last compaction onward in one read so the live tail is fully hydrated.
+    const tailStart = records[lastCompactionIndex]!.offset;
+    const tailSize = stat.size - tailStart;
+    const tail = Buffer.allocUnsafe(tailSize);
+    let read = 0;
+    while (read < tailSize) {
+      const n = readSync(fd, tail, read, tailSize - read, tailStart + read);
+      if (n <= 0) return undefined;
+      read += n;
+    }
+    const tailLines = tail.toString("utf8").split("\n");
+    const expected = records.length - lastCompactionIndex;
+    let parsedCount = 0;
+    for (const line of tailLines) {
+      if (!line) continue;
+      let entry: Record<string, unknown>;
+      try {
+        entry = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        return undefined;
+      }
+      entries.push(entry);
+      parsedCount++;
+    }
+    if (parsedCount !== expected) return undefined;
+    if (entries.length !== records.length) return undefined;
+    if (!needsReadFd) {
+      closeSync(fd);
+      fd = undefined;
+    }
+    keepFd = fd !== undefined;
+    return entries;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined && !keepFd) closeSync(fd);
+  }
+}
+
+function readSidecarLastEnd(idxFile: string): number | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(idxFile, "r");
+    const size = statSync(idxFile).size;
+    if (size === 0) return undefined;
+    const head = Buffer.allocUnsafe(Math.min(size, 32));
+    readSync(fd, head, 0, head.length, 0);
+    if (!head.toString("utf8", 0, Math.min(head.length, SIDECAR_MAGIC.length)).startsWith(SIDECAR_MAGIC))
+      return undefined;
+    const chunkSize = Math.min(size, 65536);
+    const tail = Buffer.allocUnsafe(chunkSize);
+    readSync(fd, tail, 0, chunkSize, size - chunkSize);
+    const text = tail.toString("utf8");
+    const trimmed = text.endsWith("\n") ? text.slice(0, -1) : text;
+    const lastNl = trimmed.lastIndexOf("\n");
+    const lastLine = lastNl === -1 ? trimmed : trimmed.slice(lastNl + 1);
+    const tab1 = lastLine.indexOf("\t");
+    const tab2 = lastLine.indexOf("\t", tab1 + 1);
+    if (tab1 <= 0 || tab2 <= tab1) return undefined;
+    const offset = Number(lastLine.slice(0, tab1));
+    const length = Number(lastLine.slice(tab1 + 1, tab2));
+    if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length)) return undefined;
+    return offset + length + 1;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function appendSidecarEntry(file: string, entry: unknown, startOffset: number): void {
+  const idxFile = sidecarPathFor(resolve(file));
+  if (!existsSync(idxFile)) return;
+  if (readSidecarLastEnd(idxFile) !== startOffset) {
+    removeSidecar(file);
+    return;
+  }
+  try {
+    const serialized = JSON.stringify(entry);
+    if (typeof serialized !== "string") return;
+    const { json, flags } = sidecarStub(entry);
+    if (json.includes("\n")) {
+      removeSidecar(file);
+      return;
+    }
+    const length = Buffer.byteLength(serialized);
+    appendFileSync(idxFile, `${startOffset}\t${length}\t${flags}\t${json}\n`);
+  } catch {
+    removeSidecar(file);
+  }
 }
 
 function writeEntriesAtomicallyTo(sessionFile: string, entries: unknown[]): void {
@@ -128,6 +465,7 @@ export function patchSessionManagerPrototype(
 
   const origPersist = p._persist;
   const origRewrite = p._rewriteFile;
+  const origSetSessionFile = p._setSessionFile;
 
   const notifyPersistFailure = (sm: SessionManagerLike, err: unknown) => {
     notifier.notifyOnce(
@@ -141,10 +479,28 @@ export function patchSessionManagerPrototype(
     try {
       mkdirSync(dirname(this.sessionFile), { recursive: true });
       origRewrite.call(this);
+      removeSidecar(this.sessionFile);
     } catch (err) {
+      removeSidecar(this.sessionFile);
       notifyPersistFailure(this, err);
     }
   };
+
+  if (typeof origSetSessionFile === "function") {
+    p._setSessionFile = function (this: SessionManagerLike, sessionFile: string, preloadedFileEntries?: unknown[]) {
+      if (preloadedFileEntries === undefined && this.persist && typeof sessionFile === "string") {
+        const fromSidecar = loadEntriesFromSidecar(sessionFile);
+        if (fromSidecar) {
+          origSetSessionFile.call(this, sessionFile, fromSidecar);
+          return;
+        }
+      }
+      origSetSessionFile.call(this, sessionFile, preloadedFileEntries);
+      if (preloadedFileEntries === undefined && this.persist && this.sessionFile && Array.isArray(this.fileEntries)) {
+        writeSidecarFromEntries(this.sessionFile, this.fileEntries);
+      }
+    };
+  }
 
   p._persist = function (this: SessionManagerLike, entry: unknown) {
     if (!this.persist || !this.sessionFile) return;
@@ -161,20 +517,25 @@ export function patchSessionManagerPrototype(
           if (size === 0) {
             writeEntriesAtomicallyTo(file, entries);
             this.flushed = true;
+            writeSidecarFromEntries(file, entries);
             return;
           }
         }
         origPersist.call(this, entry);
+        writeSidecarFromEntries(file, entries);
         return;
       }
 
       if (!existsSync(file)) {
         // Transcript file or directory was removed mid-session: recreate directory and full header+history cleanly.
         writeEntriesAtomicallyTo(file, entries);
+        writeSidecarFromEntries(file, entries);
         return;
       }
 
+      const startOffset = statSync(file).size;
       origPersist.call(this, entry);
+      appendSidecarEntry(file, entry, startOffset);
     } catch (err) {
       const code = errorCode(err);
       const canOverwriteEmpty =
@@ -191,6 +552,7 @@ export function patchSessionManagerPrototype(
         try {
           writeEntriesAtomicallyTo(file, entries);
           this.flushed = true;
+          writeSidecarFromEntries(file, entries);
           return;
         } catch (recoveryErr) {
           notifyPersistFailure(this, recoveryErr);
@@ -285,6 +647,47 @@ function cloneProjection(projection: Projection): Projection {
   return copy;
 }
 
+type MutableMessageEntry = {
+  type?: unknown;
+  id?: unknown;
+  parentId?: unknown;
+  message?: { role?: unknown; provider?: unknown; model?: unknown };
+};
+
+/** O(new entries) fast path for append-only message turns on the active leaf. */
+function incrementalProjection(
+  memo: { leafId: unknown; count: number; entriesRef: unknown; projection: Projection },
+  entriesRef: unknown[],
+  count: number,
+  leafId: unknown,
+): Projection | undefined {
+  const old = memo.projection;
+  if (!Array.isArray(old.entries) || !Array.isArray(old.messages)) return undefined;
+  const appended = entriesRef.slice(memo.count, count) as MutableMessageEntry[];
+  if (appended.length === 0 || appended.length > 64) return undefined;
+  let parent = memo.leafId;
+  let leaf = memo.leafId;
+  let model = old.model;
+  const entries = old.entries.slice();
+  const messages = old.messages.slice();
+  for (const entry of appended) {
+    if (entry?.type !== "message" || entry.parentId !== parent) return undefined;
+    const message = entry.message;
+    if (!message || message.role === "system") return undefined;
+    const projected = sessionEntryToContextMessages(entry as never);
+    if (projected.length === 0) return undefined;
+    entries.push({ sourceEntry: entry, messages: projected });
+    messages.push(...projected);
+    if (message.role === "assistant") {
+      model = { provider: message.provider, modelId: message.model };
+    }
+    parent = entry.id;
+    leaf = entry.id;
+  }
+  if (leaf !== leafId) return undefined;
+  return { ...old, entries, messages, model };
+}
+
 export function patchProjectionMemoPrototype(proto: object): void {
   const p = proto as Record<symbol, boolean> & {
     buildSessionProjection?: (this: { leafId?: unknown; fileEntries?: unknown }) => Projection;
@@ -296,8 +699,22 @@ export function patchProjectionMemoPrototype(proto: object): void {
     const entriesRef = this?.fileEntries;
     const count = Array.isArray(entriesRef) ? entriesRef.length : -1;
     const memo = projectionMemo.get(this as object);
-    if (memo && memo.leafId === this.leafId && memo.count === count && memo.entriesRef === entriesRef) {
-      return cloneProjection(memo.projection);
+    if (memo && memo.entriesRef === entriesRef) {
+      if (memo.leafId === this.leafId && memo.count === count) {
+        return cloneProjection(memo.projection);
+      }
+      if (Array.isArray(entriesRef) && count > memo.count) {
+        const incremental = incrementalProjection(memo, entriesRef, count, this.leafId);
+        if (incremental) {
+          projectionMemo.set(this as object, {
+            leafId: this.leafId,
+            count,
+            entriesRef,
+            projection: incremental,
+          });
+          return cloneProjection(incremental);
+        }
+      }
     }
     const projection = original.call(this);
     projectionMemo.set(this as object, { leafId: this.leafId, count, entriesRef, projection });

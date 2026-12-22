@@ -1,7 +1,13 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
+import type {
+  ContextEvent,
+  ContextEventResult,
+  ExtensionAPI,
+  ExtensionContext,
+  InlineExtension,
+} from "@earendil-works/pi-coding-agent";
 import { hasCredential } from "@freepi/shared/secret-patterns";
 import { Type } from "typebox";
 import { getFreePiAgentDir } from "./paths";
@@ -508,7 +514,10 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
         }
       });
 
-      pi.on("context", async (event, ctx) => {
+      const freePiSkillContextHandler = async (
+        event: ContextEvent,
+        ctx: ExtensionContext,
+      ): Promise<ContextEventResult | undefined> => {
         if (!overflowRetry) return;
         if (!pi.getActiveTools().includes(SKILL_TOOL_NAME)) {
           restore = false;
@@ -581,7 +590,9 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
             },
           ],
         };
-      });
+      };
+      (freePiSkillContextHandler as unknown as { freePiReadOnlyContext?: boolean }).freePiReadOnlyContext = true;
+      pi.on("context", freePiSkillContextHandler);
 
       pi.registerTool({
         name: SKILL_TOOL_NAME,

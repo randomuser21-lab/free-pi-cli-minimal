@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -104,6 +104,88 @@ describe("M4 memoized session projection", () => {
   });
 });
 
+describe("M4 incremental projection fast path", () => {
+  test("reuses the previous projection when message entries are appended on the active leaf", () => {
+    let fullCalls = 0;
+    const proto: { buildSessionProjection?: () => Record<string, unknown> } = {
+      buildSessionProjection() {
+        fullCalls++;
+        return {
+          entries: [{ sourceEntry: { id: "seed" }, messages: [] }],
+          messages: [],
+          thinkingLevel: "high",
+          model: null,
+        };
+      },
+    };
+    patchProjectionMemoPrototype(proto);
+    type FakeEntry = {
+      type: string;
+      id: string;
+      parentId: string | null;
+      message?: Record<string, unknown>;
+      thinkingLevel?: string;
+    };
+    const sm: { fileEntries: FakeEntry[]; leafId: string } = {
+      fileEntries: [{ type: "message", id: "u1", parentId: "seed", message: { role: "user", content: "hi" } }],
+      leafId: "u1",
+    };
+    const first = proto.buildSessionProjection!.call(sm) as {
+      entries: unknown[];
+      messages: Array<{ role: string; content: unknown }>;
+      model: unknown;
+      thinkingLevel: unknown;
+    };
+    expect(fullCalls).toBe(1);
+    sm.fileEntries.push({
+      type: "message",
+      id: "a1",
+      parentId: "u1",
+      message: { role: "assistant", content: "yo", provider: "free-pi", model: "particle" },
+    });
+    sm.leafId = "a1";
+    const second = proto.buildSessionProjection!.call(sm) as typeof first;
+    expect(fullCalls).toBe(1);
+    expect(second.messages).toHaveLength(first.messages.length + 1);
+    expect(second.messages[second.messages.length - 1]!.content).toBe("yo");
+    expect(second.model).toEqual({ provider: "free-pi", modelId: "particle" });
+    expect(second.entries).toHaveLength(first.entries.length + 1);
+    expect(second.thinkingLevel).toBe("high");
+    // A non-message entry falls back to the full projection.
+    sm.fileEntries.push({ type: "thinking_level_change", id: "t1", parentId: "a1", thinkingLevel: "off" });
+    sm.leafId = "t1";
+    proto.buildSessionProjection!.call(sm);
+    expect(fullCalls).toBe(2);
+  });
+
+  test("matches the full projection after appends (messages, model, thinking level)", () => {
+    const cwd = tempDir("freepi-inc-cwd-");
+    const sessionDir = join(tempDir("freepi-inc-root-"), "sessions");
+    const sm = SessionManager.create(cwd, sessionDir);
+    sm.appendModelChange("free-pi", "particle");
+    sm.appendThinkingLevelChange("high");
+    const p1 = sm.buildSessionProjection();
+    for (let i = 0; i < 5; i++) {
+      sm.appendMessage({ role: "user", content: `q${i}`, timestamp: i } as never);
+      sm.appendMessage({
+        role: "assistant",
+        content: [{ type: "text", text: `a${i}` }],
+        provider: "free-pi",
+        model: `model-${i}`,
+        timestamp: i,
+      } as never);
+    }
+    patchProjectionMemoPrototype(SessionManager.prototype);
+    const p2 = sm.buildSessionProjection();
+    expect(p2.messages.length).toBe(p1.messages.length + 10);
+    expect((p2.messages[p2.messages.length - 1] as { content: unknown[] }).content).toEqual([
+      { type: "text", text: "a4" },
+    ]);
+    expect(p2.model).toEqual({ provider: "free-pi", modelId: "model-4" });
+    expect(p2.thinkingLevel).toBe("high");
+  });
+});
+
 describe("M1 lazy compacted history", () => {
   installSessionResilience();
 
@@ -169,6 +251,60 @@ describe("M1 lazy compacted history", () => {
     const reopened = SessionManager.open(file, sessionDir);
     expect(reopened.getEntries().length).toBe(sm.getEntries().length);
     expect(JSON.stringify(reopened.getEntries())).toContain("old user content");
+  });
+
+  test("sidecar index skips full-file scanning on resume and is updated on append/rewrite", () => {
+    const cwd = tempDir("freepi-sidecar-cwd-");
+    const sessionDir = join(tempDir("freepi-sidecar-root-"), "sessions");
+    const sm = SessionManager.create(cwd, sessionDir);
+    const file = sm.getSessionFile()!;
+    const oldId = sm.appendMessage({
+      role: "user",
+      content: [{ type: "text", text: `old sidecar ${"x".repeat(4000)}` }],
+      timestamp: 1,
+    } as never);
+    const keptId = sm.appendMessage({ role: "user", content: "kept sidecar", timestamp: 2 } as never);
+    sm.appendCompaction("sidecar summary", keptId, 500, undefined, false);
+    const afterId = sm.appendMessage({ role: "user", content: "after compaction", timestamp: 3 } as never);
+    const idxFile = `${file}.idx`;
+    expect(existsSync(idxFile)).toBe(true);
+
+    const opened = SessionManager.open(file, sessionDir);
+    const entries = opened.getEntries() as Array<{
+      id: string;
+      type: string;
+      message?: Record<string, unknown> & { content?: unknown };
+    }>;
+    const byId = new Map(entries.map((e) => [e.id, e]));
+    const oldEntry = byId.get(oldId)!;
+    expect(typeof Object.getOwnPropertyDescriptor(oldEntry.message!, "content")?.get).toBe("function");
+    expect(JSON.stringify(oldEntry.message!.content)).toContain("old sidecar");
+    const afterEntry = byId.get(afterId)!;
+    expect(Object.getOwnPropertyDescriptor(afterEntry.message!, "content")?.get).toBeUndefined();
+    expect(afterEntry.message!.content).toBe("after compaction");
+
+    // Appending through the resumed session updates the sidecar incrementally.
+    const newId = opened.appendMessage({ role: "user", content: "appended after resume", timestamp: 4 } as never);
+    const reopened = SessionManager.open(file, sessionDir);
+    const reopenedEntries = reopened.getEntries() as Array<{
+      id: string;
+      message?: Record<string, unknown> & { content?: unknown };
+    }>;
+    expect(reopenedEntries.some((e) => e.id === newId)).toBe(true);
+    expect(reopenedEntries.find((e) => e.id === newId)!.message!.content).toBe("appended after resume");
+
+    // A stale/corrupt sidecar falls back to the normal loader and rebuilds.
+    writeFileSync(idxFile, "GARBAGE\n");
+    const fromFallback = SessionManager.open(file, sessionDir);
+    expect(fromFallback.getEntries().length).toBeGreaterThanOrEqual(entries.length + 1);
+    const rebuilt = readFileSync(idxFile, "utf8");
+    expect(rebuilt.startsWith("FPIIDX1")).toBe(true);
+    expect(JSON.stringify(SessionManager.open(file, sessionDir).getEntries())).toContain("old sidecar");
+
+    // Branch rewrite invalidates the sidecar.
+    opened.branch(keptId);
+    opened.appendMessage({ role: "user", content: "branch message", timestamp: 5 } as never);
+    expect(JSON.stringify(SessionManager.open(file, sessionDir).getEntries())).toContain("branch message");
   });
 
   test("M2b: open loads pre-compaction messages as lazy stubs and hydrates whatever is read", () => {

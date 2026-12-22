@@ -34,8 +34,10 @@ function copySdkFixture(root: string): void {
     "utils/image-resize.js",
     "core/tools/edit.js",
     "core/tools/edit-diff.js",
+    "core/extensions/runner.js",
     "core/tools/output-accumulator.js",
     "core/tools/bash.js",
+    "core/tools/read.js",
     "core/session-manager.js",
     "core/tools/truncate.js",
     "utils/child-process.js",
@@ -56,8 +58,16 @@ function copySdkFixture(root: string): void {
   const piAiTarget = join(root, "node_modules", "@earendil-works", "pi-ai", "dist", "api", "openai-completions.js");
   mkdirSync(dirname(piAiTarget), { recursive: true });
   cpSync(join(piAiDist, "api", "openai-completions.js"), piAiTarget);
-  for (const rel of ["models.js", "models.generated.js", "image-models.js"]) {
-    cpSync(join(piAiDist, rel), join(root, "node_modules", "@earendil-works", "pi-ai", "dist", rel));
+  for (const rel of [
+    "models.js",
+    "models.generated.js",
+    "image-models.js",
+    "utils/sanitize-unicode.js",
+    "api/transform-messages.js",
+  ]) {
+    const dest = join(root, "node_modules", "@earendil-works", "pi-ai", "dist", rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    cpSync(join(piAiDist, rel), dest);
   }
   cpSync(join(piAiDist, "providers"), join(root, "node_modules", "@earendil-works", "pi-ai", "dist", "providers"), {
     recursive: true,
@@ -94,10 +104,18 @@ describe("SDK patch script", () => {
     expect(edit).not.toContain("generateUnifiedPatch");
     expect(edit).not.toContain("patch, firstChangedLine");
     expect(edit).toContain("freePiEditNoPatch");
+    expect(editDiff).toContain("freePiFastEditDiff");
     expect(editDiff).toContain("freePiBlockParts");
+    expect(editDiff).toContain("freePiBuildDiff");
     expect(editDiff).toContain("maxEditLength: freePiMaxDiffEditLength");
-    expect(editDiff).toContain("freePiCountOnce");
-    expect(editDiff).toContain("fuzzyContentOverride");
+    expect(edit).toContain("hint");
+    expect(
+      readFileSync(join(root, "node_modules/@earendil-works/pi-ai/dist/utils/sanitize-unicode.js"), "utf8"),
+    ).toContain("freePiWellFormed");
+    expect(
+      readFileSync(join(root, "node_modules/@earendil-works/pi-ai/dist/api/transform-messages.js"), "utf8"),
+    ).toContain("freePiNoImages");
+    expect(readFileSync(join(piDist, "core/extensions/runner.js"), "utf8")).toContain("freePiReadOnlyContext");
     expect(outputAcc).toContain("freePiBackpressureDrain");
     expect(outputAcc).toContain("waitForDrain()");
     expect(childProcess).toContain("freePiPauseAwareGrace");
@@ -105,6 +123,9 @@ describe("SDK patch script", () => {
     expect(bash).toContain("freePiBackpressure");
     expect(bash).toContain("handleStreamData");
     expect(bash).toContain("output.waitForDrain()");
+    const readTool = readFileSync(join(piDist, "core/tools/read.js"), "utf8");
+    expect(readTool).toContain("freePiStreamRead");
+    expect(readTool).toContain("freePiReadWindow");
     const sessionManager = readFileSync(join(piDist, "core/session-manager.js"), "utf8");
     expect(sessionManager).toContain("freePiLazyLoad");
     expect(readFileSync(join(piDist, "core/tools/truncate.js"), "utf8")).toContain("freePiDefaultMaxBytes");
@@ -140,14 +161,18 @@ describe("SDK patch script", () => {
       "utils/image-resize.js",
       "core/tools/edit.js",
       "core/tools/edit-diff.js",
+      "core/extensions/runner.js",
       "core/tools/output-accumulator.js",
       "core/tools/bash.js",
+      "core/tools/read.js",
       "core/session-manager.js",
       "core/tools/truncate.js",
       "utils/child-process.js",
       "config.js",
       "utils/photon.js",
       "core/model-runtime.js",
+      "../../pi-ai/dist/utils/sanitize-unicode.js",
+      "../../pi-ai/dist/api/transform-messages.js",
       "../../pi-ai/dist/models.js",
       "../../pi-ai/dist/image-models.js",
       "../../pi-ai/dist/providers/all.js",
@@ -190,7 +215,7 @@ describe("SDK patch script", () => {
     expect(install).toContain("scripts/patch-sdk.ts");
     expect(install).toContain("scripts/build-runtime.ts");
     expect(install).toContain("rtk-oss-");
-    expect(install).toContain("CACHE_VERSION=8");
+    expect(install).toContain("CACHE_VERSION=9");
   });
 });
 

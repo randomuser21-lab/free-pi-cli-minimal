@@ -139,4 +139,15 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   compaction near >800k tokens. The working spinner defaults to 240 ms; completed chat rows
   are cached during the running turn while streaming rows still redraw. Session loading
   (M2b) creates lazy stubs for pre-compaction message content/details and hydrates on demand,
-  sharing line offsets with the compacted-history release path. `CACHE_VERSION` is now 8.
+  sharing line offsets with the compacted-history release path.
+- Local CPU/memory optimizations: well-formed strings skip the surrogate regex in
+  `sanitizeSurrogates` (O(1) on one-byte strings); text-only message arrays are no longer
+  copied by `replaceImagesWithPlaceholder`; `emitContext` skips its `structuredClone` when the
+  only context handler is marked read-only (free-pi's skill handler); edit diffs are windowed
+  around the matched offsets with lazy fuzzy normalization and an O(1) duplicate check
+  (`edit` on an 8.6 MB file: ~300 ms → ~55 ms); large `read` calls with offset/limit stream in
+  1 MB chunks and keep only the requested line window (105 MB read peak RSS ~300 MB → ~90 MB);
+  session resumes use a sidecar byte-offset index (`.jsonl.idx`) updated on append/rewrite
+  (50 MB / 5 000-entry session: ~270 ms → ~50 ms on resume, ~15 MB RSS delta); and
+  `buildSessionProjection` reuses the previous projection incrementally for append-only
+  message turns. `CACHE_VERSION` is now 9.
