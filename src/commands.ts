@@ -8,6 +8,7 @@ import { getAttributionPath, loadAttribution } from "./attribution";
 import { fetchMe, LoginDeniedError, LoginTimeoutError } from "./auth-flow";
 import { type BigTurnGuard, COMPACT_OFFER_MIN_TOKENS, roughTokens } from "./big-turn";
 import { openBrowser } from "./browser";
+import { BTW_DESCRIPTION, createBtwState, handleBtwCommand } from "./btw";
 import { clearJwt, loadCredentials, type StoredCredentials, saveJwt } from "./credentials";
 import { withoutModelPersistence } from "./default-model";
 import { parseErrorEnvelope, rawErrorMessage } from "./error-notice";
@@ -542,6 +543,10 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
   return {
     name: "free-pi-commands",
     factory(pi: ExtensionAPI) {
+      const btwState = createBtwState();
+      pi.on("session_start", () => {
+        btwState.history.length = 0;
+      });
       // /quit is a pi built-in; /exit runs the same graceful shutdown (session_shutdown, saved session).
       pi.registerCommand("exit", {
         description: "Quit Freepi (same as /quit).",
@@ -579,6 +584,10 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
       pi.registerCommand("rename", {
         description: "Name this session — the name shows in /resume and the launch resume offer.",
         handler: async (args, ctx) => renameSession(pi, args, ctx),
+      });
+      pi.registerCommand("btw", {
+        description: BTW_DESCRIPTION,
+        handler: (args, ctx) => handleBtwCommand(args, ctx, btwState),
       });
       if (opts.savedCredits) {
         const guard = opts.savedCredits;
