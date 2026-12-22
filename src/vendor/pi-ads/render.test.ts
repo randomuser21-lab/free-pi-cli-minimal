@@ -765,7 +765,7 @@ describe("meter: server-supplied notice (#225)", () => {
     );
     expect(statusCalls.at(-1)).toEqual({ key: METER_STATUS_KEY, text: "0 credits · running on spare capacity" });
     expect(widgetCalls.at(-1)!.content).toEqual([
-      "You're out of free credits for today. You can keep working on our spare capacity while it lasts, or use /buy-credits to keep going at full speed.",
+      "You're out of free credits for today. You can keep working on our spare capacity while it lasts, or add credits at freepi.ai/buy to keep going at full speed.",
     ]);
   });
 
@@ -869,7 +869,7 @@ describe("meter: low-credit and slow-lane nudges", () => {
     await renderMeter(deps(me(0, { lane: "fallback" })), ctx);
     expect(statusCalls.at(-1)!.text).toBe("<muted>0 credits · running on spare capacity</muted>");
     expect(widgetCalls.at(-1)!.content).toEqual([
-      `<warning>You're out of free credits for today. You can keep working on our spare capacity while it lasts, or use /buy-credits to keep going at full speed. · Buy more: ${link("freepi.ai/buy")}</warning>`,
+      `<warning>You're out of free credits for today. You can keep working on our spare capacity while it lasts, or add credits at freepi.ai/buy to keep going at full speed. · Buy more: ${link("freepi.ai/buy")}</warning>`,
     ]);
   });
 });

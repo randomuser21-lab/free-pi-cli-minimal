@@ -449,7 +449,7 @@ describe("compaction on a limit-blocked model falls back to a free model", () =>
             {
               code: "model_requires_credits",
               message:
-                "This model needs premium credits. Get premium credits with /buy-credits, or switch to Particle-1 with /model.",
+                "This model needs premium credits. Add premium credits at freepi.ai/buy, or switch to Particle-1 with /model.",
             },
             { status: 403 },
           );

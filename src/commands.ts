@@ -276,7 +276,7 @@ export interface LoginMode {
 
 /**
  * Pi runs its built-in /login (provider auth picker) through InteractiveMode.handleLoginCommand
- * and cannot override a built-in, so replace that method on our own instance (same approach as /bug).
+ * and cannot override a built-in, so replace that method on our own instance.
  * free-pi has one login command: browser sign-in with the GitHub device code as fallback. The only argument read is
  * `--device-login` (pi passes the text after "/login ").
  */

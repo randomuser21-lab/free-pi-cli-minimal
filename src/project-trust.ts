@@ -79,7 +79,7 @@ function savedYes(agentDir: string, cwd: string): boolean {
 
 /**
  * Trust for a runtime's folder. pi rebuilds the runtime with the target
- * session's cwd on /resume, /new, /fork, /import and /tree, so trust is decided
+ * session's cwd on /resume, /new, /fork and /tree, so trust is decided
  * per folder, not once per launch — and it is decided the same way at every
  * rebuild, so settings written mid-session never become trusted on their own.
  * The rule: only an explicit yes counts — the launch answer (and only it) for the launch

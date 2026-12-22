@@ -129,7 +129,7 @@ export function formatCreditsLeftLine(remaining: number, allowance: number, refi
 
 /** Shown when the free allowance is gone and the user keeps working on spare capacity (footer widget, /usage). Never names a supplier. */
 export const SLOW_LANE_NOTICE =
-  "You're out of free credits for today. You can keep working on our spare capacity while it lasts, or use /buy-credits to keep going at full speed.";
+  "You're out of free credits for today. You can keep working on our spare capacity while it lasts, or add credits at freepi.ai/buy to keep going at full speed.";
 /** Short footer label for the same state. */
 export const SLOW_LANE_METER_LINE = "running on spare capacity";
 
@@ -187,8 +187,8 @@ const REFILL_CLOCK_LIMITS = new Set(["daily_cap", "global_cap", "queue_wait"]);
 
 /**
  * Plain limit line for the CLI and the 429 body. Walls with a next step are full
- * sentences ("You've used today's free credits. Credits refill in 45 min, or keep
- * going with /buy-credits."); the other codes keep "label, back in N min, X credits
+ * sentences ("You've used today's free credits. Credits refill in 45 min, or add
+ * credits at freepi.ai/buy."); the other codes keep "label, back in N min, X credits
  * left today". The treatment copy adds the ET refill clock to the refill-clock limits.
  * When `localTime` is set and the wait is long, "at 8:00 PM" uses the local (or
  * supplied) timezone. Short waits stay in minutes.
@@ -214,11 +214,11 @@ export function formatLimitNotice(
     return Number.isNaN(clears.getTime()) ? "" : ` Resets ${formatRefillEt(clears)}.`;
   };
   const refillOrBuy = (lead: string) =>
-    `${lead} ${when ? `Credits refill ${when}, or keep going with /buy-credits.` : "Keep going with /buy-credits."}${resets()}`;
+    `${lead} ${when ? `Credits refill ${when}, or add credits at freepi.ai/buy.` : "Add credits at freepi.ai/buy."}${resets()}`;
 
   if (slow) {
     // No wait time on purpose (owner): spare capacity frees up unpredictably, so a clock would be a promise we cannot keep.
-    return "Our spare capacity is busy right now. Try again in a little while, or use /buy-credits to keep going at full speed.";
+    return "Our spare capacity is busy right now. Try again in a little while, or add credits at freepi.ai/buy to keep going at full speed.";
   }
   switch (fields.limit) {
     case "guest_allowance":
@@ -227,10 +227,10 @@ export function formatLimitNotice(
     case "daily_cap":
       return refillOrBuy("You've used today's free credits.");
     case "rolling_cap":
-      // Enforced on paid credit too, and the wait is old spend leaving the window: no refill, no /buy-credits.
+      // Enforced on paid credit too, and the wait is old spend leaving the window: no refill.
       return `You've reached your usage limit for now.${when ? ` Back ${when}.` : ""}`;
     case "queue_wait":
-      return `Freepi is busy right now. ${when ? `Try again ${when}, or keep going with /buy-credits.` : "Try again soon, or keep going with /buy-credits."}${resets()}`;
+      return `Freepi is busy right now. ${when ? `Try again ${when}, or add credits at freepi.ai/buy.` : "Try again soon, or add credits at freepi.ai/buy."}${resets()}`;
     case "global_cap":
       return `Freepi has reached its shared daily limit; this isn't your limit.${when ? ` Back ${when}.` : ""}${resets()}`;
   }

@@ -44,15 +44,54 @@ export function patchSdk(srcDir: string): void {
   if (selectorAfter.includes('id: "theme"')) throw new Error("failed to remove the theme setting");
   writeIfChanged(selectorPath, selectorBefore, selectorAfter);
 
+  // Remove the built-in /import, /share and /bug commands from the SDK autocomplete list.
+  const slashCommandsPath = requireFile(join(piDist, "core", "slash-commands.js"), "slash-commands.js");
+  const slashCommandsBefore = read(slashCommandsPath);
+  let slashCommandsAfter = slashCommandsBefore;
+  for (const name of ["import", "share", "bug"]) {
+    const entry = new RegExp(`\\n\\s*\\{ name: "${name}",[^\\n]*\\},`);
+    if (entry.test(slashCommandsAfter)) slashCommandsAfter = slashCommandsAfter.replace(entry, "");
+  }
+  if (/name: "(?:import|share|bug)"/.test(slashCommandsAfter)) {
+    throw new Error("failed to remove built-in slash commands");
+  }
+  writeIfChanged(slashCommandsPath, slashCommandsBefore, slashCommandsAfter);
+
   // The SDK eagerly imports all highlight.js languages in the background after the first
   // render (~180 ms CPU and ~10 MB RSS under Bun). The 21 common languages are already
   // registered eagerly; keep those and drop the all-languages call for this minimal fork.
+  // Also remove the /import, /share and /bug dispatch branches and the /bug crash hint.
   const interactivePath = requireFile(join(interactiveDist, "interactive-mode.js"), "interactive-mode.js");
   const interactiveBefore = read(interactivePath);
-  const interactiveAfter = interactiveBefore.replace(
+  let interactiveAfter = interactiveBefore.replace(
     /\n\s*void loadAllHighlightLanguages\(\)\.then\(\(\) => \{[\s\S]*?\}\);/,
     "\n        // loadAllHighlightLanguages disabled in free-pi-cli minimal build",
   );
+  const removedCommandBranches = [
+    /\n            if \(text === "\/import" \|\| text\.startsWith\("\/import "\)\) \{\n                await this\.handleImportCommand\(text\);\n                this\.editor\.setText\(""\);\n                return;\n            \}/,
+    /\n            if \(text === "\/share"\) \{\n                await this\.handleShareCommand\(\);\n                this\.editor\.setText\(""\);\n                return;\n            \}/,
+    /\n            if \(text === "\/bug" \|\| text\.startsWith\("\/bug "\)\) \{\n                const hint = text\.slice\("\/bug"\.length\)\.trim\(\);\n                this\.editor\.setText\(""\);\n                await this\.handleBugCommand\(hint \? hint : undefined\);\n                return;\n            \}/,
+  ];
+  for (const branch of removedCommandBranches) {
+    if (branch.test(interactiveAfter)) interactiveAfter = interactiveAfter.replace(branch, "");
+  }
+  if (/text === "\/(?:import|share|bug)"/.test(interactiveAfter)) {
+    throw new Error("failed to remove built-in slash command dispatch");
+  }
+  interactiveAfter = interactiveAfter.replace(
+    /    crashReportInstructions\(\) \{\n        const resume = this\.session\.sessionFile \? `run \\`\$\{APP_NAME\} -r\\` to resume the session, then` : "start pi and";\n        return `To report this crash: \$\{resume\} run \/bug\. The crash details are attached automatically\.`;\n    \}/,
+    '    crashReportInstructions() {\n        return "Crash details were recorded locally.";\n    }',
+  );
+  interactiveAfter = interactiveAfter.replace(
+    /    suggestBugReport\(\) \{\n        if \(this\.bugReportHintShown\)\n            return;\n        this\.bugReportHintShown = true;\n        this\.chatContainer\.addChild\(new ThemedText\(\(\) => theme\.fg\("muted", `If this looks like a \$\{APP_NAME\} bug, \/bug sends a report to the developers\.`\), this\.outputPad, 0\)\);\n        this\.ui\.requestRender\(\);\n    \}/,
+    "    suggestBugReport() {\n        return;\n    }",
+  );
+  if (
+    interactiveAfter.includes("run /bug") ||
+    interactiveAfter.includes("If this looks like a ${APP_NAME} bug, /bug")
+  ) {
+    throw new Error("failed to remove /bug hints");
+  }
   writeIfChanged(interactivePath, interactiveBefore, interactiveAfter);
 
   // Gravity's pixel SDK imports axios at module load only for its unused GravityClient ad API;

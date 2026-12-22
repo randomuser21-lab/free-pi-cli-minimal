@@ -13,7 +13,6 @@ type Mode = {
   showError: (msg: string) => void;
   showWarning: (msg: string) => void;
   renderProjectTrustWarningIfNeeded?: () => void;
-  suggestBugReport?: () => void;
   chatContainer?: { children?: Child[] };
   session?: { model?: { provider?: string } };
 };
@@ -35,7 +34,7 @@ export function installRetryFailedLine(mode: object): void {
     warn(typeof msg === "string" ? msg.replace(CRASH_WARNING, `${PRODUCT} crashed on `) : msg);
 
   // These notices are added straight to the chat (not through showWarning); reword the new line's text builder.
-  for (const name of ["renderProjectTrustWarningIfNeeded", "suggestBugReport"] as const) {
+  for (const name of ["renderProjectTrustWarningIfNeeded"] as const) {
     const orig = m[name]?.bind(m);
     if (!orig) continue;
     m[name] = () => {
@@ -50,7 +49,7 @@ export function installRetryFailedLine(mode: object): void {
 }
 
 function reword(text: string): string {
-  return text.replace(/restart pi\./, `restart ${PRODUCT}.`).replace(/looks like a pi bug/, "looks like a Freepi bug");
+  return text.replace(/restart pi\./, `restart ${PRODUCT}.`);
 }
 
 // pi prints one "Error: <cause>" row per failed attempt while it retries, so one outage shows the same line four

@@ -4,7 +4,7 @@
 // mode.run(), so no TTY is needed) and verifies every patched field/method still exists on
 // the real SDK classes and renders cleanly.
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -214,9 +214,7 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
   test("SDK prototypes expose every method patched by free-pi", () => {
     const proto = InteractiveMode.prototype as unknown as Record<string, unknown>;
     for (const method of [
-      "handleBugCommand",
       "handleLoginCommand",
-      "handleImportCommand",
       "handleModelCommand",
       "handleClearCommand",
       "cycleThinkingLevel",
@@ -228,8 +226,7 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
       "showError",
       "showWarning",
       "renderProjectTrustWarningIfNeeded",
-      "suggestBugReport",
-      // byo.ts DIALOGS hold hooks
+      // extension UI hooks
       "showExtensionSelector",
       "showExtensionConfirm",
       "showExtensionInput",
@@ -258,6 +255,23 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
       typeof (AgentSession.prototype as unknown as { _getSummarizationRequestAuth?: unknown })
         ._getSummarizationRequestAuth,
     ).toBe("function");
+  });
+
+  test("removed SDK commands /import, /share and /bug stay out of autocomplete and dispatch", async () => {
+    const { BUILTIN_SLASH_COMMANDS } = await import(
+      "../node_modules/@earendil-works/pi-coding-agent/dist/core/slash-commands.js"
+    );
+    const names = new Set((BUILTIN_SLASH_COMMANDS as readonly { name: string }[]).map((command) => command.name));
+    for (const gone of ["import", "share", "bug"]) expect(names.has(gone)).toBe(false);
+
+    const interactivePath = join(
+      import.meta.dir,
+      "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js",
+    );
+    const src = readFileSync(interactivePath, "utf8");
+    expect(src).not.toMatch(/text === "\/(?:import|share|bug)"/);
+    expect(src).not.toContain("run /bug");
+    expect(src).not.toContain('startsWith("/bug ")');
   });
 
   test("real InteractiveMode instance exposes all patched containers, footer, editor, safeUrlOpen, and renders within width", async () => {

@@ -112,7 +112,7 @@ export const UPSTREAM_ERROR_FRAME_MESSAGE = "upstream returned an error frame";
 
 /** Shown when a free account picks a model that needs premium credits. */
 export const PREMIUM_MODEL_NOTICE =
-  "This model needs premium credits. Get some with /buy-credits, or switch to another model with /model. Check your balance at freepi.ai/dashboard.";
+  "This model needs premium credits. Add credits at freepi.ai/buy, or switch to another model with /model. Check your balance at freepi.ai/dashboard.";
 
 /** Shown for upstream_error (the model's provider failed); the server's own text is a bare status. */
 export const PROVIDER_FAILING_NOTICE =
@@ -141,7 +141,7 @@ export const freeOfferSwitched = (name: string) => `Switched to ${name} (free). 
 /** Clear one-line actionable hint emitted in non-interactive / piped mode instead of blocking on a prompt. */
 export function nonInteractiveFreeHint(modelId: string, modelName?: string): string {
   const named = modelName && modelName !== modelId ? ` (${modelName})` : "";
-  return `Free fallback: rerun with --model ${modelId}${named} or run /model ${modelId}, or add credits with /buy-credits.`;
+  return `Free fallback: rerun with --model ${modelId}${named} or run /model ${modelId}, or add credits at freepi.ai/buy.`;
 }
 
 /** pi retries a 429 up to 3 times within seconds; one notice per code per window is enough. */
@@ -351,8 +351,7 @@ export const NON_RETRYABLE_UNAVAILABLE_CODES = new Set(["image_screen_unavailabl
 
 /** Fixed non-retryable line for a NON_RETRYABLE_LIMIT_CODES wall whose server wording itself ever looks transient to pi's matcher. */
 export const HOURLY_LIMIT_FALLBACK = "This account hit its hourly limit; try again after it resets.";
-export const CAP_LIMIT_FALLBACK =
-  "This account reached its usage limit; try again after it resets or use /buy-credits.";
+export const CAP_LIMIT_FALLBACK = "This account reached its usage limit; try again after it resets.";
 export const CONCURRENT_SESSION_FALLBACK =
   "Another Freepi session is already active; close it with /close-other-session or wait for it to finish.";
 

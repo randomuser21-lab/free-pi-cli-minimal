@@ -65,9 +65,9 @@ export function mapErrorCode(code: ErrorCode): string {
     case "region_unavailable":
       return "Freepi is not available in your region";
     case "model_requires_credits":
-      return "this model needs purchased credits in your region — run /buy-credits, or switch to the default model";
+      return "this model needs purchased credits in your region — add credits at freepi.ai/buy, or switch to the default model";
     case "premium_allowance":
-      return "premium allowance used up today — switch to the default model with /model, or run /buy-credits";
+      return "premium allowance used up today — switch to the default model with /model, or add credits at freepi.ai/buy";
     case "model_at_capacity":
       return "this model is busy right now — try again in a few minutes, or switch models with /model";
     case "context_too_long_for_fallback":
@@ -77,7 +77,7 @@ export function mapErrorCode(code: ErrorCode): string {
     case "reward_required":
       return "This model is only for reward holders. Finish an EARN task from your terminal to unlock it, or switch models with /model.";
     case "subagents_unavailable":
-      return "Subagents run on the free Particle model, or with credits. Switch with /model or run /buy-credits.";
+      return "Subagents run on the free Particle model, or with credits. Switch with /model or add credits at freepi.ai/buy.";
     case "first_prompt_too_long":
       return "new and guest accounts can send only short messages until they are verified — shorten your message, or sign in with GitHub to lift the limit";
     // Codes the server sends outside the limit vocabulary. This meter never maps them (it only infers daily_cap, see

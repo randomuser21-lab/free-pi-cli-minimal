@@ -175,7 +175,7 @@ export const MeResponseSchema = z.object({
   owner_unlimited: z.boolean().optional(),
   /** Server-owned plain-text line for the meter widget; present only when free budget AND credit are both exhausted. Rendered as text, never interpreted. */
   notice: z.string().optional(),
-  /** A fresh short-lived buy-page URL (what the /buy-credits tool opens). Never cache it. */
+  /** A fresh short-lived buy-page URL. Never cache it. */
   buy_url: z.string().optional(),
   /** Phase 0 credits: optional so older CLIs ignore them. Same values as /me/stats. */
   allowance_credits: z.number().optional(),

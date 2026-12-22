@@ -77,11 +77,11 @@ describe("paid-model / credit-only refusal detection", () => {
     expect(isFreeOfferEligible(env)).toBe(false);
   });
 
-  test("queue_wait mentioning /buy-credits is never classified as a paid-model refusal and stays retryable", () => {
+  test("queue_wait mentioning freepi.ai/buy is never classified as a paid-model refusal and stays retryable", () => {
     const raw = envelope(
       429,
       "queue_wait",
-      "Freepi is busy right now. Try again soon, or keep going with /buy-credits.",
+      "Freepi is busy right now. Try again soon, or add credits at freepi.ai/buy.",
     );
     const env = parseErrorEnvelope(raw)!;
     expect(isPaidModelRefusal(env)).toBe(false);
@@ -497,7 +497,7 @@ describe("non-interactive / piped mode fallback hint", () => {
     const hint = nonInteractiveFreeHint("deepseek-v4.1-flash", "DeepSeek V4.1 Flash");
     expect(hint).toContain("--model deepseek-v4.1-flash");
     expect(hint).toContain("/model deepseek-v4.1-flash");
-    expect(hint).toContain("/buy-credits");
+    expect(hint).toContain("freepi.ai/buy");
     expect(hint).not.toContain("\n");
     const msg = { role: "assistant", stopReason: "error", errorMessage: hint } as never;
     expect(isRetryableAssistantError(msg)).toBe(false);

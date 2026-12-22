@@ -108,9 +108,9 @@ describe("free-pi-error-notice extension", () => {
       ctx,
     );
     expect(notes).toEqual([{ m: msg, t: "error" }]);
-    // 2026-12-14 text, with the buy command and the free_overloaded marker: shown as sent, so released CLIs need no change.
+    // Server text with the free_overloaded marker: shown as sent, so released CLIs need no change.
     const now =
-      "The free model is overloaded right now. Try again in a minute, or get credits with /buy-credits to use the premium fallback.";
+      "The free model is overloaded right now. Try again in a minute, or add credits at freepi.ai/buy to use the premium fallback.";
     const h2 = harness([0]);
     h2.handlers["turn_end"]!(
       {
@@ -200,7 +200,7 @@ describe("free-pi-error-notice extension", () => {
     // pi's info status replaces the previous info line, so the limit notice and the extra are ONE notify.
     expect(notes).toHaveLength(1);
     expect(notes[0]!.t).toBe("info");
-    expect(notes[0]!.m).toContain("/buy-credits");
+    expect(notes[0]!.m).toContain("freepi.ai/buy");
     expect(notes[0]!.m.endsWith("\nCome back tomorrow for a one-time bonus.")).toBe(true);
   });
 
@@ -241,11 +241,11 @@ describe("slow-lane hourly notice", () => {
     remaining_credits_today: 0,
     allowance_credits: 15000,
   };
-  test("says spare capacity is busy and points to /buy-credits, with no wait time", () => {
+  test("says spare capacity is busy and points to freepi.ai/buy, with no wait time", () => {
     const env = parseErrorEnvelope(`429: ${JSON.stringify({ ...base, lane: "slow", hourly_ceiling: 10 })}`)!;
     const text = formatLimitEnvelope(env);
     expect(text).toBe(
-      "Our spare capacity is busy right now. Try again in a little while, or use /buy-credits to keep going at full speed.",
+      "Our spare capacity is busy right now. Try again in a little while, or add credits at freepi.ai/buy to keep going at full speed.",
     );
   });
   test("the regular hourly line names the wait from the server extras", () => {
@@ -345,7 +345,7 @@ describe("formatLimitEnvelope", () => {
         },
         { timeZone: "America/New_York" },
       ),
-    ).toBe("You've used today's free credits. Credits refill at 8:00 PM, or keep going with /buy-credits.");
+    ).toBe("You've used today's free credits. Credits refill at 8:00 PM, or add credits at freepi.ai/buy.");
   });
 });
 
@@ -431,18 +431,18 @@ test("reward_required shows the server message", () => {
 
 describe("premium model refusal", () => {
   const env = (message: string) => ({ status: 402, code: "model_requires_credits", message });
-  test("the credit-only wall names premium credits and /buy-credits", () => {
+  test("the credit-only wall names premium credits and freepi.ai/buy", () => {
     const line = formatLimitEnvelope(
-      env("This model is for credit users. Switch models with /model, or /buy-credits."),
+      env("This model is for credit users. Switch models with /model, or add credits at freepi.ai/buy."),
     );
     expect(line).toBe(PREMIUM_MODEL_NOTICE);
     expect(line).toContain("premium credits");
-    expect(line).toContain("/buy-credits");
+    expect(line).toContain("freepi.ai/buy");
     expect(line).not.toContain("\n");
   });
   test("a server message that already says premium credits is kept", () => {
     const msg =
-      "DeepSeek V4.1 Flash Ultrafast uses premium credits only. Get some with /buy-credits, or switch models with /model.";
+      "DeepSeek V4.1 Flash Ultrafast uses premium credits only. Get some at freepi.ai/buy, or switch models with /model.";
     expect(formatLimitEnvelope(env(msg))).toBe(msg);
   });
 });

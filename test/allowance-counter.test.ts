@@ -117,10 +117,10 @@ describe("credit tiers /model status", () => {
       refill_at: "2026-11-05T00:00:00Z",
       credit_tiers: true,
       premium_credits: 8_000,
-      premium_get_line: "Buy: /buy-credits",
+      premium_get_line: "Buy at freepi.ai/buy",
       visible_allowance: false,
     });
-    expect(allowanceLine()).toBe("12,400 credits · 8,000 premium credits\nGet premium credits: Buy: /buy-credits");
+    expect(allowanceLine()).toBe("12,400 credits · 8,000 premium credits\nGet premium credits: Buy at freepi.ai/buy");
   });
   test("referral credit is counted with credits on /model", () => {
     resetAllowanceCache();
@@ -172,11 +172,11 @@ describe("zero-credit spare-capacity wording and credit cache helpers (#2217, #2
       lane: "fallback",
       credit_tiers: true,
       premium_credits: 0,
-      premium_get_line: "Buy: /buy-credits",
+      premium_get_line: "Buy at freepi.ai/buy",
       visible_allowance: true,
     });
     expect(allowanceLine(undefined, "America/Los_Angeles")).toBe(
-      "0 credits · running on spare capacity · 0 premium credits\nGet premium credits: Buy: /buy-credits",
+      "0 credits · running on spare capacity · 0 premium credits\nGet premium credits: Buy at freepi.ai/buy",
     );
   });
 

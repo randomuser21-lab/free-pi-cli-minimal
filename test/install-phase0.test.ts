@@ -31,6 +31,7 @@ function copySdkFixture(root: string): void {
     "modes/interactive/theme/theme.js",
     "modes/interactive/components/settings-selector.js",
     "modes/interactive/interactive-mode.js",
+    "core/slash-commands.js",
     "utils/image-resize.js",
     "core/tools/edit.js",
     "core/tools/edit-diff.js",
@@ -84,6 +85,7 @@ describe("SDK patch script", () => {
     const theme = readFileSync(join(piDist, "modes/interactive/theme/theme.js"), "utf8");
     const selector = readFileSync(join(piDist, "modes/interactive/components/settings-selector.js"), "utf8");
     const interactive = readFileSync(join(piDist, "modes/interactive/interactive-mode.js"), "utf8");
+    const slashCommands = readFileSync(join(piDist, "core/slash-commands.js"), "utf8");
     const imageResize = readFileSync(join(piDist, "utils/image-resize.js"), "utf8");
     const completions = readFileSync(
       join(root, "node_modules", "@earendil-works", "pi-ai", "dist", "api", "openai-completions.js"),
@@ -92,6 +94,9 @@ describe("SDK patch script", () => {
     expect(theme).not.toContain('const lightPath = path.join(themesDir, "light.json");');
     expect(selector).not.toContain('id: "theme"');
     expect(interactive).not.toContain("void loadAllHighlightLanguages()");
+    expect(interactive).not.toMatch(/text === "\/(?:import|share|bug)"/);
+    expect(interactive).not.toContain("run /bug");
+    expect(slashCommands).not.toMatch(/name: "(?:import|share|bug)"/);
     expect(imageResize).not.toContain('resizeImageInWorker("./src/utils/image-resize-worker.ts"');
     expect(imageResize).toContain("Relative worker path disabled in free-pi-cli build");
     expect(completions).toContain("parseStreamingJsonThrottle");
@@ -161,6 +166,7 @@ describe("SDK patch script", () => {
       "modes/interactive/theme/theme.js",
       "modes/interactive/components/settings-selector.js",
       "modes/interactive/interactive-mode.js",
+      "core/slash-commands.js",
       "utils/image-resize.js",
       "core/tools/edit.js",
       "core/tools/edit-diff.js",
