@@ -14,9 +14,24 @@
 // message and exits on failure, and only then dynamically imports the real CLI —
 // which is when undici finally loads, on a runtime we've confirmed can handle it.
 
+import { enableCompileCache } from "node:module";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as zlib from "node:zlib";
+
+declare const __FREEPI_BUNDLED__: boolean;
+
+// Node's on-disk compile cache removes most parse/compile cost from the bundled chunks
+// (~2x faster Node startup). Bun ignores it; skip the call there.
+if (!process.versions.bun) {
+  try {
+    enableCompileCache?.();
+  } catch {
+    // Best-effort; a read-only cache directory must not prevent startup.
+  }
+}
+
 import { zstdSupportError } from "./node-check";
 import { brandProcessTitle } from "./resume-line";
 
@@ -43,13 +58,17 @@ if (argv.length === 1 && ["--version", "-v", "--help", "-h", "help"].includes(ar
 const { verifySdkInstall, formatBrokenInstallError, missingModuleDetail } = await import("./install-check");
 // A compiled single-file binary carries every module; there is no node_modules to verify.
 const compiledBinary = import.meta.url.includes("/$bunfs/");
+// The npm build bundles the pi SDK and ships its runtime assets under dist/sdk-runtime.
+const bundledNode = typeof __FREEPI_BUNDLED__ !== "undefined" && __FREEPI_BUNDLED__;
 // The pi SDK reads themes, export templates and images from disk next to the executable.
 // The installer copies them to the runtime dir; point PI_PACKAGE_DIR there.
 if (compiledBinary && !process.env.PI_PACKAGE_DIR) {
   const dataHome = process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
   process.env.PI_PACKAGE_DIR = join(dataHome, "free-pi-cli", "runtime");
+} else if (bundledNode && !process.env.PI_PACKAGE_DIR) {
+  process.env.PI_PACKAGE_DIR = join(dirname(fileURLToPath(import.meta.url)), "sdk-runtime");
 }
-if (!compiledBinary) {
+if (!compiledBinary && !bundledNode) {
   const installErr = verifySdkInstall();
   if (installErr) {
     console.error(installErr);

@@ -1,7 +1,7 @@
 // Build-time patches for the pi SDK used by the compiled free-pi-cli installer.
 // Kept in one idempotent script so install.sh, tests and future Node bundles apply the
 // same patches. Bump CACHE_VERSION in install.sh whenever a patch changes.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 function read(path: string): string {
@@ -561,6 +561,420 @@ export function patchSdk(srcDir: string): void {
     ].join("\n");
     sessionManagerAfter = sessionManagerAfter.replace(decodeBlock, byteBlock);
     writeIfChanged(sessionManagerPath, sessionManagerBefore, sessionManagerAfter);
+  }
+
+  patchLazyProviderCatalogs(modules);
+  patchRuntimeAssetPaths(piDist);
+}
+
+function patchLazyProviderCatalogs(modules: string): void {
+  const piAiDist = join(modules, "@earendil-works", "pi-ai", "dist");
+  const providersDir = join(piAiDist, "providers");
+  if (!existsSync(providersDir)) return;
+
+  const helperPath = join(providersDir, "free-pi-models.js");
+  const helperSource = [
+    "// freePiLazyModels: keep provider catalogs lazy until getModels()/getAllModels() is read.",
+    "export function freePiLazyModels(...args) {",
+    "    let mapper;",
+    '    if (typeof args[args.length - 1] === "function")',
+    "        mapper = args.pop();",
+    "    let resolved;",
+    "    return {",
+    "        freePiResolve() {",
+    "            if (resolved === undefined) {",
+    "                const models = [];",
+    "                for (const map of args)",
+    "                    models.push(...Object.values(map));",
+    "                resolved = mapper ? models.map(mapper) : models;",
+    "            }",
+    "            return resolved;",
+    "        },",
+    "    };",
+    "}",
+    "",
+  ].join("\n");
+  writeIfChanged(helperPath, existsSync(helperPath) ? read(helperPath) : "", helperSource);
+
+  // Every built-in provider passes lazy model maps to createProvider; Object.values on each
+  // catalog happens only when the provider's models are actually read.
+  for (const name of readdirSync(providersDir)) {
+    if (!name.endsWith(".js") || name.endsWith(".models.js") || name === "free-pi-models.js") continue;
+    const filePath = join(providersDir, name);
+    const before = read(filePath);
+    if (!before.includes("Object.values(") || before.includes("free-pi-models.js")) continue;
+    let after = before;
+    after = after.replace(/models:\s*\[((?:\s*\.\.\.Object\.values\([^)]+\),?\s*)+)\]/g, (_match, inner: string) => {
+      const names = [...inner.matchAll(/\.\.\.Object\.values\(([^)]+)\)/g)].map((m) => m[1]);
+      return `models: freePiLazyModels(${names.join(", ")})`;
+    });
+    after = after.replace(
+      /Object\.values\(RADIUS_MODELS\)\.map\(\(model\) => \(\{ \.\.\.model, provider: id \}\)\)/g,
+      "freePiLazyModels(RADIUS_MODELS, (model) => ({ ...model, provider: id }))",
+    );
+    after = after.replace(/Object\.values\(([A-Z0-9_]+_MODELS)\)/g, "freePiLazyModels($1)");
+    if (/Object\.values\([A-Z0-9_]+_MODELS\)/.test(after)) {
+      throw new Error(`${name}: unconverted model catalog expression`);
+    }
+    if (!after.includes("freePiLazyModels")) continue;
+    after = `import { freePiLazyModels } from "./free-pi-models.js";\n${after}`;
+    writeIfChanged(filePath, before, after);
+  }
+
+  // createProvider resolves lazy model maps only when currentModels() is called.
+  const modelsPath = join(piAiDist, "models.js");
+  if (existsSync(modelsPath)) {
+    const before = read(modelsPath);
+    let after = before;
+    if (!after.includes("freePiResolveModels")) {
+      after = after.replace(
+        "export function createProvider(input) {",
+        [
+          "function freePiResolveModels(models) {",
+          '    return typeof models?.freePiResolve === "function" ? models.freePiResolve() : models;',
+          "}",
+          "export function createProvider(input) {",
+        ].join("\n"),
+      );
+      after = after.replace(
+        "        const merged = [...baselineModels];",
+        "        const merged = [...freePiResolveModels(baselineModels)];",
+      );
+      after = after.replace(
+        /    return provider;\n}\n(\/\*\*\n \* Runtime-checked narrowing)/,
+        [
+          '    if (typeof baselineModels?.freePiResolve === "function") {',
+          "        provider.__freePiLazy = true;",
+          "    }",
+          "    return provider;",
+          "}",
+          "$1",
+        ].join("\n"),
+      );
+      if (!after.includes("provider.__freePiLazy = true"))
+        throw new Error("models.js createProvider marker target not found");
+      writeIfChanged(modelsPath, before, after);
+    }
+  }
+
+  // Each provider's model catalog file no longer statically imports its JSON data. Data is read
+  // from PI_PACKAGE_DIR/providers-data (compiled/runtime layouts) or the package's data/ directory
+  // (source/node_modules) on first catalog access, then flattened through a lazy Proxy.
+  for (const name of readdirSync(providersDir)) {
+    if (!name.endsWith(".models.js")) continue;
+    const filePath = join(providersDir, name);
+    const before = read(filePath);
+    if (before.includes("freePiLazyCatalog")) continue;
+    const jsonImport = /import values from "\.\/data\/([^"]+\.json)" with \{ type: "json" \};\n/;
+    const match = jsonImport.exec(before);
+    if (!match) throw new Error(`${name}: JSON model data import target not found`);
+    const dataFile = match[1]!;
+    let after = before.replace(
+      jsonImport,
+      [
+        'import { readFileSync } from "node:fs";',
+        'import { join } from "node:path";',
+        'import { fileURLToPath } from "node:url";',
+        "",
+      ].join("\n"),
+    );
+    const catalogImport = /(import \{ flatten[^\n]+\n)/;
+    if (!catalogImport.test(after)) throw new Error(`${name}: model-catalog import target not found`);
+    const helper = [
+      "",
+      "let freePiValues;",
+      "function freePiLoadValues() {",
+      "    if (freePiValues !== undefined)",
+      "        return freePiValues;",
+      `    const fileName = ${JSON.stringify(dataFile)};`,
+      "    const candidates = [];",
+      "    if (process.env.PI_PACKAGE_DIR)",
+      '        candidates.push(join(process.env.PI_PACKAGE_DIR, "providers-data", fileName));',
+      '    candidates.push(fileURLToPath(new URL("./data/" + fileName, import.meta.url)));',
+      "    let lastError;",
+      "    for (const candidate of candidates) {",
+      "        try {",
+      '            freePiValues = JSON.parse(readFileSync(candidate, "utf8"));',
+      "            return freePiValues;",
+      "        }",
+      "        catch (error) {",
+      "            lastError = error;",
+      "        }",
+      "    }",
+      '    throw lastError ?? new Error("freePiLazyCatalog: cannot load " + fileName);',
+      "}",
+      "function freePiLazyCatalog(load) {",
+      "    let target;",
+      "    const ensure = () => target ?? (target = load());",
+      "    return new Proxy({}, {",
+      "        get(_target, prop) {",
+      "            return Reflect.get(ensure(), prop);",
+      "        },",
+      "        has(_target, prop) {",
+      "            return Reflect.has(ensure(), prop);",
+      "        },",
+      "        ownKeys() {",
+      "            return Reflect.ownKeys(ensure());",
+      "        },",
+      "        getOwnPropertyDescriptor(_target, prop) {",
+      "            return Reflect.getOwnPropertyDescriptor(ensure(), prop);",
+      "        },",
+      "        getPrototypeOf() {",
+      "            return Reflect.getPrototypeOf(ensure());",
+      "        },",
+      "    });",
+      "}",
+      "",
+    ].join("\n");
+    after = after.replace(catalogImport, `$1${helper}`);
+    after = after.replace(
+      /export const (\w+) = (flatten\w+)\(("[^"]+"), values\);/g,
+      "export const $1 = freePiLazyCatalog(() => $2($3, freePiLoadValues()));",
+    );
+    if (!after.includes("freePiLazyCatalog")) throw new Error(`${name}: lazy catalog rewrite failed`);
+    writeIfChanged(filePath, before, after);
+  }
+
+  // image-models.js used to iterate every provider catalog at module load. Build its map lazily.
+  const imageModelsPath = join(piAiDist, "image-models.js");
+  if (existsSync(imageModelsPath)) {
+    const before = read(imageModelsPath);
+    let after = before;
+    if (!after.includes("freePiEnsureImageModels")) {
+      const block = [
+        "const imageModelsByProvider = new Map();",
+        "for (const [provider, models] of Object.entries(IMAGE_MODELS)) {",
+        "    const imageModels = new Map();",
+        "    for (const model of Object.values(models)) {",
+        "        imageModels.set(model.id, model);",
+        "    }",
+        "    if (imageModels.size > 0)",
+        "        imageModelsByProvider.set(provider, imageModels);",
+        "}",
+      ].join("\n");
+      if (!after.includes(block)) throw new Error("image-models.js init target not found");
+      after = after.replace(
+        block,
+        [
+          "let imageModelsByProvider;",
+          "function freePiEnsureImageModels() {",
+          "    if (imageModelsByProvider)",
+          "        return imageModelsByProvider;",
+          "    imageModelsByProvider = new Map();",
+          "    for (const [provider, models] of Object.entries(IMAGE_MODELS)) {",
+          "        const imageModels = new Map();",
+          "        for (const model of Object.values(models)) {",
+          "            imageModels.set(model.id, model);",
+          "        }",
+          "        if (imageModels.size > 0)",
+          "            imageModelsByProvider.set(provider, imageModels);",
+          "    }",
+          "    return imageModelsByProvider;",
+          "}",
+        ].join("\n"),
+      );
+      after = after
+        .replace(
+          "return imageModelsByProvider.get(provider)?.get(modelId);",
+          "return freePiEnsureImageModels().get(provider)?.get(modelId);",
+        )
+        .replace(
+          "return Array.from(imageModelsByProvider.keys());",
+          "return Array.from(freePiEnsureImageModels().keys());",
+        )
+        .replace(
+          "const models = imageModelsByProvider.get(provider);",
+          "const models = freePiEnsureImageModels().get(provider);",
+        );
+      writeIfChanged(imageModelsPath, before, after);
+    }
+  }
+
+  // Mark built-in providers (including radiusProvider) lazy and make ModelRuntime snapshots skip
+  // catalogs of unconfigured built-ins; /login still sees every provider's auth metadata.
+  const allPath = join(providersDir, "all.js");
+  if (existsSync(allPath)) {
+    const before = read(allPath);
+    let after = before;
+    if (!after.includes("provider.__freePiLazy = true")) {
+      const builtin = /export function builtinProviders\(\) \{\n    return \[([\s\S]*?)\n    \];\n\}/;
+      if (!builtin.test(after)) throw new Error("all.js builtinProviders target not found");
+      after = after.replace(
+        builtin,
+        [
+          "export function builtinProviders() {",
+          "    return [",
+          "$1",
+          "    ].map((provider) => {",
+          "        provider.__freePiLazy = true;",
+          "        return provider;",
+          "    });",
+          "}",
+        ].join("\n"),
+      );
+      writeIfChanged(allPath, before, after);
+    }
+  }
+
+  const modelRuntimePath = join(modules, "@earendil-works", "pi-coding-agent", "dist", "core", "model-runtime.js");
+  if (existsSync(modelRuntimePath)) {
+    const before = read(modelRuntimePath);
+    let after = before;
+    if (!after.includes("freePiSnapshotModels")) {
+      const helper = [
+        "function freePiSnapshotModels(runtime, configured = runtime.snapshot.configuredProviders) {",
+        "    const stored = runtime.snapshot.storedProviders;",
+        "    const all = [];",
+        "    for (const provider of runtime.models.getProviders()) {",
+        "        if (provider.__freePiLazy && !configured.has(provider.id) && !stored.has(provider.id))",
+        "            continue;",
+        "        try {",
+        "            all.push(...provider.getModels());",
+        "        }",
+        "        catch {",
+        "        }",
+        "    }",
+        "    return all;",
+        "}",
+        "",
+      ].join("\n");
+      const marker =
+        "/** Credentials changed successfully, but the local model/auth snapshot could not be synchronized. */";
+      if (!after.includes(marker)) throw new Error("model-runtime.js helper target not found");
+      after = after.replace(marker, `${helper}${marker}`);
+      after = after.replace(
+        "    updateModelSnapshot() {\n        const all = [...this.models.getModels()];",
+        "    updateModelSnapshot() {\n        const all = freePiSnapshotModels(this);",
+      );
+      after = after.replace(
+        "        this.snapshot = {\n            all: [...this.models.getModels()],\n            available: [...available],\n            configuredProviders,",
+        "        this.snapshot = {\n            all: freePiSnapshotModels(this, configuredProviders),\n            available: [...available],\n            configuredProviders,",
+      );
+      after = after.replace(
+        "            const all = [...this.models.getModels()];\n            const availableById",
+        "            const all = freePiSnapshotModels(this, configuredProviders);\n            const availableById",
+      );
+      if ((after.match(/freePiSnapshotModels/g) ?? []).length < 4) {
+        throw new Error("model-runtime.js snapshot targets not found");
+      }
+      writeIfChanged(modelRuntimePath, before, after);
+    }
+  }
+}
+
+function patchRuntimeAssetPaths(piDist: string): void {
+  const configPath = join(piDist, "config.js");
+  if (existsSync(configPath)) {
+    const before = read(configPath);
+    let after = before;
+    if (!after.includes("freePiRuntimeAssets")) {
+      const quickJsTarget = [
+        "export function getQuickJSWasmPath() {",
+        '    quickJSWasmPath ??= createRequire(import.meta.url).resolve("quickjs-wasi/quickjs.wasm");',
+        "    return quickJSWasmPath;",
+        "}",
+      ].join("\n");
+      if (!after.includes(quickJsTarget)) throw new Error("config.js getQuickJSWasmPath target not found");
+      after = after.replace(
+        quickJsTarget,
+        [
+          "export function getQuickJSWasmPath() {",
+          "    if (quickJSWasmPath)",
+          "        return quickJSWasmPath;",
+          "    // freePiRuntimeAssets: prefer the wasm shipped next to free-pi-cli's runtime assets.",
+          "    const freePiDir = process.env.PI_PACKAGE_DIR;",
+          "    if (freePiDir) {",
+          '        const candidate = join(freePiDir, "quickjs.wasm");',
+          "        if (existsSync(candidate)) {",
+          "            quickJSWasmPath = candidate;",
+          "            return quickJSWasmPath;",
+          "        }",
+          "    }",
+          '    quickJSWasmPath = createRequire(import.meta.url).resolve("quickjs-wasi/quickjs.wasm");',
+          "    return quickJSWasmPath;",
+          "}",
+        ].join("\n"),
+      );
+      const workerTarget = [
+        "export function getCodemodeWorkerSpecifier() {",
+        '    const runtime = isBunBinary ? "bun-binary" : isBundledNode ? "bundled-node" : "unbundled";',
+      ].join("\n");
+      if (!after.includes(workerTarget)) throw new Error("config.js getCodemodeWorkerSpecifier target not found");
+      after = after.replace(
+        workerTarget,
+        [
+          "let freePiCodemodeWorkerDataUrl;",
+          "export function getCodemodeWorkerSpecifier() {",
+          "    // freePiRuntimeAssets: spawn the self-contained runtime worker from memory (works in AOT binaries).",
+          "    const freePiDir = process.env.PI_PACKAGE_DIR;",
+          "    if (freePiDir) {",
+          '        const candidate = join(freePiDir, "codemode-worker.js");',
+          "        if (existsSync(candidate)) {",
+          '            freePiCodemodeWorkerDataUrl ??= new URL(`data:text/javascript;base64,${readFileSync(candidate).toString("base64")}`);',
+          "            return freePiCodemodeWorkerDataUrl;",
+          "        }",
+          "    }",
+          '    const runtime = isBunBinary ? "bun-binary" : isBundledNode ? "bundled-node" : "unbundled";',
+        ].join("\n"),
+      );
+      writeIfChanged(configPath, before, after);
+    }
+    // Upgrade configs patched by an earlier free-pi-cli revision that returned the file path
+    // directly (AOT binaries refuse to execute Worker files from disk).
+    if (after.includes("if (existsSync(candidate))\n            return candidate;")) {
+      after = after.replace(
+        "if (existsSync(candidate))\n            return candidate;",
+        [
+          "if (existsSync(candidate)) {",
+          '            freePiCodemodeWorkerDataUrl ??= new URL(`data:text/javascript;base64,${readFileSync(candidate).toString("base64")}`);',
+          "            return freePiCodemodeWorkerDataUrl;",
+          "        }",
+        ].join("\n"),
+      );
+      after = after.replace(
+        "export function getCodemodeWorkerSpecifier() {",
+        "let freePiCodemodeWorkerDataUrl;\nexport function getCodemodeWorkerSpecifier() {",
+      );
+    }
+    writeIfChanged(configPath, before, after);
+  }
+
+  const photonPath = join(piDist, "utils", "photon.js");
+  if (existsSync(photonPath)) {
+    const before = read(photonPath);
+    let after = before;
+    if (!after.includes("freePiRuntimeAssets")) {
+      const target = [
+        "function getFallbackWasmPaths() {",
+        "    const execDir = path.dirname(process.execPath);",
+        "    return [",
+        "        path.join(execDir, WASM_FILENAME),",
+        '        path.join(execDir, "photon", WASM_FILENAME),',
+        "        path.join(process.cwd(), WASM_FILENAME),",
+        "    ];",
+        "}",
+      ].join("\n");
+      if (!after.includes(target)) throw new Error("photon.js fallback target not found");
+      after = after.replace(
+        target,
+        [
+          "function getFallbackWasmPaths() {",
+          "    const execDir = path.dirname(process.execPath);",
+          "    const freePiFallbacks = [];",
+          "    // freePiRuntimeAssets: bundled Node dist keeps the wasm in its sdk-runtime directory.",
+          "    if (process.env.PI_PACKAGE_DIR)",
+          "        freePiFallbacks.push(path.join(process.env.PI_PACKAGE_DIR, WASM_FILENAME));",
+          "    return [",
+          "        ...freePiFallbacks,",
+          "        path.join(execDir, WASM_FILENAME),",
+          '        path.join(execDir, "photon", WASM_FILENAME),',
+          "        path.join(process.cwd(), WASM_FILENAME),",
+          "    ];",
+          "}",
+        ].join("\n"),
+      );
+      writeIfChanged(photonPath, before, after);
+    }
   }
 }
 

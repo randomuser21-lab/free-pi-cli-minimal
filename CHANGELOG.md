@@ -107,7 +107,15 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   decodes JSONL lines from bytes instead of whole 1 MB chunks; compacted history
   is released and its message `content`/`details` reload on demand from an open
   transcript descriptor (materialized safely on the mid-session rewrite path).
-  `CACHE_VERSION` is now 6.
+- Startup/build/runtime: with a stored JWT, `pi-launch` is preloaded while the
+  startup version request runs (best-effort and never before `/me`'s version
+  gate). Built-in provider catalogs are loaded lazily from JSON data only when a
+  provider is configured/stored, while all providers remain registered for
+  `/login`; the npm `dist/` bundle now includes the pi SDK and ships its assets
+  in `dist/sdk-runtime`, and Node enables its compile cache. The bundled runtime
+  also ships `quickjs.wasm`, lazy `providers-data` and a self-contained codemode
+  worker loaded from a `data:` URL, fixing codemode/MCP in compiled and bundled
+  builds. `CACHE_VERSION` is now 7.
 - Tool execution/memory: model-issued bash results drop unused
   `structuredContent` (nested codemode calls keep the full redaction check); the
   tool-result handler removes the duplicated `details.truncation.content` while

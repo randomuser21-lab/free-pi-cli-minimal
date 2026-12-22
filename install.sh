@@ -87,7 +87,7 @@ esac
 # The default build uses Bun --aot (faster startup, lower CPU/RAM); set FREEPI_FAST=1
 # (or FREEPI_AOT=0) to force the fast --minify --splitting fallback build.
 # Bump CACHE_VERSION when the SDK patches or the cached runtime layout change.
-CACHE_VERSION=6
+CACHE_VERSION=7
 commit="$(git -C "$SRC_DIR" rev-parse --short=12 HEAD)"
 build_kind="aot"
 if [ "${FREEPI_FAST:-0}" = "1" ] || [ "${FREEPI_AOT:-1}" = "0" ]; then
@@ -107,7 +107,9 @@ cache_tag="${os}-${arch_str}-bun$(bun --version)-${build_kind}"
 cache_dir="$cache_root/${commit}-${cache_tag}-v${CACHE_VERSION}"
 cache_ok() {
   [ -x "$cache_dir/free-pi-cli" ] && [ -f "$cache_dir/photon_rs_bg.wasm" ] && [ -d "$cache_dir/runtime" ] \
-    && [ -f "$cache_dir/runtime/theme/dark.json" ] && [ -f "$cache_dir/runtime/package.json" ]
+    && [ -f "$cache_dir/runtime/theme/dark.json" ] && [ -f "$cache_dir/runtime/package.json" ] \
+    && [ -f "$cache_dir/runtime/quickjs.wasm" ] && [ -f "$cache_dir/runtime/codemode-worker.js" ] \
+    && [ -f "$cache_dir/runtime/providers-data/deepseek.json" ]
 }
 
 target="$dir/free-pi-cli"
@@ -196,14 +198,9 @@ else
       build_fast_binary "$build_dir/free-pi-cli" || die "build failed"
     fi
 
-    # Cache pi SDK runtime assets (themes, export templates, images) and photon wasm with the binary.
-    pi_pkg="$SRC_DIR/node_modules/@earendil-works/pi-coding-agent"
-    pi_dist="$pi_pkg/dist"
-    cp "$pi_dist/modes/interactive/theme/dark.json" "$build_dir/runtime/theme/dark.json"
-    cp "$pi_dist/modes/interactive/assets/"* "$build_dir/runtime/assets/"
-    cp -r "$pi_dist/core/export-html/." "$build_dir/runtime/export-html/"
-    cp "$pi_pkg/package.json" "$pi_pkg/README.md" "$pi_pkg/CHANGELOG.md" "$build_dir/runtime/"
-    cp -r "$pi_pkg/docs" "$pi_pkg/examples" "$build_dir/runtime/"
+    # Cache pi SDK runtime assets, lazy provider data, quickjs.wasm and the self-contained
+    # codemode worker with the binary; photon wasm stays next to the executable.
+    (cd "$SRC_DIR" && bun scripts/build-runtime.ts "$build_dir/runtime") || die "failed to prepare runtime assets"
     cp "$SRC_DIR/node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm" "$build_dir/photon_rs_bg.wasm"
     chmod 755 "$build_dir/free-pi-cli"
     rm -rf "$cache_dir"

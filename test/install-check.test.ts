@@ -188,11 +188,14 @@ describe("CLI packaging & dependency pin invariants", () => {
     expect(pkg.dependencies["@earendil-works/pi-tui"]).toBeDefined();
   });
 
-  test("build script and shrinkwrap pin all externalized pi-* packages and openai", () => {
+  test("build script bundles the pi SDK assets and shrinkwrap pins all pi-* packages and openai", () => {
     const buildSrc = readFileSync(join(PKG_DIR, "scripts/build.ts"), "utf8");
-    for (const ext of ["@earendil-works/pi-coding-agent", "@earendil-works/pi-tui", "@earendil-works/pi-ai"]) {
-      expect(buildSrc).toContain(`"${ext}"`);
-    }
+    const runtimeSrc = readFileSync(join(PKG_DIR, "scripts/build-runtime.ts"), "utf8");
+    expect(buildSrc).toContain("buildNodeDist");
+    expect(runtimeSrc).toContain("pi-coding-agent");
+    expect(runtimeSrc).toContain("pi-ai");
+    expect(runtimeSrc).toContain("codemode-worker.js");
+    expect(runtimeSrc).toContain("providers-data");
 
     const sw = JSON.parse(readFileSync(join(PKG_DIR, "npm-shrinkwrap.json"), "utf8")) as {
       packages: Record<string, { version?: string; integrity?: string }>;

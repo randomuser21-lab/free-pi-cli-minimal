@@ -180,6 +180,32 @@ describe("run() startup matrix", () => {
     }
   });
 
+  test("preloads pi-launch while the stored-token version check is in flight", async () => {
+    const stub = startStartupStub();
+    try {
+      const order: string[] = [];
+      let preloadCalls = 0;
+      const { deps, credentialsPath } = makeDeps(stub.url, {
+        preloadPi: async () => {
+          preloadCalls++;
+          order.push("preload");
+        },
+        checkClientVersion: async (baseUrl, cliVersion, jwt) => {
+          order.push("version");
+          return checkClientVersion(baseUrl, cliVersion, fetch, jwt);
+        },
+      });
+      await saveJwt(credentialsPath, "valid-jwt", { issuer: stub.url });
+      const code = await run(deps, ["node", "free-pi-cli"]);
+      expect(code).toBe(0);
+      expect(preloadCalls).toBe(1);
+      expect(order.indexOf("preload")).toBe(0);
+      expect(order.indexOf("version")).toBeGreaterThan(0);
+    } finally {
+      stub.stop();
+    }
+  });
+
   test("--new suppresses the starter menu and resume offer", async () => {
     const stub = startStartupStub({
       experiments: {

@@ -69,6 +69,7 @@ async function main(): Promise<void> {
       ensureManagedToolsBinaries(opts.agentDir);
       return (await import("./pi-launch")).launchPi(opts);
     },
+    preloadPi: () => import("./pi-launch"),
     log: (message) => console.log(message),
     checkClientVersion: (baseUrl, cliVersion, jwt) => checkClientVersion(baseUrl, cliVersion, fetch, jwt),
     // Defer the Gravity SDK load until the first /ads/next request (after the TUI has started).

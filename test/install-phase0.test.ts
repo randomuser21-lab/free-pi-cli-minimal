@@ -38,6 +38,9 @@ function copySdkFixture(root: string): void {
     "core/tools/bash.js",
     "core/session-manager.js",
     "utils/child-process.js",
+    "config.js",
+    "utils/photon.js",
+    "core/model-runtime.js",
   ]) {
     const dest = join(piTarget, rel);
     mkdirSync(dirname(dest), { recursive: true });
@@ -48,9 +51,16 @@ function copySdkFixture(root: string): void {
     if (existsSync(src)) cpSync(src, join(gravityTarget, name));
   }
   const piAiEntry = fileURLToPath(import.meta.resolve("@earendil-works/pi-ai"));
+  const piAiDist = dirname(piAiEntry);
   const piAiTarget = join(root, "node_modules", "@earendil-works", "pi-ai", "dist", "api", "openai-completions.js");
   mkdirSync(dirname(piAiTarget), { recursive: true });
-  cpSync(join(dirname(piAiEntry), "api", "openai-completions.js"), piAiTarget);
+  cpSync(join(piAiDist, "api", "openai-completions.js"), piAiTarget);
+  for (const rel of ["models.js", "models.generated.js", "image-models.js"]) {
+    cpSync(join(piAiDist, rel), join(root, "node_modules", "@earendil-works", "pi-ai", "dist", rel));
+  }
+  cpSync(join(piAiDist, "providers"), join(root, "node_modules", "@earendil-works", "pi-ai", "dist", "providers"), {
+    recursive: true,
+  });
 }
 
 describe("SDK patch script", () => {
@@ -97,6 +107,20 @@ describe("SDK patch script", () => {
     const sessionManager = readFileSync(join(piDist, "core/session-manager.js"), "utf8");
     expect(sessionManager).toContain("freePiLineByLine");
     expect(sessionManager).not.toContain("pending += decoder.write");
+    const config = readFileSync(join(piDist, "config.js"), "utf8");
+    const photon = readFileSync(join(piDist, "utils/photon.js"), "utf8");
+    const modelRuntime = readFileSync(join(piDist, "core/model-runtime.js"), "utf8");
+    expect(config).toContain("freePiRuntimeAssets");
+    expect(config).toContain("freePiCodemodeWorkerDataUrl");
+    expect(photon).toContain("freePiRuntimeAssets");
+    expect(modelRuntime).toContain("freePiSnapshotModels");
+    const piAiDir = join(root, "node_modules/@earendil-works/pi-ai/dist");
+    expect(readFileSync(join(piAiDir, "models.js"), "utf8")).toContain("freePiResolveModels");
+    expect(readFileSync(join(piAiDir, "image-models.js"), "utf8")).toContain("freePiEnsureImageModels");
+    expect(readFileSync(join(piAiDir, "providers/all.js"), "utf8")).toContain("provider.__freePiLazy = true");
+    expect(readFileSync(join(piAiDir, "providers/deepseek.js"), "utf8")).toContain("freePiLazyModels");
+    expect(readFileSync(join(piAiDir, "providers/deepseek.models.js"), "utf8")).toContain("freePiLazyCatalog");
+    expect(readFileSync(join(piAiDir, "providers/deepseek.models.js"), "utf8")).not.toContain('with { type: "json" }');
     const gravityDir = join(root, "node_modules", "@gravity-ai", "api", "dist");
     if (existsSync(join(gravityDir, "index.mjs"))) {
       expect(readFileSync(join(gravityDir, "index.mjs"), "utf8")).not.toContain('import axios from "axios";');
@@ -118,6 +142,14 @@ describe("SDK patch script", () => {
       "core/tools/bash.js",
       "core/session-manager.js",
       "utils/child-process.js",
+      "config.js",
+      "utils/photon.js",
+      "core/model-runtime.js",
+      "../../pi-ai/dist/models.js",
+      "../../pi-ai/dist/image-models.js",
+      "../../pi-ai/dist/providers/all.js",
+      "../../pi-ai/dist/providers/deepseek.js",
+      "../../pi-ai/dist/providers/deepseek.models.js",
     ];
     const snapshot = JSON.stringify(snapshotPaths.map((rel) => readFileSync(join(piDist, rel), "utf8")));
     patchSdk(root);
@@ -153,7 +185,8 @@ describe("SDK patch script", () => {
     expect(install).toContain("--frozen-lockfile");
     expect(install).toContain("--backend=copyfile");
     expect(install).toContain("scripts/patch-sdk.ts");
-    expect(install).toContain("CACHE_VERSION=6");
+    expect(install).toContain("scripts/build-runtime.ts");
+    expect(install).toContain("CACHE_VERSION=7");
   });
 });
 

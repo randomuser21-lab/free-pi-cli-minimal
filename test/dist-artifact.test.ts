@@ -17,6 +17,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildNodeDist } from "../scripts/build-runtime";
+import { patchSdk } from "../scripts/patch-sdk";
 import { HELP_TEXT, versionLine } from "../src/cli-text";
 import { saveJwt } from "../src/credentials";
 
@@ -33,19 +35,8 @@ function tempDir(prefix: string): string {
 }
 
 beforeAll(async () => {
-  mkdirSync(BUILD_DIR, { recursive: true });
-  const result = await Bun.build({
-    entrypoints: [join(PKG_DIR, "src/index.ts")],
-    outdir: BUILD_DIR,
-    target: "node",
-    splitting: true,
-    external: ["@earendil-works/pi-coding-agent", "@earendil-works/pi-tui", "@earendil-works/pi-ai"],
-    naming: { chunk: "[name]-[hash].[ext]" },
-    banner: "#!/usr/bin/env node",
-  });
-  if (!result.success) {
-    throw new Error(`Bun.build failed: ${result.logs.map(String).join("\n")}`);
-  }
+  patchSdk(PKG_DIR);
+  await buildNodeDist(PKG_DIR, BUILD_DIR);
   if (process.platform !== "win32") chmodSync(DIST_ENTRY, 0o755);
 });
 
@@ -154,7 +145,17 @@ describe("built dist/index.js artifact under Node", () => {
     }
   });
 
-  test("broken openai/index.mjs in dist install exits 1 with cache-clear recovery instead of raw stack trace", async () => {
+  test("bundled dist ships its SDK runtime assets and ignores broken node_modules", async () => {
+    for (const rel of [
+      "sdk-runtime/theme/dark.json",
+      "sdk-runtime/providers-data/deepseek.json",
+      "sdk-runtime/quickjs.wasm",
+      "sdk-runtime/codemode-worker.js",
+      "sdk-runtime/photon_rs_bg.wasm",
+      "skill-helpers/validate-findings.cjs",
+    ]) {
+      expect(existsSync(join(BUILD_DIR, rel))).toBe(true);
+    }
     const broken = tempDir("freepi-dist-broken-");
     const distOut = join(broken, "dist");
     cpSync(BUILD_DIR, distOut, { recursive: true });
@@ -173,13 +174,12 @@ describe("built dist/index.js artifact under Node", () => {
       mkdirSync(join(full, ".."), { recursive: true });
       writeFileSync(full, body);
     }
-    const res = await runNode(join(distOut, "index.js"), ["--new"], cleanEnv({ npm_lifecycle_event: "npx" }));
-    expect(res.code).toBe(1);
-    expect(res.stderr).toContain("missing openai/index.mjs");
-    expect(res.stderr).toContain("npm cache clean --force");
-    expect(res.stderr).toContain("npx --yes free-pi-cli@latest");
-    expect(res.stderr).not.toContain("ERR_MODULE_NOT_FOUND");
-  });
+    const home = tempDir("freepi-dist-broken-home-");
+    const res = await runNode(join(distOut, "index.js"), ["mcp", "--help"], homeEnv(home));
+    expect(res.code).toBe(0);
+    expect(res.stdout).toMatch(/mcp/i);
+    expect(res.stderr).toBe("");
+  }, 15_000);
 
   test.concurrent("unknown argument exits 2 with helpful message on stderr", async () => {
     const res = await runDist(["loguot"]);

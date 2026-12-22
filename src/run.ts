@@ -80,6 +80,11 @@ export interface RunDeps {
   openBrowser: (url: string) => unknown;
   sleep: (ms: number) => Promise<void>;
   launchPi: (opts: LaunchOptions) => Promise<string | void>;
+  /**
+   * Optional warm-up of the SDK-heavy pi-launch module while the startup version
+   * request is in flight. Only called when a stored JWT exists; errors are ignored.
+   */
+  preloadPi?: () => Promise<unknown>;
   log: (message: string) => void;
   /**
    * Startup update check. Injectable so tests can stub it, mirroring
@@ -348,6 +353,18 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
 
   let jwt = stored?.token ?? null;
   const hadJwt = Boolean(jwt);
+
+  // Returning users already have a JWT: warm up the SDK-heavy launcher while the
+  // first network call runs, so its module evaluation overlaps the request instead
+  // of waiting until after /client-version and /me. /me still starts only after the
+  // version gate (its response records return_bonus_card_shown once).
+  if (jwt && deps.preloadPi) {
+    try {
+      void Promise.resolve(deps.preloadPi()).catch(() => {});
+    } catch {
+      // Preloading is best-effort; launchPi will retry the import later.
+    }
+  }
 
   // Startup results (guest trial line and bonus code, --redeem outcome, notices, hints) are queued and shown
   // inside the TUI under the header, because the TUI clears the screen. Before an early exit they print as before.
