@@ -443,7 +443,11 @@ function structuredNeedsRedaction(value: unknown, clean: (text: string) => strin
     if (Array.isArray(v)) {
       for (const item of v) stack.push(item);
     } else {
-      for (const item of Object.values(v as Record<string, unknown>)) stack.push(item);
+      const obj = v as Record<string, unknown>;
+      for (const key of Object.keys(obj)) {
+        if (clean(key) !== key) return true;
+        stack.push(obj[key]);
+      }
     }
   }
   return false;

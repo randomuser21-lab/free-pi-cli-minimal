@@ -166,6 +166,16 @@ describe("createToolGuardExtension", () => {
       expect(second.content[0]!.text).not.toContain(secretB);
       expect(second.content[0]!.text).toContain("clean line");
 
+      // A credential path in an object key must drop structuredContent just like one in a value.
+      const keyOnly = (await onResult({
+        type: "tool_result",
+        toolName: "bash",
+        content: [{ type: "text", text: "clean line" }],
+        structuredContent: { [join(agentDir, "credentials.json")]: "value" },
+      }, {})) as { content: Array<{ text: string }>; structuredContent?: unknown } | undefined;
+      expect(keyOnly).toBeDefined();
+      expect(keyOnly!.structuredContent).toBeUndefined();
+
       // edit is not a search/shell tool: unchanged behavior and no full JSON.stringify of its diff.
       const untouched = await onResult({
         type: "tool_result",

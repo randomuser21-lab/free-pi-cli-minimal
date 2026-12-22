@@ -124,6 +124,7 @@ interface TranscriptViewport {
 interface ChildMetric {
   key: unknown[] | undefined;
   height: number;
+  checkedAt: number;
 }
 
 /** Clears a chat child's rendered-line caches without calling invalidate() (which would rebuild the child). */
@@ -135,6 +136,18 @@ function dropRenderCaches(root: unknown, seen = new WeakSet<object>()): void {
     o.cachedLines = undefined;
     o.cachedWidth = undefined;
     o.cachedText = undefined;
+  }
+  if ("cache" in o) {
+    const cache = o.cache as Record<string, unknown> | undefined;
+    if (cache && typeof cache === "object") {
+      if ("rawContent" in cache) cache.rawContent = "";
+      if ("newlines" in cache) cache.newlines = 0;
+      if ("hasNonNewline" in cache) cache.hasNonNewline = false;
+      if (Array.isArray(cache.normalizedLines)) cache.normalizedLines = [];
+      if (Array.isArray(cache.highlightedLines)) cache.highlightedLines = [];
+      if ("highlighted" in cache) cache.highlighted = undefined;
+      if ("highlightKey" in cache) cache.highlightKey = undefined;
+    }
   }
   if (Array.isArray(o.children)) for (const child of o.children) dropRenderCaches(child, seen);
   if (o.child) dropRenderCaches(o.child, seen);
@@ -274,7 +287,7 @@ export function installRetryErrorCollapse(
             renderedChildren.add(o);
           }
           const afterKey = cache?.key(o);
-          metrics.set(o, { key: afterKey, height: out.length });
+          metrics.set(o, { key: afterKey, height: out.length, checkedAt: Date.now() });
         }
         layout.push({ component: child, height: out.length });
         for (const l of out) lines.push(l);
@@ -292,6 +305,7 @@ export function installRetryErrorCollapse(
         tempLines?: string[];
       }
       const entries: Entry[] = [];
+      const nowMs = Date.now();
       const keepTempFrom = Math.max(0, all.length - 32);
       for (let idx = 0; idx < all.length; idx++) {
         const child = all[idx]!;
@@ -307,7 +321,9 @@ export function installRetryErrorCollapse(
           metric && (beforeKey === undefined ? metric.key === undefined : metric.key !== undefined && cache!.same(metric.key, beforeKey)),
         );
         const nearEnd = idx >= keepTempFrom;
-        if (metricValid && !(beforeKey === undefined && nearEnd)) {
+        const uncachedStale = beforeKey === undefined && !nearEnd && metricValid && nowMs - metric!.checkedAt >= 1000;
+        if (metricValid && !(beforeKey === undefined && nearEnd) && !uncachedStale) {
+          metric!.checkedAt = nowMs;
           entries.push({ child, hidden: false, count, height: metric!.height, beforeKey });
           continue;
         }
@@ -321,7 +337,7 @@ export function installRetryErrorCollapse(
           dropRenderCaches(o);
           renderedChildren.delete(o);
           drawn.delete(o);
-          metrics.set(o, { key: cache?.key(o), height });
+          metrics.set(o, { key: cache?.key(o), height, checkedAt: nowMs });
           entries.push({ child, hidden: false, count, height, beforeKey: cache?.key(o) });
         }
       }
@@ -351,7 +367,10 @@ export function installRetryErrorCollapse(
             evicted = true;
           }
           const metric = metrics.get(child);
-          if (metric && cache) metric.key = cache.key(child);
+          if (metric) {
+            if (cache) metric.key = cache.key(child);
+            metric.checkedAt = nowMs;
+          }
           continue;
         }
         const visible = height > 0 && y < visBottom && y + height > visTop;
@@ -363,7 +382,7 @@ export function installRetryErrorCollapse(
             const after = cache?.key(o);
             if (after) drawn.set(o, { key: after, count, lines: out });
             else drawn.delete(o);
-            metrics.set(o, { key: after, height: out.length });
+            metrics.set(o, { key: after, height: out.length, checkedAt: nowMs });
             renderedChildren.add(o);
           } else {
             const key = cache?.key(o);
@@ -372,13 +391,16 @@ export function installRetryErrorCollapse(
               out = hit.lines;
               renderedChildren.add(o);
               const metric = metrics.get(o);
-              if (metric) metric.height = out.length;
+              if (metric) {
+                metric.height = out.length;
+                metric.checkedAt = nowMs;
+              }
             } else {
               out = drawChild(o, count, w, true);
               const after = cache?.key(o);
               if (after) drawn.set(o, { key: after, count, lines: out });
               else drawn.delete(o);
-              metrics.set(o, { key: after, height: out.length });
+              metrics.set(o, { key: after, height: out.length, checkedAt: nowMs });
               renderedChildren.add(o);
             }
           }
@@ -393,9 +415,10 @@ export function installRetryErrorCollapse(
           const metric = metrics.get(child);
           if (metric) {
             metric.height = height;
+            metric.checkedAt = nowMs;
             if (cache) metric.key = cache.key(child);
           } else {
-            metrics.set(child, { key: cache?.key(child), height });
+            metrics.set(child, { key: cache?.key(child), height, checkedAt: nowMs });
           }
         }
         y += height;

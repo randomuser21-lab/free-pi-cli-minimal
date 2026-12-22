@@ -172,6 +172,15 @@ describe("fast write renderer", () => {
     expect(tools.write?.renderCall).toBe(fastWriteRenderCall);
   });
 
+  test("whitespace-only content keeps its lines like pi", () => {
+    const render = (value: string) =>
+      textOf(fastWriteRenderCall({ path: "blank.txt", content: value }, theme, { expanded: false, isPartial: false }));
+    expect(render("   ")).toBe("write blank.txt\n\n   ");
+    expect(render("   \n   ")).toBe("write blank.txt\n\n   \n   ");
+    expect(render("\n\n")).toBe("write blank.txt\n\n");
+    expect(render("\t")).toBe("write blank.txt\n\n   ");
+  });
+
   test("final collapsed render highlights only the visible preview", () => {
     const args = { path: "big.ts", content };
     const ctx = { cwd: process.cwd(), expanded: false, isPartial: false, lastComponent: undefined as unknown };

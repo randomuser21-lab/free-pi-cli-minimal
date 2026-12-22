@@ -19,8 +19,10 @@ Then run `free-pi-cli`.
 - The source is cached in `~/.cache/free-pi-cli-src`; run the same command
   again to update and rebuild.
 - Builds are cached in `~/.cache/free-pi-cli-build` by commit, platform, Bun
-  version and build mode; reinstalling the same commit skips install, patches,
-  compilation and asset copy. Override with `$FREEPI_BUILD_CACHE`.
+  version, build mode and patch version; reinstalling the same commit skips
+  install, patches, compilation and asset copy. Concurrent installs serialize
+  on a cache lock, and old entries unused for 30 days or stale temp dirs are
+  pruned automatically. Override with `$FREEPI_BUILD_CACHE`.
 - The default build is fast (`--minify`, about 0.5 s to compile). Set
   `FREEPI_AOT=1` to build with Bun `--aot` (about 18 s, faster startup).
 - Install folder: `$FREEPI_INSTALL_DIR` if set, else the folder of an existing

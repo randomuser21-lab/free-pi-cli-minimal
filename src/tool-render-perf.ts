@@ -24,6 +24,7 @@ export interface WriteRenderContext {
 interface WriteCache {
   rawContent: string;
   newlines: number;
+  hasNonNewline: boolean;
   highlightKey?: string;
   highlighted?: string[];
 }
@@ -48,14 +49,17 @@ function replaceTabs(text: string): string {
 function updateLineCount(component: FastWriteCallComponent, rawContent: string): number {
   let cache = component.cache;
   if (!cache || !rawContent.startsWith(cache.rawContent)) {
-    cache = { rawContent: "", newlines: countNewlines(rawContent) };
+    cache = { rawContent: "", newlines: 0, hasNonNewline: false };
     component.cache = cache;
-  } else if (rawContent.length > cache.rawContent.length) {
-    cache.newlines += countNewlines(rawContent.slice(cache.rawContent.length));
   }
-  cache.rawContent = rawContent;
-  const trimmed = rawContent.trim();
-  if (trimmed === "") return 0;
+  if (rawContent.length > cache.rawContent.length) {
+    const delta = rawContent.slice(cache.rawContent.length);
+    cache.newlines += countNewlines(delta);
+    if (!cache.hasNonNewline && /[^\r\n]/.test(delta)) cache.hasNonNewline = true;
+    cache.rawContent = rawContent;
+  }
+  // pi trims only trailing empty lines (`""`), so whitespace-only files still have lines.
+  if (!cache.hasNonNewline) return 0;
   let trailingNewlines = 0;
   let end = rawContent.length;
   while (end > 0 && rawContent.charCodeAt(end - 1) === 10) {
@@ -65,17 +69,18 @@ function updateLineCount(component: FastWriteCallComponent, rawContent: string):
   return Math.max(0, cache.newlines - trailingNewlines + 1);
 }
 
-/** First `maxLines` lines of `text` without splitting the whole string. */
+/** First `maxLines` lines of `text`, normalizing \r only in the lines read. */
 function firstLines(text: string, maxLines: number): string[] {
   const out: string[] = [];
+  if (maxLines <= 0) return out;
   let start = 0;
   for (let i = 0; i < text.length && out.length < maxLines; i++) {
     if (text.charCodeAt(i) === 10) {
-      out.push(text.slice(start, i));
+      out.push(text.slice(start, i).replace(/\r/g, ""));
       start = i + 1;
     }
   }
-  if (out.length < maxLines) out.push(text.slice(start));
+  if (out.length < maxLines) out.push(text.slice(start).replace(/\r/g, ""));
   return out;
 }
 
@@ -101,10 +106,9 @@ function formatWriteCall(
   if (!rawContent) return text;
 
   const totalLines = updateLineCount(component, rawContent);
-  const normalized = rawContent.replace(/\r/g, "");
   const maxLines = context.expanded ? totalLines : COLLAPSED_LINES;
   const displayCount = Math.min(maxLines, totalLines);
-  const lines = firstLines(normalized, displayCount).slice(0, displayCount);
+  const lines = firstLines(rawContent, displayCount);
   const rawPath = typeof args.file_path === "string" ? args.file_path : typeof args.path === "string" ? args.path : "";
   const lang = rawPath ? getLanguageFromPath(rawPath) : undefined;
 

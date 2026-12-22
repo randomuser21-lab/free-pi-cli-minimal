@@ -106,7 +106,9 @@ function parseExperiments(value: unknown): Experiments | undefined {
   const out: Record<string, { variant: "control" | "treatment"; recent_hours?: number }> = {};
   for (const [key, item] of Object.entries(value)) {
     if (!isRecord(item) || (item.variant !== "control" && item.variant !== "treatment")) return undefined;
-    if (item.recent_hours !== undefined && typeof item.recent_hours !== "number") return undefined;
+    if (item.recent_hours !== undefined && (typeof item.recent_hours !== "number" || !Number.isFinite(item.recent_hours))) {
+      return undefined;
+    }
     // The old schema used passthrough() here: preserve extra experiment knobs.
     out[key] = item as { variant: "control" | "treatment"; recent_hours?: number };
   }

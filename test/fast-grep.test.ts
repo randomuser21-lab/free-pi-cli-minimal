@@ -35,6 +35,7 @@ const out = (s) => process.stdout.write(s + "\\n");
 if (pattern === "none") process.exit(1);
 if (pattern === "err") { process.stderr.write("rg failed\\n"); process.exit(2); }
 if (pattern === "long") { out(base + "/a.txt\\0" + "1:" + "x".repeat(600)); process.exit(0); }
+if (pattern === "newline") { out(base + "/new\\nline.txt\\0" + "1:match newline"); process.exit(0); }
 if (pattern === "many") {
   for (let i = 1; i <= 5; i++) out(base + "/a.txt\\0" + i + ":match " + i);
   process.exit(0);
@@ -53,6 +54,11 @@ describe("fast grep execution", () => {
       };
       expect(res.content[0]!.text).toBe("a.txt:1: match foo");
       expect(res.details).toBeUndefined();
+
+      const newline = (await fastGrepExecute(cwd, { pattern: "newline" }, undefined, { cwd }, async () => ({ fallback: true }))) as {
+        content: Array<{ text: string }>;
+      };
+      expect(newline.content[0]!.text).toBe("new\nline.txt:1: match newline");
 
       const insensitive = (await fastGrepExecute(
         cwd,

@@ -36,16 +36,21 @@ function truncateLine(line: string): { text: string; wasTruncated: boolean } {
   return { text: `${line.slice(0, GREP_MAX_LINE_LENGTH)}... [truncated]`, wasTruncated: true };
 }
 
-function parseRecord(line: string): { filePath: string; lineNumber: number; lineText: string } | undefined {
-  const nul = line.indexOf("\0");
-  if (nul !== -1) {
-    const rest = line.slice(nul + 1);
-    const colon = rest.indexOf(":");
-    if (colon <= 0) return undefined;
-    const lineNumber = Number(rest.slice(0, colon));
-    if (!Number.isInteger(lineNumber) || lineNumber < 1) return undefined;
-    return { filePath: line.slice(0, nul), lineNumber, lineText: rest.slice(colon + 1) };
-  }
+interface GrepRecord {
+  filePath: string;
+  lineNumber: number;
+  lineText: string;
+}
+
+function parseRecordParts(filePath: string, rest: string): GrepRecord | undefined {
+  const colon = rest.indexOf(":");
+  if (colon <= 0) return undefined;
+  const lineNumber = Number(rest.slice(0, colon));
+  if (!Number.isInteger(lineNumber) || lineNumber < 1) return undefined;
+  return { filePath, lineNumber, lineText: rest.slice(colon + 1) };
+}
+
+function parseColonRecord(line: string): GrepRecord | undefined {
   // Defensive fallback for a non-standard rg that ignores --null: path:line:text.
   const m = /^(.+):(\d+):(.*)$/.exec(line);
   if (!m) return undefined;
@@ -123,10 +128,8 @@ export function fastGrepExecute(
     };
     signal?.addEventListener("abort", onAbort, { once: true });
 
-    const handleLine = (line: string) => {
-      if (!line || matchLimitReached) return;
-      const rec = parseRecord(line);
-      if (!rec) return;
+    const recordMatch = (rec: GrepRecord) => {
+      if (matchLimitReached) return;
       matchCount++;
       const rel = formatPath(rec.filePath);
       const sanitized = rec.lineText.replace(/\r/g, "");
@@ -139,19 +142,43 @@ export function fastGrepExecute(
       }
     };
 
+    // Each rg record is `path\0line:text\n`. Parse the NUL first so a filename containing a
+    // newline stays intact; only at EOF fall back to line-based records for a non-standard rg.
+    const consumeBuffered = (final: boolean) => {
+      for (;;) {
+        if (matchLimitReached) return;
+        const nul = buffered.indexOf("\0");
+        if (nul !== -1) {
+          const nl = buffered.indexOf("\n", nul + 1);
+          if (nl === -1) {
+            if (!final) return;
+            const rec = parseRecordParts(buffered.slice(0, nul), buffered.slice(nul + 1));
+            buffered = "";
+            if (rec) recordMatch(rec);
+            return;
+          }
+          const rec = parseRecordParts(buffered.slice(0, nul), buffered.slice(nul + 1, nl));
+          buffered = buffered.slice(nl + 1);
+          if (rec) recordMatch(rec);
+          continue;
+        }
+        if (!final) return;
+        for (const line of buffered.split("\n")) {
+          if (!line) continue;
+          const rec = parseColonRecord(line);
+          if (rec) recordMatch(rec);
+          if (matchLimitReached) break;
+        }
+        buffered = "";
+        return;
+      }
+    };
+
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
       if (matchLimitReached) return;
       buffered += chunk;
-      let start = 0;
-      for (;;) {
-        const nl = buffered.indexOf("\n", start);
-        if (nl === -1) break;
-        handleLine(buffered.slice(start, nl));
-        start = nl + 1;
-        if (matchLimitReached) break;
-      }
-      buffered = start === 0 ? buffered : buffered.slice(start);
+      consumeBuffered(false);
     });
     child.stderr?.on("data", (chunk: Buffer | string) => {
       stderr += chunk.toString();
@@ -171,7 +198,7 @@ export function fastGrepExecute(
         settle(() => reject(new Error(msg)));
         return;
       }
-      if (buffered && !matchLimitReached) handleLine(buffered);
+      if (!matchLimitReached) consumeBuffered(true);
       if (matchCount === 0) {
         settle(() => resolve({ content: [{ type: "text", text: "No matches found" }], details: undefined }));
         return;

@@ -113,4 +113,37 @@ describe("windowed transcript rendering", () => {
     expect(cached(rows[0]!)).toBeDefined();
     expect(cached(rows[199]!)).toBeDefined();
   });
+
+  test("evicting an offscreen renderer drops its internal cache too", () => {
+    const custom = {
+      cache: {
+        rawContent: "x".repeat(1000),
+        newlines: 1,
+        hasNonNewline: true,
+        normalizedLines: ["x"],
+        highlightedLines: ["x"],
+        highlighted: ["x"],
+        highlightKey: "k",
+      },
+      render: () => ["custom"],
+    };
+    const rows = makeRows(200);
+    const chat = new Container();
+    chat.addChild(custom as never);
+    for (const row of rows) chat.addChild(row as never);
+    const mode = {
+      chatContainer: chat,
+      transcriptScrollView: { currentViewportHeight: 10, currentScrollTop: 0, followingEnd: true },
+      ui: { terminal: { rows: 10 } },
+    };
+    installRetryErrorCollapse(mode as never, () => false, visibleWidth, { key: chatCacheKey, same: sameKey }, { window: true, margin: 4, headerSlack: 0 });
+    chat.render(80);
+    expect(custom.cache.rawContent).toBe("");
+    expect(custom.cache.newlines).toBe(0);
+    expect(custom.cache.hasNonNewline).toBe(false);
+    expect(custom.cache.normalizedLines).toEqual([]);
+    expect(custom.cache.highlightedLines).toEqual([]);
+    expect(custom.cache.highlighted).toBeUndefined();
+    expect(custom.cache.highlightKey).toBeUndefined();
+  });
 });
