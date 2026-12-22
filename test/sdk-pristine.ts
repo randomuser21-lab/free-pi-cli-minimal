@@ -47,6 +47,7 @@ const PI_CODING_FILES = [
   "dist/core/tools/output-accumulator.js",
   "dist/core/tools/bash.js",
   "dist/core/tools/read.js",
+  "dist/core/tools/ls.js",
   "dist/core/session-manager.js",
   "dist/core/agent-session-runtime.js",
   "dist/core/tools/truncate.js",

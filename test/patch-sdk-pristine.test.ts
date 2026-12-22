@@ -72,7 +72,11 @@ const MARKERS: Array<[string, string[]]> = [
   ["@earendil-works/pi-coding-agent/dist/core/tools/bash.js", ["freePiBackpressure"]],
   ["@earendil-works/pi-coding-agent/dist/core/session-manager.js", ["freePiLazyLoad", "freePiOpenAsync("]],
   ["@earendil-works/pi-coding-agent/dist/core/agent-session-runtime.js", ["freePiOpenAsync"]],
-  ["@earendil-works/pi-coding-agent/dist/core/tools/read.js", ["freePiStreamRead"]],
+  [
+    "@earendil-works/pi-coding-agent/dist/core/tools/read.js",
+    ["freePiStreamRead", "freePiReadWindow", "freePiHasMore"],
+  ],
+  ["@earendil-works/pi-coding-agent/dist/core/tools/ls.js", ["freePiLsDirents", "withFileTypes: true"]],
   ["@earendil-works/pi-coding-agent/dist/core/tools/truncate.js", ["freePiDefaultMaxBytes"]],
   ["@earendil-works/pi-coding-agent/dist/config.js", ["freePiRuntimeAssets", "freePiCodemodeWorkerDataUrl"]],
   ["@earendil-works/pi-coding-agent/dist/utils/photon.js", ["freePiRuntimeAssets"]],

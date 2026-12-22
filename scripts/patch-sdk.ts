@@ -22,7 +22,7 @@ export interface PatchSdkOptions {
   skipBaselineVerification?: boolean;
 }
 
-export const PATCH_REVISION = 12;
+export const PATCH_REVISION = 13;
 export const PATCH_STATE_FILE = ".free-pi-patch-state.json";
 export const PATCHED_PROVIDER_HELPER = "@earendil-works/pi-ai/dist/providers/free-pi-models.js";
 

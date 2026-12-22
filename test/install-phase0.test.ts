@@ -139,6 +139,7 @@ describe("SDK patch script", () => {
       "core/tools/output-accumulator.js",
       "core/tools/bash.js",
       "core/tools/read.js",
+      "core/tools/ls.js",
       "core/session-manager.js",
       "core/agent-session-runtime.js",
       "core/tools/truncate.js",
@@ -300,7 +301,7 @@ describe("SDK patch script", () => {
     expect(install).toContain("scripts/patch-sdk.ts");
     expect(install).toContain("scripts/build-runtime.ts");
     expect(install).toContain("rtk-oss-");
-    expect(install).toContain("CACHE_VERSION=12");
+    expect(install).toContain("CACHE_VERSION=13");
     expect(install).toContain('rm -rf "$SRC_DIR/node_modules"');
     expect(install).toContain("--compile --aot --minify");
     expect(install).toContain("failed its startup check");
