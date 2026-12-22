@@ -37,6 +37,7 @@ function copySdkFixture(root: string): void {
     "core/tools/output-accumulator.js",
     "core/tools/bash.js",
     "core/session-manager.js",
+    "core/tools/truncate.js",
     "utils/child-process.js",
     "config.js",
     "utils/photon.js",
@@ -105,7 +106,8 @@ describe("SDK patch script", () => {
     expect(bash).toContain("handleStreamData");
     expect(bash).toContain("output.waitForDrain()");
     const sessionManager = readFileSync(join(piDist, "core/session-manager.js"), "utf8");
-    expect(sessionManager).toContain("freePiLineByLine");
+    expect(sessionManager).toContain("freePiLazyLoad");
+    expect(readFileSync(join(piDist, "core/tools/truncate.js"), "utf8")).toContain("freePiDefaultMaxBytes");
     expect(sessionManager).not.toContain("pending += decoder.write");
     const config = readFileSync(join(piDist, "config.js"), "utf8");
     const photon = readFileSync(join(piDist, "utils/photon.js"), "utf8");
@@ -141,6 +143,7 @@ describe("SDK patch script", () => {
       "core/tools/output-accumulator.js",
       "core/tools/bash.js",
       "core/session-manager.js",
+      "core/tools/truncate.js",
       "utils/child-process.js",
       "config.js",
       "utils/photon.js",
@@ -186,7 +189,8 @@ describe("SDK patch script", () => {
     expect(install).toContain("--backend=copyfile");
     expect(install).toContain("scripts/patch-sdk.ts");
     expect(install).toContain("scripts/build-runtime.ts");
-    expect(install).toContain("CACHE_VERSION=7");
+    expect(install).toContain("rtk-oss-");
+    expect(install).toContain("CACHE_VERSION=8");
   });
 });
 

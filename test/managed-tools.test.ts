@@ -63,6 +63,21 @@ describe("managed rg/fd binaries", () => {
     }
   });
 
+  test("links rtk from PATH into the agent bin dir too", () => {
+    const dir = mkdtempSync(join(tmpdir(), "managed-tools-rtk-"));
+    try {
+      const system = join(dir, "system");
+      mkdirSync(system, { recursive: true });
+      writeFileSync(join(system, "rtk"), "#!/bin/sh\necho rtk\n");
+      chmodSync(join(system, "rtk"), 0o755);
+      const agentDir = join(dir, "agent");
+      expect(ensureManagedToolsBinaries(agentDir, { envPath: system, platform: "linux" })).toEqual(["rtk"]);
+      expect(existsSync(join(agentDir, "bin", "rtk"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("does nothing when PATH has no rg/fd", () => {
     const dir = mkdtempSync(join(tmpdir(), "managed-tools-empty-"));
     try {

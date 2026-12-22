@@ -1,0 +1,139 @@
+// RTK (https://github.com/rtk-ai/rtk) command rewriting for the bash tool.
+// RTK filters common dev commands (git status, test runners, builds, diffs, ...)
+// before their output reaches the model. All rewrite decisions live in
+// `rtk rewrite`; this extension fails open and never blocks a command.
+import { spawn } from "node:child_process";
+import type { InlineExtension } from "@earendil-works/pi-coding-agent";
+import { resolveManagedToolPath } from "./managed-tools";
+
+const DEFAULT_TIMEOUT_MS = 2_000;
+const MAX_REWRITE_OUTPUT = 128 * 1024;
+const MAX_CACHE_ENTRIES = 200;
+const rewriteCache = new Map<string, string | null>();
+
+export interface RtkRewriteOptions {
+  rtkPath: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+function envDisabled(env: NodeJS.ProcessEnv): boolean {
+  if (env.RTK_DISABLED === "1") return true;
+  const flag = env.FREEPI_RTK?.trim().toLowerCase();
+  return flag === "0" || flag === "false" || flag === "no" || flag === "off";
+}
+
+/** Whether RTK rewriting is enabled by the environment (default: enabled). */
+export function rtkEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !envDisabled(env);
+}
+
+export function clearRtkRewriteCache(): void {
+  rewriteCache.clear();
+}
+
+function cacheSet(key: string, value: string | null): void {
+  if (rewriteCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = rewriteCache.keys().next().value;
+    if (oldest !== undefined) rewriteCache.delete(oldest);
+  }
+  rewriteCache.set(key, value);
+}
+
+/** Asks RTK to rewrite one shell command. Returns undefined when unchanged/unsupported/failed. */
+export function rewriteBashCommand(command: string, opts: RtkRewriteOptions): Promise<string | undefined> {
+  if (typeof command !== "string" || command.trim() === "") return Promise.resolve(undefined);
+  if (command.startsWith("rtk ")) return Promise.resolve(undefined);
+  if (command.includes("\0")) return Promise.resolve(undefined);
+  if (command.includes("<<")) return Promise.resolve(undefined);
+  const cacheKey = `${opts.rtkPath}\0${command}`;
+  const cached = rewriteCache.get(cacheKey);
+  if (cached !== undefined) return Promise.resolve(cached ?? undefined);
+  if (opts.signal?.aborted) return Promise.resolve(undefined);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let stdout = "";
+    const finish = (value: string | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onAbort);
+      cacheSet(cacheKey, value);
+      resolve(value ?? undefined);
+    };
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(opts.rtkPath, ["rewrite", "--", command], {
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      });
+    } catch {
+      resolve(undefined);
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {}
+      finish(null);
+    }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    (timer as unknown as { unref?: () => void }).unref?.();
+    const onAbort = () => {
+      try {
+        child.kill("SIGKILL");
+      } catch {}
+      finish(null);
+    };
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      if (stdout.length < MAX_REWRITE_OUTPUT) stdout += chunk;
+      if (stdout.length > MAX_REWRITE_OUTPUT) {
+        try {
+          child.kill("SIGKILL");
+        } catch {}
+        finish(null);
+      }
+    });
+    child.on("error", () => finish(null));
+    child.on("close", (code) => {
+      if (code !== 0 && code !== 3) {
+        finish(null);
+        return;
+      }
+      const rewritten = stdout.trim();
+      finish(rewritten && rewritten !== command ? rewritten : null);
+    });
+  });
+}
+
+export interface RtkExtensionOptions {
+  /** Test seam: explicit rtk binary path instead of resolving from the managed bin/PATH. */
+  rtkPath?: string;
+  /** Test seam: disable resolution entirely. */
+  disabled?: boolean;
+}
+
+/** Inline Pi extension: rewrites bash tool commands through `rtk rewrite`, fail-open. */
+export function createRtkRewriteExtension(opts: RtkExtensionOptions = {}): InlineExtension {
+  return {
+    name: "free-pi-rtk",
+    factory: (pi) => {
+      if (opts.disabled || !rtkEnabled()) return;
+      const rtkPath = opts.rtkPath ?? resolveManagedToolPath("rtk");
+      if (!rtkPath) return;
+      pi.on("tool_call", async (event, ctx) => {
+        if ((event as { toolName?: string }).toolName !== "bash") return;
+        const input = (event as { input?: { command?: unknown } }).input;
+        const command = input?.command;
+        if (typeof command !== "string") return;
+        const signal = (ctx as { signal?: AbortSignal } | undefined)?.signal;
+        const rewritten = await rewriteBashCommand(command, { rtkPath, signal });
+        if (rewritten && rewritten !== command) {
+          input!.command = rewritten;
+        }
+      });
+    },
+  };
+}

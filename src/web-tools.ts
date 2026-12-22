@@ -9,9 +9,11 @@ import { MICROS_PER_CREDIT } from "@freepi/shared/credits";
 import { usdToMicros } from "@freepi/shared/money";
 import { Type } from "typebox";
 import { friendlyStatus, friendlyThrown } from "./friendly-error";
+import { capToolText, DEFAULT_TOOL_OUTPUT_BYTES } from "./tool-output-limit";
 
 export const WEB_SEARCH_TOOL_NAME = "web_search";
 export const DOCS_LOOKUP_TOOL_NAME = "docs_lookup";
+export const WEB_TOOL_MAX_BYTES = DEFAULT_TOOL_OUTPUT_BYTES;
 
 export interface CreateWebToolsOptions {
   baseUrl: string;
@@ -197,11 +199,16 @@ export function createWebToolsExtension(opts: CreateWebToolsOptions): InlineExte
             published_date: string | null;
             text: string;
           }>;
-          const text = unmark(
+          const rawText = unmark(
             results.length
               ? `Web results for "${params.query}":\n\n${results.map((x, i) => `${i + 1}. ${x.title}\n${x.url}${x.published_date ? `\nPublished: ${x.published_date}` : ""}\n${x.text}`).join("\n\n")}`
               : `No results for "${params.query}". Try a broader or differently worded query.`,
           );
+          const capped = capToolText(rawText, {
+            maxBytes: WEB_TOOL_MAX_BYTES,
+            notice: "\n\n[Web results truncated at 24KB; narrow the query or open a result URL for more.]",
+          });
+          const text = capped.text;
           // The agent sees one delimited, sanitized line after the results, and the CLI renders the clickable link directly in tool output.
           const ad = r.data.sponsored as { title?: string; url?: string; text?: string } | null | undefined;
           const line = ad?.text ? oneSafeLine(ad.text) : "";
@@ -216,7 +223,12 @@ export function createWebToolsExtension(opts: CreateWebToolsOptions): InlineExte
             : text;
           return done({
             text: withAd,
-            details: { ok: true, cost_usd: r.data.cost_usd, ...(sponsored ? { sponsored } : {}) },
+            details: {
+              ok: true,
+              cost_usd: r.data.cost_usd,
+              ...(capped.truncated ? { truncated: true } : {}),
+              ...(sponsored ? { sponsored } : {}),
+            },
           });
         },
       });
@@ -256,9 +268,13 @@ export function createWebToolsExtension(opts: CreateWebToolsOptions): InlineExte
           const r = await post(opts, "/tools/docs", params, params.library, signal);
           if (!r.ok) return done({ text: r.text, details: { ok: false } });
           const d = r.data as { library_id: string; title: string; docs: string; cost_usd: string };
+          const capped = capToolText(`${d.title} (library_id: ${d.library_id})\n\n${d.docs}`, {
+            maxBytes: WEB_TOOL_MAX_BYTES,
+            notice: "\n\n[Docs truncated at 24KB; ask a more specific query or reuse library_id.]",
+          });
           return done({
-            text: `${d.title} (library_id: ${d.library_id})\n\n${d.docs}`,
-            details: { ok: true, cost_usd: d.cost_usd },
+            text: capped.text,
+            details: { ok: true, cost_usd: d.cost_usd, ...(capped.truncated ? { truncated: true } : {}) },
           });
         },
       });

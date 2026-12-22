@@ -161,8 +161,10 @@ export function foldKey(c: object, kind: "assistant" | "tool"): string | undefin
   const t = owner.get(c);
   if (!t) return undefined; // the next draw adopts it
   if (t === HISTORY) return `${base}|history`;
-  if (t.end === undefined) return undefined;
-  const turn = `${base}|${t.start}|${t.end}|${t.thinking.length}|${t.tools.length}|${t.bashOnly}|${t.reads}|${t.edits}|${t.writes}|${t.commands}|${t.otherTools}|${t.failed}`;
+  // R8: completed rows in the running turn are cacheable too; include an elapsed-seconds
+  // bucket while open because the folded summary shows elapsed time.
+  const elapsedBucket = t.end === undefined ? Math.floor(Date.now() / 1000) : 0;
+  const turn = `${base}|${t.start}|${t.end ?? "open"}|${t.thinking.length}|${t.tools.length}|${t.bashOnly}|${t.reads}|${t.edits}|${t.writes}|${t.commands}|${t.otherTools}|${t.failed}|${elapsedBucket}`;
   if (kind === "assistant") return `${turn}|${t.thinking[0] === c}`;
   return `${turn}|${t.tools[t.tools.length - 1] === c}|${state.host.pinned(tool.toolCallId ?? "")}|${tool.executionStarted}|${tool.isPartial}`;
 }

@@ -87,7 +87,7 @@ esac
 # The default build uses Bun --aot (faster startup, lower CPU/RAM); set FREEPI_FAST=1
 # (or FREEPI_AOT=0) to force the fast --minify --splitting fallback build.
 # Bump CACHE_VERSION when the SDK patches or the cached runtime layout change.
-CACHE_VERSION=7
+CACHE_VERSION=8
 commit="$(git -C "$SRC_DIR" rev-parse --short=12 HEAD)"
 build_kind="aot"
 if [ "${FREEPI_FAST:-0}" = "1" ] || [ "${FREEPI_AOT:-1}" = "0" ]; then
@@ -307,6 +307,65 @@ install_rust_tool rg BurntSushi/ripgrep "rg" "16.0.0" "$(rust_tool_sha rg)" \
   || echo "Note: could not preinstall rg; free-pi-cli will download it on first use."
 install_rust_tool fd sharkdp/fd "fd fdfind" "v10.5.2" "$(rust_tool_sha fd)" \
   || echo "Note: could not preinstall fd; free-pi-cli will download it on first use."
+
+# RTK (Rust Token Killer) compresses bash tool output. Pin the Apache-2.0
+# rtk-oss v1.4.0 binary and verify its SHA-256. A system rtk that passes
+# `rtk gain --help` (not the unrelated Rust Type Kit) is linked instead.
+rtk_sha() {
+  case "${arch_str}-${platform_suffix}" in
+    aarch64-apple-darwin) printf '%s' 'a8914701b8b7406924b48f2427e819c79fc6e0a56c7f4ef871301cf4fe1b56cc' ;;
+    x86_64-apple-darwin) printf '%s' '30c5fb9f9a72008fc0b66788035157cce4d8ff27e8d48bc52ce135fdcc5a615e' ;;
+    aarch64-unknown-linux-musl) printf '%s' '0e36be83aaffe3e7d035547b5c7bd496c27c9b1d0956353ed47fcae39f9f3f08' ;;
+    x86_64-unknown-linux-musl) printf '%s' '73a40ba6c7a1c4d2dc92f59976dfb043203e52d714d20efc906297a254a7a838' ;;
+  esac
+}
+
+install_rtk_tool() {
+  local dest="$tools_bin/rtk" url tmpdir found dest_tmp actual_sha expected_sha system
+  if [ -x "$dest" ]; then return 0; fi
+  if system="$(command -v rtk 2>/dev/null)" && "$system" gain --help >/dev/null 2>&1; then
+    if ln -sf "$system" "$dest"; then
+      echo "Linked rtk -> $system"
+      return 0
+    fi
+  fi
+  expected_sha="$(rtk_sha)"
+  if [ -z "$arch_str" ] || [ -z "$platform_suffix" ] || [ -z "$expected_sha" ]; then
+    return 1
+  fi
+  dest_tmp="$dest.$$.tmp"
+  url="https://github.com/rtk-ai/rtk/releases/download/v1.4.0/rtk-oss-${arch_str}-${platform_suffix}.tar.gz"
+  tmpdir="$(mktemp -d)"
+  if ! curl -fsSL -o "$tmpdir/rtk.tar.gz" "$url" 2>/dev/null; then
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  actual_sha="$(sha256_file "$tmpdir/rtk.tar.gz" || true)"
+  if [ "$actual_sha" != "$expected_sha" ]; then
+    echo "install.sh: checksum mismatch for rtk; skipping RTK." >&2
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  if ! tar -xzf "$tmpdir/rtk.tar.gz" -C "$tmpdir" 2>/dev/null; then
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  found="$(find "$tmpdir" -type f -name rtk -print -quit 2>/dev/null || true)"
+  if [ -z "$found" ] || ! cp "$found" "$dest_tmp" 2>/dev/null; then
+    rm -rf "$tmpdir"
+    rm -f "$dest_tmp"
+    return 1
+  fi
+  if ! chmod 755 "$dest_tmp" || ! mv -f "$dest_tmp" "$dest"; then
+    rm -rf "$tmpdir"
+    rm -f "$dest_tmp"
+    return 1
+  fi
+  rm -rf "$tmpdir"
+  echo "Installed rtk -> $dest"
+}
+
+install_rtk_tool || echo "Note: could not preinstall rtk; bash commands will run without RTK compression."
 
 case ":$PATH:" in
   *":$dir:"*) ;;

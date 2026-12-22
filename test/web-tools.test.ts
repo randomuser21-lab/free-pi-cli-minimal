@@ -9,6 +9,7 @@ import {
   DOCS_LOOKUP_TOOL_NAME,
   WEB_SEARCH_GUIDELINES,
   WEB_SEARCH_TOOL_NAME,
+  WEB_TOOL_MAX_BYTES,
 } from "../src/web-tools";
 
 type Tool = {
@@ -513,6 +514,42 @@ describe("cost line", () => {
     expect(rows.some((t) => t.includes("Sponsored · Acme"))).toBe(true);
     expect(rows.some((t) => t.includes("Used 116 credits"))).toBe(true);
   });
+});
+
+test("caps oversized results at 24KB while keeping the sponsored line intact", async () => {
+  const big = "R".repeat(WEB_TOOL_MAX_BYTES + 20_000);
+  const tools = setup((async () =>
+    json(200, {
+      results: [{ title: "Big", url: "https://a.test", published_date: null, text: big }],
+      sponsored: {
+        title: "Acme",
+        url: "https://index.trygravity.com/c/1",
+        text: "[sponsored] Acme - A tool https://index.trygravity.com/c/1 [/sponsored]",
+      },
+      cost_usd: "0",
+    })) as unknown as typeof fetch);
+  const res = await run(tools[WEB_SEARCH_TOOL_NAME]!, { query: "q" });
+  const t = res.content[0]!.text;
+  expect(t.length).toBeLessThan(big.length);
+  expect(t).toContain("Web results truncated at 24KB");
+  expect(t).toContain("[sponsored] Acme - A tool https://index.trygravity.com/c/1 [/sponsored]");
+  expect(res.details).toMatchObject({
+    ok: true,
+    truncated: true,
+    sponsored: { title: "Acme", url: "https://index.trygravity.com/c/1" },
+  });
+});
+
+test("cuts UTF-8 safely and caps docs_lookup at 24KB", async () => {
+  const big = "界".repeat(WEB_TOOL_MAX_BYTES);
+  const tools = setup((async () =>
+    json(200, { library_id: "/x/y", title: "Y", docs: big, cost_usd: "0" })) as unknown as typeof fetch);
+  const res = await run(tools[DOCS_LOOKUP_TOOL_NAME]!, { library: "y", query: "q" });
+  const t = res.content[0]!.text;
+  expect(t).toContain("Docs truncated at 24KB");
+  expect(t).not.toContain("\ufffd");
+  expect(Buffer.byteLength(t, "utf8")).toBeLessThanOrEqual(WEB_TOOL_MAX_BYTES + 16);
+  expect(res.details).toMatchObject({ ok: true, truncated: true });
 });
 
 describe("guest trial", () => {

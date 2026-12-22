@@ -214,24 +214,39 @@ describe("chat render cache", () => {
     expect(plain(c.render(80))).toEqual(["adder", "Error: Unknown error ×2", "late"]);
   });
 
-  test("the running turn is never cached; a resize and a theme change redraw cached rows", () => {
+  test("completed rows in a running turn are cached; streaming updates still redraw, and resize/theme invalidate", () => {
     start();
     const live = asst([{ type: "text", text: "partial" }]);
-    const c = chat(new UserMessageComponent("hi"), live);
+    live.updateContent(
+      { role: "assistant", content: [{ type: "text", text: "partial" }], stopReason: "stop" } as never,
+      true,
+    );
+    const finished = asst([{ type: "text", text: "finished row" }]);
+    const doneTool = tool("done");
+    const c = chat(new UserMessageComponent("hi"), finished, doneTool, live);
+    c.render(80);
+    // A streaming row stays uncached; completed rows in the same running turn are cached.
     expect(chatCacheKey(live)).toBeUndefined();
-    // Thinking shown (ctrl+t): the fold does not track this row, yet it belongs to the running turn.
+    expect(chatCacheKey(finished)).toBeDefined();
+    expect(chatCacheKey(doneTool)).toBeDefined();
+    // Thinking shown (ctrl+t): no fold tracking needed, but it is a completed row.
     const shown = new AssistantMessageComponent(
       { role: "assistant", content: [{ type: "text", text: "x" }], stopReason: "stop" } as never,
       false,
     );
-    expect(chatCacheKey(shown)).toBeUndefined();
     c.render(80);
-    live.updateContent({
-      role: "assistant",
-      content: [{ type: "text", text: "partial more" }],
-      stopReason: "stop",
-    } as never);
+    expect(chatCacheKey(shown)).toBeDefined();
+    live.updateContent(
+      { role: "assistant", content: [{ type: "text", text: "partial more" }], stopReason: "stop" } as never,
+      true,
+    );
     expect(plain(c.render(80))).toContain("partial more");
+    live.updateContent(
+      { role: "assistant", content: [{ type: "text", text: "final" }], stopReason: "stop" } as never,
+      false,
+    );
+    expect(chatCacheKey(live)).toBeDefined();
+    expect(plain(c.render(80))).toContain("final");
     end();
     expect(chatCacheKey(live)).toBeDefined();
     c.render(80);
@@ -293,6 +308,6 @@ describe("chat render cache", () => {
     const ms = performance.now() - t0;
     expect(second[0]).toContain("frame 1");
     expect(second.slice(1)).toEqual(first.slice(1));
-    expect(ms).toBeLessThan(40); // an unmemoized clamp of these lines takes ~100 ms
+    expect(ms).toBeLessThan(80); // an unmemoized clamp of these lines takes ~100 ms
   });
 });

@@ -80,7 +80,9 @@ import {
   adOptOutHeaders,
   buildProviderConfig,
   type CatalogModel,
+  compactionReserveTokens,
   completionsBaseUrl,
+  contextWindowFor,
   DEFENSE_PROVIDER_NAME,
   HTTP_IDLE_TIMEOUT_MS,
   MODEL_ID,
@@ -99,6 +101,7 @@ import {
 } from "./refill-card";
 import { patchResumeLine } from "./resume-line";
 import { installRetryErrorCollapse, installRetryFailedLine } from "./retry-failed-line";
+import { createRtkRewriteExtension } from "./rtk";
 import { installSafeUrlOpen } from "./safe-url-open";
 import { createSavedCreditsGuard, fetchSavedCreditBalances, type SavedCreditsGuard } from "./saved-credits";
 import { createSessionAuth, type SessionAuth } from "./session-auth";
@@ -397,6 +400,12 @@ export function buildSettingsManager(
     }
     onUnavailableSavedModel?.(saved, fallbackModelId);
   }
+  const compactionOverrides: Record<string, { reserveTokens: number }> = {};
+  for (const model of [...models, ...defense]) {
+    const reserveTokens = compactionReserveTokens(contextWindowFor(model.id));
+    compactionOverrides[`${PROVIDER_NAME}/${model.id}`] = { reserveTokens };
+    compactionOverrides[`${DEFENSE_PROVIDER_NAME}/${model.id}`] = { reserveTokens };
+  }
   const settings = {
     defaultProvider: start?.provider ?? PROVIDER_NAME,
     // The picker starts on the saved default, else the first available catalog model (the server lists the
@@ -413,6 +422,14 @@ export function buildSettingsManager(
     ...(raw?.modelThinkingLevels ? { modelThinkingLevels: raw.modelThinkingLevels } : {}),
     // Collapse thinking blocks to one line; ctrl+t shows them (label set in the header extension).
     hideThinkingBlock: true,
+    // Compact earlier than pi's threshold: requests stay near ~250k tokens for
+    // large-window models instead of growing past 800k tokens.
+    compaction: {
+      enabled: true,
+      reserveTokens: 16_384,
+      keepRecentTokens: 20_000,
+      modelOverrides: compactionOverrides,
+    },
     // Fullscreen (alternate screen) so pi captures the mouse: a plain click on an ad's OSC 8 link
     // opens it. Copy-on-select stays at pi's default (on) so selecting text still copies it.
     tuiMode: "fullscreen",
@@ -754,6 +771,7 @@ export function buildRuntimeOptions(
     createCompactFallbackExtension({ freeModels: () => compactFreeModels(opts), limitTracker }),
     headerExtension,
     toolAliasesExtension,
+    createRtkRewriteExtension(),
     mcpExtension,
     codemodeExtension,
     toolSearchExtension,

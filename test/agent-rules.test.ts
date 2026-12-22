@@ -34,6 +34,7 @@ describe("always-on agent rules", () => {
       "Ask before", // 5 irreversible
       "next step", // 7 suggestion
       "Stay on the task the user asked for", // 8 stay on the task
+      "do not depend on each other", // 8b parallel independent tool calls
       "Read a file before changing it", // 9 look before editing
       "inspect the workspace before editing", // 9b inspect workspace
       "inside the project", // 10 new files stay in the project

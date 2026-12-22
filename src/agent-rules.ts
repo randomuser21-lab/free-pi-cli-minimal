@@ -6,6 +6,8 @@ export const AGENT_RULES = `## Working rules
 - When you say you will run, check, or change something, make that tool call in the same
   turn. Never end a turn with only a plan or a script printed as text.
 - Stay on the task the user asked for; ask before changing the goal or building something else.
+- When several reads, searches or checks do not depend on each other, issue them as
+  separate tool calls in the same turn.
 - If the same error appears twice, stop retrying variants. Read the relevant source, docs
   or full error output, or try a different approach. Do not re-read a file you already read
   unless it has changed. If earlier context is missing, re-read project files; never guess.

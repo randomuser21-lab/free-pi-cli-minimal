@@ -12,6 +12,8 @@ import { setStreamingDeferredRender } from "./stream-perf";
 const LOADER_PATCHED = Symbol.for("free-pi.loader-perf");
 const TUI_PATCHED = Symbol.for("free-pi.tui-perf");
 const MESSAGE_UPDATE_COALESCE_MS = 80;
+/** Slower working spinner: ~2 points less CPU while waiting for the model (R7). */
+export const WORKING_SPINNER_INTERVAL_MS = 240;
 
 let statusOnlyDepth = 0;
 let tailDepth = 0;
@@ -120,6 +122,7 @@ interface ModePerfShape {
   handleEvent?: (event: { type?: string }) => Promise<unknown> | unknown;
   session?: { isStreaming?: boolean; isCompacting?: boolean };
   activeStatusIndicator?: { kind?: string };
+  setWorkingIndicator?: (options?: { intervalMs?: number; [key: string]: unknown }) => unknown;
   clearStatusIndicator?: (kind?: string) => void;
   ui?: { requestRender?: () => void; terminal?: { clearProgressInterval?: () => boolean } };
 }
@@ -133,6 +136,18 @@ export function installTuiPerfGuards(mode: object, collapse?: RetryCollapseHandl
   patchTuiBasePrototypes();
 
   const m = mode as ModePerfShape;
+  // R7: default the working spinner animation to 240 ms instead of 80 ms; SDK resets
+  // the indicator with setWorkingIndicator() on session changes, so wrap the method.
+  if (typeof m.setWorkingIndicator === "function") {
+    const originalSetIndicator = m.setWorkingIndicator;
+    const slowed = (options?: { intervalMs?: number; [key: string]: unknown }) =>
+      originalSetIndicator.call(mode, {
+        ...(options ?? {}),
+        intervalMs: options?.intervalMs ?? WORKING_SPINNER_INTERVAL_MS,
+      });
+    m.setWorkingIndicator = slowed;
+    slowed();
+  }
   const markDirty = (tailOnly?: boolean) => collapse?.markDirty(tailOnly);
   if (collapse && m.renderer) {
     registerDirtyListener(m.renderer, markDirty);

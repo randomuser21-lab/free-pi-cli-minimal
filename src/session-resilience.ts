@@ -426,6 +426,12 @@ function releaseCompactedHistory(sm: {
   );
   if (oldEntries.length === 0) return;
   const file = sm.sessionFile;
+  const loadState = (
+    sm.fileEntries as unknown as Record<
+      symbol,
+      { offsets?: Map<string, { offset: number; length: number }> } | undefined
+    >
+  )[Symbol.for("free-pi.lazy-load-state")];
   let state = lazyFileStates.get(sm);
   if (!state || state.file !== file) {
     let fd: number;
@@ -434,7 +440,11 @@ function releaseCompactedHistory(sm: {
     } catch {
       return;
     }
-    state = { file, fd, offsets: new Map() };
+    const offsets = new Map<string, { offset: number; length: number }>();
+    if (loadState?.offsets instanceof Map) {
+      for (const [id, pos] of loadState.offsets) offsets.set(id, pos);
+    }
+    state = { file, fd, offsets };
     lazyFileStates.set(sm, state);
   }
   const missing = oldEntries.some((entry) => !state!.offsets.has(entry.id!));

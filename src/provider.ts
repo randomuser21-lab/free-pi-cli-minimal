@@ -63,6 +63,18 @@ export const contextWindowFor = (modelId: string): number => {
   );
 };
 export const MODEL_ID = "deepseek/deepseek-v4-flash";
+/**
+ * Compact earlier than pi's default (window - 16k tokens): keep requests around
+ * 250k tokens for big-window models, and at most half of smaller windows. This
+ * trims request size/cost while leaving enough room to preserve recent work.
+ */
+export const COMPACTION_TARGET_TOKENS = 250_000;
+export function compactionTargetTokens(contextWindow: number): number {
+  return Math.max(32_768, Math.min(COMPACTION_TARGET_TOKENS, Math.floor(contextWindow * 0.5)));
+}
+export function compactionReserveTokens(contextWindow: number): number {
+  return Math.max(16_384, contextWindow - compactionTargetTokens(contextWindow));
+}
 /** Savant 1.4, the long-context model (4M-token window). */
 export const LONG_CONTEXT_MODEL_ID = "savant-1.4";
 /**

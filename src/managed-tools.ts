@@ -22,7 +22,9 @@ import { getFreePiAgentDir } from "./paths";
 export const MANAGED_TOOLS = [
   { name: "fd", candidates: ["fd", "fdfind"] },
   { name: "rg", candidates: ["rg"] },
+  { name: "rtk", candidates: ["rtk"] },
 ] as const;
+export type ManagedToolName = (typeof MANAGED_TOOLS)[number]["name"];
 
 export interface ManagedToolsOptions {
   envPath?: string;
@@ -63,7 +65,7 @@ export function findExecutableOnPath(
 
 /** Resolve the managed binary (agent bin first, then system PATH) without spawning anything. */
 export function resolveManagedToolPath(
-  name: "fd" | "rg",
+  name: ManagedToolName,
   opts: { agentDir?: string; envPath?: string; platform?: NodeJS.Platform } = {},
 ): string | undefined {
   const platform = opts.platform ?? process.platform;

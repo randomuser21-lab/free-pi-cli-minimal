@@ -9,7 +9,7 @@ import { installBottomPin } from "../src/footer-align";
 import { installRetryErrorCollapse } from "../src/retry-failed-line";
 import { installThinkingFold } from "../src/thinking-fold";
 import { registerToolView } from "../src/tool-view";
-import { installTuiPerfGuards, isStatusOnlyRenderActive } from "../src/tui-perf";
+import { installTuiPerfGuards, isStatusOnlyRenderActive, WORKING_SPINNER_INTERVAL_MS } from "../src/tui-perf";
 import { installTestTheme } from "./test-theme";
 
 installTestTheme();
@@ -188,6 +188,22 @@ describe("TUI idle CPU and spinner dirty-rect isolation (#1932, #2283)", () => {
       globalThis.setInterval = origSetInterval;
       globalThis.clearInterval = origClearInterval;
     }
+  });
+
+  test("R7: working spinner defaults to 240 ms even after SDK resets the indicator", () => {
+    const calls: Array<{ intervalMs?: number } | undefined> = [];
+    const mode = {
+      setWorkingIndicator: (options?: { intervalMs?: number }) => {
+        calls.push(options);
+      },
+    };
+    installTuiPerfGuards(mode as never);
+    expect(WORKING_SPINNER_INTERVAL_MS).toBe(240);
+    expect(calls.at(-1)).toEqual({ intervalMs: 240 });
+    mode.setWorkingIndicator();
+    expect(calls.at(-1)).toEqual({ intervalMs: 240 });
+    mode.setWorkingIndicator({ intervalMs: 100 });
+    expect(calls.at(-1)).toEqual({ intervalMs: 100 });
   });
 
   test("installBottomPin stashes dock containers so short transcripts render them once per frame", async () => {

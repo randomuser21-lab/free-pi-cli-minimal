@@ -127,3 +127,16 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   content once per call instead of once per replacement, and applies temp-file
   backpressure to bash stdout/stderr while suspending the post-exit stdio grace
   timer so the tail is not lost. `CACHE_VERSION` was bumped for these patches.
+- Prompt/tool efficiency: working rules now ask for independent reads/searches/checks to be
+  issued as parallel tool calls in the same turn, and `find_skill` guidance puts the lookup in
+  the same turn as initial reads. Tool outputs default to a 24 KB cap (SDK default plus
+  `web_search`/`docs_lookup`, preserving the sponsored line); grep and bash also benefit from
+  RTK (Rust Token Killer, pinned `rtk-oss` v1.4.0): bash commands are rewritten through
+  `rtk rewrite` fail-open, with the binary preinstalled/linked in the managed tool bin;
+  `RTK_DISABLED=1` or `FREEPI_RTK=0` opt out.
+- Context/TUI/session follow-ups: compaction now targets ~250k tokens for large-window models
+  (proportional for smaller windows, via per-model `reserveTokens` overrides) instead of
+  compaction near >800k tokens. The working spinner defaults to 240 ms; completed chat rows
+  are cached during the running turn while streaming rows still redraw. Session loading
+  (M2b) creates lazy stubs for pre-compaction message content/details and hydrates on demand,
+  sharing line offsets with the compacted-history release path. `CACHE_VERSION` is now 8.

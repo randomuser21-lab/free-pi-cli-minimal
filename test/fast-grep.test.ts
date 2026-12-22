@@ -130,10 +130,10 @@ describe("fast grep execution", () => {
       const big = (await fastGrepExecute(cwd, { pattern: "big" }, undefined, { cwd }, async () => ({
         fallback: true,
       }))) as { content: Array<{ text: string }>; details?: { truncation?: Record<string, unknown> } };
-      expect(big.content[0]!.text).toContain("50.0KB limit reached");
+      expect(big.content[0]!.text).toContain("24.0KB limit reached");
       const truncation = big.details?.truncation;
       expect(truncation?.truncated).toBe(true);
-      expect(truncation?.totalBytes).toBeGreaterThan(50 * 1024);
+      expect(truncation?.totalBytes).toBeGreaterThan(24 * 1024);
       expect(truncation).not.toHaveProperty("content");
     });
   });

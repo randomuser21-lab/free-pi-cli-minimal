@@ -170,4 +170,64 @@ describe("M1 lazy compacted history", () => {
     expect(reopened.getEntries().length).toBe(sm.getEntries().length);
     expect(JSON.stringify(reopened.getEntries())).toContain("old user content");
   });
+
+  test("M2b: open loads pre-compaction messages as lazy stubs and hydrates whatever is read", () => {
+    const cwd = tempDir("freepi-lazy-cwd-");
+    const sessionDir = join(tempDir("freepi-lazy-root-"), "sessions");
+    const sm = SessionManager.create(cwd, sessionDir);
+    const file = sm.getSessionFile()!;
+    const oldUserId = sm.appendMessage({
+      role: "user",
+      content: [{ type: "text", text: `old prompt \u2026 ${"x".repeat(5000)}` }],
+      timestamp: 1,
+    } as never);
+    const oldToolId = sm.appendMessage({
+      role: "toolResult",
+      toolCallId: "tc-old",
+      content: [{ type: "text", text: "old result".repeat(1000) }],
+      details: { nested: { value: "d".repeat(4000) } },
+      timestamp: 2,
+    } as never);
+    const keptId = sm.appendMessage({ role: "user", content: "kept lazy message", timestamp: 3 } as never);
+    sm.appendCompaction("summary", keptId, 1234, undefined, false);
+    const afterId = sm.appendMessage({ role: "user", content: "after compaction", timestamp: 4 } as never);
+
+    const opened = SessionManager.open(file, sessionDir);
+    const entries = opened.getEntries() as Array<{
+      id: string;
+      type: string;
+      message?: Record<string, unknown> & { content?: unknown; details?: Record<string, unknown> };
+    }>;
+    const byId = new Map(entries.map((e) => [e.id, e]));
+    const oldUser = byId.get(oldUserId)!;
+    const oldTool = byId.get(oldToolId)!;
+    const kept = byId.get(keptId)!;
+    const after = byId.get(afterId)!;
+    expect(typeof Object.getOwnPropertyDescriptor(oldUser.message!, "content")?.get).toBe("function");
+    expect(typeof Object.getOwnPropertyDescriptor(oldTool.message!, "content")?.get).toBe("function");
+    expect(typeof Object.getOwnPropertyDescriptor(oldTool.message!, "details")?.get).toBe("function");
+    // Pre-compaction kept messages are also lazy until read, then cache their value.
+    expect(typeof Object.getOwnPropertyDescriptor(kept.message!, "content")?.get).toBe("function");
+    expect(kept.message!.content).toBe("kept lazy message");
+    expect(kept.message!.content).toBe("kept lazy message");
+    // Entries appended after the last compaction are parsed normally.
+    expect(Object.getOwnPropertyDescriptor(after.message!, "content")?.get).toBeUndefined();
+    expect(after.message!.content).toBe("after compaction");
+
+    expect((oldUser.message!.content as Array<{ text: string }>)[0]!.text).toContain("old prompt");
+    expect(oldTool.message!.details?.nested).toEqual({ value: "d".repeat(4000) });
+
+    const projection = opened.buildSessionProjection();
+    expect(JSON.stringify(projection.messages)).toContain("summary");
+    expect(JSON.stringify(projection.messages)).toContain("kept lazy message");
+    expect(JSON.stringify(projection.messages)).not.toContain("old prompt");
+
+    // Branching back to a lazy old entry materializes its content on demand.
+    opened.branch(oldUserId);
+    expect(JSON.stringify(opened.buildSessionProjection().messages)).toContain("old prompt");
+    // A fork/rewrite path serializes lazy entries correctly.
+    const roundTrip = JSON.stringify(opened.getEntries());
+    expect(roundTrip).toContain("old result");
+    expect(roundTrip).toContain("d".repeat(4000));
+  });
 });

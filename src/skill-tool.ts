@@ -591,7 +591,7 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
           "Find task guidance from Freepi. Provide one short query, an exact id, or a returned resource handle.",
         promptSnippet: "Look up specialized guidance for this task",
         promptGuidelines: [
-          "Before specialized work, call find_skill with the task and technology. For distinct workflows, search for each separately. Reuse guidance already loaded. Skip trivial tasks and continue normally on a miss.",
+          "Before specialized work, call find_skill with the task and technology together with any independent initial reads or searches in the same turn. For distinct workflows, search for each separately. Reuse guidance already loaded. Skip trivial tasks and continue normally on a miss.",
         ],
         async execute(toolCallId, args, signal, _update, ctx) {
           const scope = generation;

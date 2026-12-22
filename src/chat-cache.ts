@@ -11,13 +11,11 @@ import {
   UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
 import { Box, Container, Markdown, MouseRegion, Spacer, Text } from "@earendil-works/pi-tui";
-import { foldKey, openTurn } from "./thinking-fold";
+import { foldKey } from "./thinking-fold";
 import { type ToolRow, ToolRows } from "./tool-view";
 
 // pi keeps the theme on globalThis and swaps the instance on every change (theme.js setGlobalTheme).
 const THEME = Symbol.for("@earendil-works/pi-coding-agent:theme");
-// A child first drawn while a turn runs stays uncached until that turn ends: it may still be streaming.
-const bornIn = new WeakMap<object, object | null>();
 
 type Node = Record<string, unknown>;
 
@@ -81,6 +79,8 @@ function walk(n: unknown, out: unknown[]): boolean {
     case UserMessageComponent: // Container.render plus fixed OSC marks (and footer-align's trim, a pure function of the lines)
       return kids(o, out);
     case AssistantMessageComponent: {
+      // An assistant row that is still streaming changes on every delta; completed rows stay cacheable.
+      if (o.isStreaming === true) return false;
       const fold = foldKey(o, "assistant");
       if (fold === undefined) return false;
       out.push(fold, o.hasToolCalls, o.hideThinkingBlock);
@@ -109,13 +109,6 @@ function kids(o: Node, out: unknown[]): boolean {
 
 /** The cache key of a top-level chat child, or undefined when it must be drawn every frame. */
 export function chatCacheKey(child: object): unknown[] | undefined {
-  const ctor = child.constructor;
-  // Static structural rows (spacers, user prompts, dividers) never stream or depend on thinking-fold state.
-  if (ctor !== Spacer && ctor !== UserMessageComponent && ctor !== DynamicBorder) {
-    if (!bornIn.has(child)) bornIn.set(child, openTurn() ?? null);
-    const turn = bornIn.get(child) as { end?: number } | null;
-    if (turn && turn.end === undefined) return undefined;
-  }
   const out: unknown[] = [(globalThis as Record<symbol, unknown>)[THEME]];
   return walk(child, out) ? out : undefined;
 }
