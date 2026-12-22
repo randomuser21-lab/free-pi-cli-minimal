@@ -5,7 +5,7 @@ import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-
 import type { MeResponse } from "@freepi/shared/api";
 import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT, AD_TOKEN_HEADER } from "@freepi/shared/constants";
 import type { AdsDeps, AdTrigger } from "./api";
-import { BYO_INPUT_ENTRY, byoInputData, latestPairIsPrivate } from "./api";
+import { BYO_INPUT_ENTRY, byoInputData, fetchMe, latestPairIsPrivate } from "./api";
 import { createBannerRenderer } from "./banner";
 import { isByoModel, isFreePiRequest } from "./byo";
 import { loadConfig } from "./config";
@@ -120,6 +120,21 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
     name: "free-pi-ads",
     factory(pi: ExtensionAPI) {
       let stopped = false;
+      let meterGeneration = 0;
+      let meterTail: Promise<void> = Promise.resolve();
+      const refreshMeter = (ctx: ExtensionContext, generation = meterGeneration): Promise<void> => {
+        if (stopped || generation !== meterGeneration) return Promise.resolve();
+        // Start the request now, but never hold the turn; render in request order when it lands.
+        const fetched = fetchMe(deps);
+        const run = meterTail
+          .then(async () => {
+            const me = await fetched;
+            if (!stopped && generation === meterGeneration) await renderMeter(deps, ctx, { prefetched: { me } });
+          })
+          .catch(() => {});
+        meterTail = run;
+        return run;
+      };
       const screen: AdScreen = {};
       const banner = createBannerRenderer({ onBannerAd: opts.onBannerAd, isActive: () => !stopped, screen });
       const inline = createInlineRenderer(screen);
@@ -188,6 +203,9 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
 
       pi.on("session_start", async (_event, ctx) => {
         stopped = false;
+        meterGeneration += 1;
+        meterTail = Promise.resolve();
+        const generation = meterGeneration;
         explained = false;
         inline.reset(ctx);
         startTurn();
@@ -195,8 +213,24 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
         launchAt = Date.now();
         launchToken = await Promise.resolve(deps.getToken()).catch(() => undefined);
 
-        opts.registerMeterRefresh?.(() => renderMeter(deps, ctx));
-        await Promise.all([renderBanner(ctx, "launch", true), renderMeter(deps, ctx, { me: opts.initialMe?.() })]);
+        opts.registerMeterRefresh?.(() => refreshMeter(ctx, generation));
+        let initialMe: MeResponse | undefined;
+        try {
+          initialMe = opts.initialMe?.();
+        } catch {
+          // a broken startup snapshot falls back to /me
+        }
+        if (initialMe) {
+          meterTail = meterTail
+            .then(async () => {
+              if (!stopped && generation === meterGeneration) await renderMeter(deps, ctx, { me: initialMe });
+            })
+            .catch(() => {});
+        } else {
+          void refreshMeter(ctx, generation);
+        }
+        // Not awaited: launch network (Gravity can take seconds) must not delay the TUI or MCP setup.
+        void renderBanner(ctx, "launch", true).catch(() => {});
       });
 
       // A run started by a user message (not a tool-result continuation, which is the same run).
@@ -265,14 +299,15 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
       // and only if nothing free-pi ran in it.
       pi.on("agent_settled", () => settleRun());
 
-      pi.on("turn_end", async (_event, ctx) => {
-        // Not awaited: a slow /ads/next (Gravity can take seconds) must not hold up the agent's next step.
-        if (REFRESH_ON_TURN_END) void renderBanner(ctx, "turn_end");
-        await renderMeter(deps, ctx);
+      pi.on("turn_end", (_event, ctx) => {
+        // Not awaited: a slow /ads/next or /me must not hold up the agent's next step.
+        if (REFRESH_ON_TURN_END) void renderBanner(ctx, "turn_end").catch(() => {});
+        void refreshMeter(ctx);
       });
 
       pi.on("session_shutdown", () => {
         stopped = true;
+        meterGeneration += 1;
       });
     },
   };

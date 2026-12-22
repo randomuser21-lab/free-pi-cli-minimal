@@ -41,6 +41,10 @@ function copySdkFixture(root: string): void {
     const src = join(gravityDist, name);
     if (existsSync(src)) cpSync(src, join(gravityTarget, name));
   }
+  const piAiEntry = fileURLToPath(import.meta.resolve("@earendil-works/pi-ai"));
+  const piAiTarget = join(root, "node_modules", "@earendil-works", "pi-ai", "dist", "api", "openai-completions.js");
+  mkdirSync(dirname(piAiTarget), { recursive: true });
+  cpSync(join(dirname(piAiEntry), "api", "openai-completions.js"), piAiTarget);
 }
 
 describe("SDK patch script", () => {
@@ -53,11 +57,18 @@ describe("SDK patch script", () => {
     const selector = readFileSync(join(piDist, "modes/interactive/components/settings-selector.js"), "utf8");
     const interactive = readFileSync(join(piDist, "modes/interactive/interactive-mode.js"), "utf8");
     const imageResize = readFileSync(join(piDist, "utils/image-resize.js"), "utf8");
+    const completions = readFileSync(
+      join(root, "node_modules", "@earendil-works", "pi-ai", "dist", "api", "openai-completions.js"),
+      "utf8",
+    );
     expect(theme).not.toContain('const lightPath = path.join(themesDir, "light.json");');
     expect(selector).not.toContain('id: "theme"');
     expect(interactive).not.toContain("void loadAllHighlightLanguages()");
     expect(imageResize).not.toContain('resizeImageInWorker("./src/utils/image-resize-worker.ts"');
     expect(imageResize).toContain("Relative worker path disabled in free-pi-cli build");
+    expect(completions).toContain("parseStreamingJsonThrottle");
+    expect(completions).toContain("delete block.parsedAt;");
+    expect(completions).toContain("delete block.parsedLen;");
     const gravityDir = join(root, "node_modules", "@gravity-ai", "api", "dist");
     if (existsSync(join(gravityDir, "index.mjs"))) {
       expect(readFileSync(join(gravityDir, "index.mjs"), "utf8")).not.toContain('import axios from "axios";');
@@ -86,6 +97,12 @@ describe("SDK patch script", () => {
       ].map((rel) => readFileSync(join(piDist, rel), "utf8")),
     );
     expect(second).toBe(snapshot);
+    expect(
+      readFileSync(
+        join(root, "node_modules", "@earendil-works", "pi-ai", "dist", "api", "openai-completions.js"),
+        "utf8",
+      ),
+    ).toBe(completions);
   });
 
   test("fails when the image-resize worker patch target cannot be found", () => {
@@ -110,7 +127,7 @@ describe("SDK patch script", () => {
     expect(install).toContain("--frozen-lockfile");
     expect(install).toContain("--backend=copyfile");
     expect(install).toContain("scripts/patch-sdk.ts");
-    expect(install).toContain("CACHE_VERSION=3");
+    expect(install).toContain("CACHE_VERSION=4");
   });
 });
 

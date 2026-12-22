@@ -100,6 +100,55 @@ export function patchSdk(srcDir: string): void {
     throw new Error("image-resize worker patch target not found");
   }
   writeIfChanged(imageResizePath, imageResizeBefore, imageResizeAfter);
+
+  // Streaming tool-call arguments: the SDK reparses the whole partial JSON on every delta,
+  // which is quadratic for large write/edit arguments. Throttle intermediate parses to once
+  // per 80 ms and only after 2% growth; finishBlock still parses the final arguments exactly.
+  const openAiCompletionsPath = requireFile(
+    join(modules, "@earendil-works", "pi-ai", "dist", "api", "openai-completions.js"),
+    "openai-completions.js",
+  );
+  const completionsBefore = read(openAiCompletionsPath);
+  const throttleMarker = "parseStreamingJsonThrottle";
+  if (!completionsBefore.includes(throttleMarker)) {
+    const parseBlock =
+      '                                block.partialArgs = (block.partialArgs ?? "") + toolCall.function.arguments;\n' +
+      "                                block.arguments = parseStreamingJson(block.partialArgs);";
+    const throttledBlock =
+      '                                block.partialArgs = (block.partialArgs ?? "") + toolCall.function.arguments;\n' +
+      `                                // ${throttleMarker}: parse during streaming at most every 80 ms and after 2% growth.\n` +
+      "                                {\n" +
+      "                                    const now = performance.now();\n" +
+      "                                    const len = block.partialArgs.length;\n" +
+      "                                    if (now - (block.parsedAt ?? -Infinity) >= 80 && len >= (block.parsedLen ?? 0) * 1.02) {\n" +
+      "                                        block.arguments = parseStreamingJson(block.partialArgs);\n" +
+      "                                        block.parsedAt = now;\n" +
+      "                                        block.parsedLen = len;\n" +
+      "                                    }\n" +
+      "                                }";
+    if (!completionsBefore.includes(parseBlock)) throw new Error("openai-completions streaming parse target not found");
+    let completionsAfter = completionsBefore.replace(parseBlock, throttledBlock);
+    const cleanupBlock =
+      "                    delete block.partialArgs;\n" +
+      "                    delete block.customInput;\n" +
+      "                    delete block.streamIndex;";
+    if (!completionsAfter.includes(cleanupBlock))
+      throw new Error("openai-completions finishBlock cleanup target not found");
+    completionsAfter = completionsAfter.replace(
+      cleanupBlock,
+      `${cleanupBlock}\n                    delete block.parsedAt;\n                    delete block.parsedLen;`,
+    );
+    const catchCleanup =
+      "                delete block.partialArgs;\n" +
+      "                delete block.customInput;\n" +
+      "                delete block.streamIndex;";
+    if (!completionsAfter.includes(catchCleanup)) throw new Error("openai-completions catch cleanup target not found");
+    completionsAfter = completionsAfter.replace(
+      catchCleanup,
+      `${catchCleanup}\n                delete block.parsedAt;\n                delete block.parsedLen;`,
+    );
+    writeIfChanged(openAiCompletionsPath, completionsBefore, completionsAfter);
+  }
 }
 
 if (import.meta.main) {

@@ -159,11 +159,12 @@ export async function fetchSavedCreditBalances(opts: {
   baseUrl: string;
   getToken: () => string | Promise<string>;
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
 }): Promise<SavedCreditBalances | undefined> {
   try {
     const res = await (opts.fetchImpl ?? fetch)(`${opts.baseUrl}/me`, {
       headers: { Authorization: `Bearer ${await opts.getToken()}` },
-      signal: AbortSignal.timeout(3_000),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 3_000),
     });
     if (!res.ok) return undefined;
     const me = (await res.json()) as {

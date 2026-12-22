@@ -83,3 +83,10 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   no longer depend on `PI_PACKAGE_DIR`; the shell-sandbox unit tests use a
   private tmpdir so `bun test --parallel` passes reliably; `npm-shrinkwrap.json`
   mirrors the new dev dependency.
+- Loop latency: the startup/`turn_end` `/me` meter refresh and the launch
+  `/ads/next` ad are fired without blocking the TUI, set up, or `turn_end`; meter
+  responses render in request order and are dropped after shutdown/session
+  changes; the saved-credits and big-turn guards share one `/me` fetch (2 s TTL,
+  invalidated on token change, bounded by timeouts). The SDK patch also throttles
+  intermediate streaming tool-argument JSON parses to 80 ms / 2% growth (final
+  arguments still parse completely); `CACHE_VERSION` is now 4.

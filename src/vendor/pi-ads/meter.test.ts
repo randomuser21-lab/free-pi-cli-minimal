@@ -348,6 +348,43 @@ describe("transient /me failure", () => {
 
 describe("startup /me snapshot (#1912)", () => {
   beforeEach(resetMeterState);
+  test("prefetched results skip both /me and onMe, including an undefined failure", async () => {
+    const statuses: Array<string | undefined> = [];
+    const seenMe: unknown[] = [];
+    const ctx = {
+      ui: {
+        setStatus: (_k: string, v: string | undefined) => statuses.push(v),
+        setWidget: () => {},
+        theme: { fg: (_c: string, t: string) => t, bold: (t: string) => t },
+      },
+    } as unknown as ExtensionContext;
+    let requests = 0;
+    const deps = {
+      baseUrl: "https://api.test",
+      sessionId: "s",
+      getToken: () => "t",
+      onMe: (body: unknown) => seenMe.push(body),
+      fetchImpl: (async () => {
+        requests++;
+        return Response.json({});
+      }) as unknown as typeof fetch,
+    };
+    const me = {
+      remaining_usd_today: 1,
+      remaining_credits_today: 12_400,
+      allowance_credits: 15_000,
+      refill_at: "2099-11-05T00:00:00Z",
+      lane: "standard",
+    } as never;
+    await renderMeter(deps, ctx, { prefetched: { me } });
+    expect(requests).toBe(0);
+    expect(seenMe).toEqual([]);
+    expect(statuses.filter(Boolean).at(-1)).toContain("12,400");
+    await renderMeter(deps, ctx, { prefetched: { me: undefined } });
+    expect(requests).toBe(0);
+    expect(seenMe).toEqual([]);
+  });
+
   test("renders from the given /me body without a request and forwards it to onMe", async () => {
     const statuses: Array<string | undefined> = [];
     const seenMe: unknown[] = [];

@@ -26,7 +26,7 @@ import {
   updateAllowanceCache,
 } from "./allowance-counter";
 import { BG_TOOL_NAMES } from "./bg-shell";
-import { type BigTurnGuard, createBigTurnGuard, fetchPremiumBalance } from "./big-turn";
+import { type BigTurnGuard, createBigTurnGuard } from "./big-turn";
 import { chatCacheKey, sameKey } from "./chat-cache";
 import {
   ASK_USER_TOOL_NAME,
@@ -102,6 +102,7 @@ import { installSafeUrlOpen } from "./safe-url-open";
 import { createSavedCreditsGuard, fetchSavedCreditBalances, type SavedCreditsGuard } from "./saved-credits";
 import { createSessionAuth, type SessionAuth } from "./session-auth";
 import { installSessionResilience } from "./session-resilience";
+import { createSharedMeFetcher, withTimeout } from "./shared-me";
 import { createShellSandbox, type ShellSandbox } from "./shell-sandbox";
 import { createSkillToolExtension, SKILL_TOOL_NAME } from "./skill-tool";
 import { detectStackSkills } from "./stack-skills";
@@ -1186,17 +1187,22 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
   const sessionDir = getSessionDir(cwd, opts.agentDir);
   const auth = opts.sessionAuth ?? createSessionAuth({ jwt: opts.jwt, guest: Boolean(opts.guest) });
   const sm = await createSessionManager(cwd, sessionDir, opts.session);
+  const sharedMe = createSharedMeFetcher({
+    getToken: () => auth.getJwt(),
+    fetch: (token) => fetchSavedCreditBalances({ baseUrl: opts.baseUrl, getToken: () => token, timeoutMs: 5_000 }),
+  });
   const bigTurn = createBigTurnGuard({
     providerName: PROVIDER_NAME,
     models: () => opts.models ?? [],
-    getBalance: () => fetchPremiumBalance({ baseUrl: opts.baseUrl, getToken: () => auth.getJwt() }),
+    getBalance: async () => (await withTimeout(sharedMe(), 5_000))?.premium_credits,
   });
   // Same dependencies as bigTurn, plus the config file's spendBonusCredits mode (cli-config.ts).
   const configPath = getConfigPath();
   const savedCredits = createSavedCreditsGuard({
     providerName: PROVIDER_NAME,
     models: () => opts.models ?? [],
-    getBalances: () => fetchSavedCreditBalances({ baseUrl: opts.baseUrl, getToken: () => auth.getJwt() }),
+    // The saved-credit guard keeps its shorter 3 s balance-read budget.
+    getBalances: () => withTimeout(sharedMe(), 3_000),
     listIsSaved: opts.listIsSaved,
     readMode: () => (readSpendBonusCredits(configPath) ? "auto" : "ask"),
     setAuto: (auto) => writeSpendBonusCredits(configPath, auto),

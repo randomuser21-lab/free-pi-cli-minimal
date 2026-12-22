@@ -93,13 +93,19 @@ export function formatRewardStatus(
   return process.env.NO_COLOR ? text : `${GOLD}${text}${GOLD_OFF}`;
 }
 
-export async function renderMeter(
-  deps: AdsDeps,
-  ctx: ExtensionContext,
-  opts: { now?: number; columns?: number /** An already-fetched /me body; skips the request. */; me?: MeResponse } = {},
-): Promise<void> {
-  const me = opts.me ?? (await fetchMe(deps));
-  if (opts.me && me) {
+export interface RenderMeterOptions {
+  now?: number;
+  columns?: number;
+  /** An already-fetched /me body; skips the request and forwards it to onMe. */
+  me?: MeResponse;
+  /** Result of a fetchMe() the caller already started (including undefined on failure); skips request and onMe. */
+  prefetched?: { me: MeResponse | undefined };
+}
+
+export async function renderMeter(deps: AdsDeps, ctx: ExtensionContext, opts: RenderMeterOptions = {}): Promise<void> {
+  const prefetched = opts.prefetched !== undefined;
+  const me = prefetched ? opts.prefetched!.me : (opts.me ?? (await fetchMe(deps)));
+  if (!prefetched && opts.me && me) {
     try {
       deps.onMe?.(me);
     } catch {

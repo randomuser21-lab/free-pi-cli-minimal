@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { adContextHeader, BYO_INPUT_ENTRY, byoInputData, latestPairIsPrivate, privateMessageIndexes } from "./api";
+import { BANNER_WIDGET_ID } from "./banner";
 import { createAdsExtension, freePiRequestScope, REFRESH_ON_TURN_END } from "./index";
 
 const whenTurnEndRefreshes = REFRESH_ON_TURN_END ? test : test.skip;
@@ -12,6 +13,7 @@ type Handler = (event: unknown, ctx: unknown) => unknown;
 const realSetInterval = globalThis.setInterval;
 const realNow = Date.now;
 let clock = 1_000_000;
+const tick = () => new Promise((r) => setTimeout(r, 5));
 afterEach(() => {
   Date.now = realNow;
 });
@@ -93,12 +95,13 @@ async function setup(bannerGate?: () => Promise<void> | undefined, tools = ["web
   // The main extension listens to no tool event: escalation lives in the gate, registered after every guard (see toolGate).
   const mainToolEvents = ["tool_call", "tool_execution_start"].filter((e) => handlers.has(e));
   ext.toolGate.factory(pi);
+  const flush = () => new Promise((r) => setTimeout(r, 5));
   try {
     await handlers.get("session_start")!({}, ctx);
+    await flush();
   } finally {
     globalThis.setInterval = realSetInterval;
   }
-  const flush = () => new Promise((r) => setTimeout(r, 5));
   /**
    * One completion request's headers, as the provider hook would set them. The CLI's model-runtime wrapper runs the hooks inside
    * freePiRequestScope, true only for a request to free-pi's API. A BYO request can carry any header (models.json), x-client-version
@@ -363,6 +366,7 @@ describe("meter refresh hook", () => {
     globalThis.setInterval = (() => 0) as unknown as typeof setInterval;
     try {
       await handlers.get("session_start")!({}, ctx);
+      await tick();
     } finally {
       globalThis.setInterval = realInterval;
     }
@@ -371,6 +375,171 @@ describe("meter refresh hook", () => {
     token = "github-jwt";
     await refresh!();
     expect(statuses.filter(Boolean).at(-1)).toContain("15,000");
+  });
+});
+
+function meterBody(credits: number) {
+  return {
+    remaining_usd_today: 1,
+    remaining_credits_today: credits,
+    allowance_credits: 15000,
+    refill_at: "2099-01-01T00:00:00Z",
+    lane: "standard",
+  };
+}
+
+describe("meter refresh and launch ad do not block the loop", () => {
+  test("turn_end returns immediately while /me hangs, then renders when it resolves", async () => {
+    const handlers = new Map<string, Handler>();
+    const pi = { on: (e: string, h: Handler) => handlers.set(e, h) } as unknown as ExtensionAPI;
+    const statuses: Array<string | undefined> = [];
+    const ctx = {
+      ui: {
+        setStatus: (_k: string, v: string | undefined) => statuses.push(v),
+        setWidget: () => {},
+        theme: { fg: (_c: string, t: string) => t, bold: (t: string) => t },
+      },
+    } as unknown as ExtensionContext;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let meCalls = 0;
+    const fetchImpl = (async (input: string) => {
+      const url = new URL(input.toString());
+      if (url.pathname === "/me") {
+        meCalls++;
+        await gate;
+        return Response.json(meterBody(15000));
+      }
+      return new Response(null, { status: 204 });
+    }) as unknown as typeof fetch;
+    let refresh: (() => Promise<void>) | undefined;
+    const ext = createAdsExtension({
+      baseUrl: "https://api.test",
+      getToken: () => "t",
+      sessionId: "s",
+      fetchImpl,
+      initialMe: () => meterBody(400) as never,
+      registerMeterRefresh: (fn) => (refresh = fn),
+    }) as { factory: (pi: ExtensionAPI) => void };
+    ext.factory(pi);
+    await handlers.get("session_start")!({}, ctx);
+    await tick();
+    expect(statuses.filter(Boolean).at(-1)).toContain("400");
+
+    const started = performance.now();
+    const result = handlers.get("turn_end")!({}, ctx);
+    expect(result).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(50);
+    await tick();
+    expect(meCalls).toBe(1);
+    expect(statuses.filter(Boolean).at(-1)).toContain("400");
+    release();
+    await tick();
+    expect(statuses.filter(Boolean).at(-1)).toContain("15,000");
+    await refresh!();
+    expect(meCalls).toBe(2);
+    handlers.get("session_shutdown")!({}, ctx);
+  });
+
+  test("out-of-order /me responses render in order, and shutdown suppresses pending writes", async () => {
+    const handlers = new Map<string, Handler>();
+    const pi = { on: (e: string, h: Handler) => handlers.set(e, h) } as unknown as ExtensionAPI;
+    const writes: Array<string | undefined> = [];
+    const ctx = {
+      ui: {
+        setStatus: (_k: string, v: string | undefined) => writes.push(v),
+        setWidget: () => {},
+        theme: { fg: (_c: string, t: string) => t, bold: (t: string) => t },
+      },
+    } as unknown as ExtensionContext;
+    const releases: Array<() => void> = [];
+    const gates = [0, 1].map(() => new Promise<void>((r) => releases.push(r)));
+    let meCalls = 0;
+    const fetchImpl = (async (input: string) => {
+      const url = new URL(input.toString());
+      if (url.pathname === "/me") {
+        const call = meCalls++;
+        await gates[call];
+        return Response.json(meterBody(call === 0 ? 111 : 222));
+      }
+      return new Response(null, { status: 204 });
+    }) as unknown as typeof fetch;
+    const ext = createAdsExtension({
+      baseUrl: "https://api.test",
+      getToken: () => "t",
+      sessionId: "s",
+      fetchImpl,
+      initialMe: () => meterBody(400) as never,
+    }) as { factory: (pi: ExtensionAPI) => void };
+    ext.factory(pi);
+    await handlers.get("session_start")!({}, ctx);
+    await tick();
+    handlers.get("turn_end")!({}, ctx);
+    handlers.get("turn_end")!({}, ctx);
+    await tick();
+    expect(meCalls).toBe(2);
+    releases[1]!();
+    await tick();
+    expect(writes.filter(Boolean).at(-1)).toContain("400");
+    releases[0]!();
+    await tick();
+    expect(writes.filter(Boolean).at(-1)).toContain("222");
+
+    handlers.get("turn_end")!({}, ctx);
+    await tick();
+    expect(meCalls).toBe(3);
+    const before = writes.length;
+    handlers.get("session_shutdown")!({}, ctx);
+    // the third fetch is still pending on a fresh gate? It has no gate: resolve safely.
+    await tick();
+    expect(writes.length).toBe(before);
+  });
+
+  test("session_start resolves before a slow launch ad finishes", async () => {
+    const handlers = new Map<string, Handler>();
+    const pi = { on: (e: string, h: Handler) => handlers.set(e, h) } as unknown as ExtensionAPI;
+    const adWidgets: unknown[] = [];
+    const ctx = {
+      ui: {
+        setStatus: () => {},
+        setWidget: (id: string, w: unknown) => {
+          if (id === BANNER_WIDGET_ID) adWidgets.push(w);
+        },
+        theme: { fg: (_c: string, t: string) => t, bold: (t: string) => t },
+      },
+    } as unknown as ExtensionContext;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let adCalls = 0;
+    const fetchImpl = (async (input: string) => {
+      const url = new URL(input.toString());
+      if (url.pathname === "/ads/next") {
+        adCalls++;
+        await gate;
+        return adResponse();
+      }
+      return new Response(null, { status: 204 });
+    }) as unknown as typeof fetch;
+    const ext = createAdsExtension({
+      baseUrl: "https://api.test",
+      getToken: () => "t",
+      sessionId: "s",
+      fetchImpl,
+      initialMe: () => meterBody(400) as never,
+    }) as { factory: (pi: ExtensionAPI) => void };
+    ext.factory(pi);
+    const result = await Promise.race([
+      Promise.resolve(handlers.get("session_start")!({}, ctx)).then(() => "done"),
+      new Promise((r) => setTimeout(() => r("timeout"), 80)),
+    ]);
+    expect(result).toBe("done");
+    await tick();
+    expect(adCalls).toBe(1);
+    expect(adWidgets.filter((w) => w !== undefined)).toHaveLength(0);
+    release();
+    await tick();
+    expect(adWidgets.filter((w) => w !== undefined)).not.toHaveLength(0);
+    handlers.get("session_shutdown")!({}, ctx);
   });
 });
 
@@ -418,9 +587,11 @@ describe("startup /me snapshot", () => {
     globalThis.setInterval = (() => 0) as unknown as typeof setInterval;
     try {
       await handlers.get("session_start")!({}, ctx);
+      await tick();
       expect(meRequests).toBe(0);
       expect(statuses.filter(Boolean).at(-1)).toContain("15,000");
       await handlers.get("session_start")!({}, ctx);
+      await tick();
     } finally {
       globalThis.setInterval = realInterval;
     }
