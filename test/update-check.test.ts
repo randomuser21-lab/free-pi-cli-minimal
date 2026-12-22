@@ -52,7 +52,7 @@ describe("checkClientVersion failures", () => {
         fakeFetch(() => Response.json({ nope: 1 })),
       ),
     ).toEqual({ action: "ok", failed: true });
-    // JSON.parse turns 1e999 into Infinity; the old zod schema rejected it.
+    // JSON.parse turns 1e999 into Infinity; malformed experiments are dropped, the version gate still runs.
     const infiniteExperiment = new Response(
       '{"min":"0.1.0","latest":"0.3.0","experiments":{"x":{"variant":"treatment","recent_hours":1e999}}}',
     );
@@ -62,7 +62,7 @@ describe("checkClientVersion failures", () => {
         "0.1.0",
         fakeFetch(() => infiniteExperiment),
       ),
-    ).toEqual({ action: "ok", failed: true });
+    ).toEqual({ action: "notice", latest: "0.3.0" });
   });
 
   test("manual parser matches the zod schema on full model catalogs and rejects the same bad fields", async () => {
@@ -125,22 +125,35 @@ describe("checkClientVersion failures", () => {
       ),
     ).toEqual(expected);
 
-    for (const bad of [
-      { ...payload, models: [{ id: "m1", name: "M1", prompt_cache: { supported: true, short: 0 } }] },
-      { ...payload, models: [{ id: "m1", name: "M1", access: "other" }] },
-      { ...payload, experiments: { x: { variant: "treatment", recent_hours: "12" } } },
-    ]) {
+    const invalidPayloads: Array<{ bad: unknown; dropped: "models" | "experiments" }> = [
+      {
+        bad: {
+          ...payload,
+          models: [{ id: "m1", name: "M1", prompt_cache: { supported: true, short: 0 } }],
+        },
+        dropped: "models",
+      },
+      {
+        bad: { ...payload, models: [{ id: "m1", name: "M1", access: "other" }] },
+        dropped: "models",
+      },
+      {
+        bad: { ...payload, experiments: { x: { variant: "treatment", recent_hours: "12" } } },
+        dropped: "experiments",
+      },
+    ];
+    for (const { bad, dropped } of invalidPayloads) {
       expect(ClientVersionResponseSchema.safeParse(bad).success).toBe(false);
-      expect(
-        await checkClientVersion(
-          "https://api.test",
-          "0.3.0",
-          fakeFetch(() => Response.json(bad)),
-        ),
-      ).toEqual({
-        action: "ok",
-        failed: true,
-      });
+      const result = await checkClientVersion(
+        "https://api.test",
+        "0.3.0",
+        fakeFetch(() => Response.json(bad)),
+      );
+      // Malformed optional catalogs/experiments are dropped without disabling the required-version gate.
+      expect(result.action).toBe("ok");
+      expect(result.failed).toBeUndefined();
+      expect(result.models).toEqual(dropped === "models" ? undefined : zod.data.models);
+      expect(result.experiments).toEqual(dropped === "experiments" ? undefined : zod.data.experiments);
     }
   });
 

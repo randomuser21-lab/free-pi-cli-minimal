@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { createGuestLoginExtension, installLoginHandler, resetLoginAttemptForTests, runLogin } from "../src/commands";
+import {
+  createGuestLoginExtension,
+  installLoginHandler,
+  LOGIN_IN_PROGRESS_LINE,
+  resetLoginAttemptForTests,
+  runLogin,
+} from "../src/commands";
 
 beforeEach(() => {
   resetLoginAttemptForTests(); // the sign-in guard is module-wide; an unsettled attempt from an earlier test must not leak
@@ -162,7 +168,7 @@ describe("sign-in that ends without a token is information, not a warning", () =
 });
 
 describe("one sign-in at a time", () => {
-  test("a second runLogin while one is running returns false, starts no second flow and notifies nothing", async () => {
+  test("a second runLogin while one is running returns false, starts no second flow and tells the user", async () => {
     let deviceStarts = 0;
     const server = Bun.serve({
       port: 0,
@@ -183,7 +189,7 @@ describe("one sign-in at a time", () => {
       const running = runLogin(opts, first.ctx, "FIRST");
       await Bun.sleep(50);
       expect(await runLogin(opts, second.ctx, "SECOND")).toBe(false);
-      expect(second.visibleAfter).toEqual([]);
+      expect(second.visibleAfter).toEqual([LOGIN_IN_PROGRESS_LINE]);
       await running;
       expect(deviceStarts).toBe(1);
       // the guard is released afterwards
@@ -224,10 +230,10 @@ describe("a stalled sign-in does not lock out later attempts", () => {
     try {
       const first = runLogin(opts, replacingCtx().ctx);
       await until(() => deviceStarts === 1);
-      clock = 14 * 60_000; // still inside the deadline: refused
+      clock = 34 * 60_000; // still inside the 35 min window: refused
       expect(await runLogin(opts, replacingCtx().ctx)).toBe(false);
       expect(deviceStarts).toBe(1);
-      clock = 16 * 60_000; // past it: the stalled attempt is stale
+      clock = 36 * 60_000; // past it: the stalled attempt is stale
       const second = runLogin(opts, replacingCtx().ctx);
       await until(() => deviceStarts === 2);
       expect(deviceStarts).toBe(2);

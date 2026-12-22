@@ -53,7 +53,7 @@ function writeConfigKey(configPath: string, key: string, value: boolean): boolea
       if ((err as { code?: unknown })?.code !== "ENOENT") return false;
     }
     parsed[key] = value;
-    mkdirSync(dirname(configPath), { recursive: true });
+    mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
     writeFileSync(tmpPath, `${JSON.stringify(parsed, null, 2)}\n`);
     atomicRenameSync(tmpPath, configPath);
     return true;

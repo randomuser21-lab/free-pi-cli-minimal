@@ -157,10 +157,14 @@ export function formatLimitNotice(
   // "in 12 min" or "at 8:00 PM"; undefined when no clock is known.
   let when: string | undefined;
   if (retry != null && retry > 0) {
+    const clearsDate = fields.clears_at ? new Date(fields.clears_at) : undefined;
     const useClock =
-      Boolean(opts.localTime) && Boolean(fields.clears_at) && retry >= LIMIT_NOTICE_LOCAL_TIME_AFTER_SECONDS;
+      Boolean(opts.localTime) &&
+      clearsDate !== undefined &&
+      !Number.isNaN(clearsDate.getTime()) &&
+      retry >= LIMIT_NOTICE_LOCAL_TIME_AFTER_SECONDS;
     when = useClock
-      ? `at ${new Intl.DateTimeFormat("en-US", { timeZone: opts.timeZone, hour: "numeric", minute: "2-digit" }).format(new Date(fields.clears_at!))}`
+      ? `at ${new Intl.DateTimeFormat("en-US", { timeZone: opts.timeZone, hour: "numeric", minute: "2-digit" }).format(clearsDate!)}`
       : `in ${Math.max(1, Math.ceil(retry / 60))} min`;
   }
   const resets = () => {

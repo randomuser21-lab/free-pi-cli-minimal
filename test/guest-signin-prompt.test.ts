@@ -196,11 +196,20 @@ describe("returning guest with a valid stored token", () => {
   test.each([
     ["no TTY", { tty: false }],
     ["a prompt on the command line", { argv: ["fix the bug"] }],
-    ["print mode", { argv: ["-p"] }],
   ])("is skipped with %s", async (_name, extra) => {
     const r = await startup({ storedToken: GUEST_TOKEN, choice: "signin", ...extra });
     expect(r.prompts).toBe(0);
     expect(r.launched).toEqual({ jwt: GUEST_TOKEN, guest: true });
+  });
+
+  test("print mode is rejected with exit 2 before touching stored state or the network", async () => {
+    const r = await startup({ storedToken: GUEST_TOKEN, choice: "signin", argv: ["-p"] });
+    expect(r.code).toBe(2);
+    expect(r.prompts).toBe(0);
+    expect(r.launched).toBeUndefined();
+    expect(r.requests).toEqual([]);
+    expect(r.stored).toBe(GUEST_TOKEN);
+    expect(r.logs.join("\n")).toContain("does not support -p/--print");
   });
 
   test("a signed-in user is never asked", async () => {

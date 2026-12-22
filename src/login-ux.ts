@@ -173,7 +173,7 @@ async function runDeviceLoginOnce(
   deps: DeviceLoginDeps,
   once: { reminted: boolean; onSession: (sessionId: string) => void },
 ): Promise<string> {
-  const fetched = await startDeviceFlow(deps.baseUrl);
+  const fetched = await startDeviceFlow(deps.baseUrl, { sleep: deps.sleep, fetchImpl: deps.fetchImpl });
   const verificationUri = safeUrl(fetched.verification_uri);
   if (!verificationUri) throw new Error("GitHub sign-in did not return a valid https link");
   const device = { ...fetched, verification_uri: verificationUri, user_code: clean(fetched.user_code) };
@@ -219,7 +219,10 @@ async function runDeviceLoginOnce(
     deps.log(copied ? BROWSER_FAILED_LINE : `${BROWSER_FAILED_LINE} ${HEADLESS_FALLBACK_LINE}`);
   }
 
-  await submitConsent(deps.baseUrl, device.session_id, CONSENT_VERSION);
+  await submitConsent(deps.baseUrl, device.session_id, CONSENT_VERSION, {
+    sleep: deps.sleep,
+    fetchImpl: deps.fetchImpl,
+  });
 
   const deadline = (deps.now ?? Date.now)() + expiresIn * 1000;
   const token = await pollForToken(deps.baseUrl, device.session_id, device.interval, deps.sleep, {
@@ -549,10 +552,15 @@ export async function runConnectLogin(
   deps: DeviceLoginDeps,
   opts: { headless?: boolean } = {},
 ): Promise<string | undefined> {
-  let connect = await startConnect(deps.baseUrl, CONSENT_VERSION, {
-    os: process.platform,
-    cli_version: CLI_VERSION,
-  });
+  let connect = await startConnect(
+    deps.baseUrl,
+    CONSENT_VERSION,
+    {
+      os: process.platform,
+      cli_version: CLI_VERSION,
+    },
+    { sleep: deps.sleep, fetchImpl: deps.fetchImpl },
+  );
   // A non-https link is never printed or opened; the caller falls back to the device code.
   const connectUrl = safeUrl(connect.connect_url);
   if (!connectUrl) throw new Error("browser sign-in did not return a valid https link");

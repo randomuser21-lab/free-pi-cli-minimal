@@ -22,6 +22,8 @@ export interface SavedCreditBalances {
   remaining_credits_today?: number;
   bonus_credits?: number;
   premium_credits?: number;
+  regular_wallet_credits?: number;
+  credit_tiers?: boolean;
 }
 
 /**
@@ -31,10 +33,14 @@ export interface SavedCreditBalances {
  * <= 0 — the server's own refusal message covers an empty wallet.
  */
 export function savedCreditsAtStake(access: string | undefined, balances: SavedCreditBalances): number {
-  if (access === "premium_only") return typeof balances.premium_credits === "number" ? balances.premium_credits : 0;
+  const premium =
+    (typeof balances.premium_credits === "number" ? balances.premium_credits : 0) +
+    (typeof balances.regular_wallet_credits === "number" ? balances.regular_wallet_credits : 0);
+  if (access === "premium_only") return premium;
   if (access === "free") {
-    if (typeof balances.remaining_credits_today !== "number" || typeof balances.bonus_credits !== "number") return 0;
-    return balances.remaining_credits_today <= 0 ? balances.bonus_credits : 0;
+    if (typeof balances.remaining_credits_today !== "number") return 0;
+    const bonus = typeof balances.bonus_credits === "number" ? balances.bonus_credits : 0;
+    return balances.remaining_credits_today <= 0 ? bonus + premium : 0;
   }
   return 0; // free_unlimited, absent, or an access value this CLI does not know
 }
@@ -145,6 +151,7 @@ export async function fetchSavedCreditBalances(opts: {
   try {
     const res = await (opts.fetchImpl ?? fetch)(`${opts.baseUrl}/me`, {
       headers: { Authorization: `Bearer ${await opts.getToken()}` },
+      redirect: "error",
       signal: AbortSignal.timeout(opts.timeoutMs ?? 3_000),
     });
     if (!res.ok) return undefined;
@@ -152,12 +159,16 @@ export async function fetchSavedCreditBalances(opts: {
       remaining_credits_today?: unknown;
       bonus_credits?: unknown;
       premium_credits?: unknown;
+      regular_wallet_credits?: unknown;
+      credit_tiers?: unknown;
     } | null;
     if (me === null || typeof me !== "object") return undefined;
     const balances: SavedCreditBalances = {};
     if (typeof me.remaining_credits_today === "number") balances.remaining_credits_today = me.remaining_credits_today;
     if (typeof me.bonus_credits === "number") balances.bonus_credits = me.bonus_credits;
     if (typeof me.premium_credits === "number") balances.premium_credits = me.premium_credits;
+    if (typeof me.regular_wallet_credits === "number") balances.regular_wallet_credits = me.regular_wallet_credits;
+    if (typeof me.credit_tiers === "boolean") balances.credit_tiers = me.credit_tiers;
     return balances;
   } catch {
     return undefined;

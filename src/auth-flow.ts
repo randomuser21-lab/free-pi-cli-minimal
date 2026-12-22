@@ -26,18 +26,27 @@ export class UpgradeRequiredError extends Error {
 const AUTH_REQUEST_TIMEOUT_MS = 10_000;
 /** One token-poll request may run longer; a hang counts as a transient failure and the poll retries. */
 const POLL_REQUEST_TIMEOUT_MS = 30_000;
+/** Poll waits are clamped: setTimeout overflows past 2^31-1 ms (fires after 1 ms) and a huge retry_after would spin. */
+const MAX_POLL_WAIT_SECONDS = 300;
+const MIN_POLL_WAIT_SECONDS = 1;
+const SAFE_TIMER_MAX_MS = 2_147_483_647;
 
-async function postJson(
-  baseUrl: string,
-  path: string,
-  body: unknown,
-  extraHeaders: Record<string, string> = {},
-): Promise<Response> {
-  return fetch(new URL(path, baseUrl), {
+interface PostJsonOptions {
+  fetchImpl?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  attempts?: number;
+  extraHeaders?: Record<string, string>;
+  retryOn?: (err: unknown) => boolean;
+}
+
+async function postJson(baseUrl: string, path: string, body: unknown, opts: PostJsonOptions = {}): Promise<Response> {
+  const doFetch = opts.fetchImpl ?? fetch;
+  return doFetch(new URL(path, baseUrl), {
     method: "POST",
-    headers: { "content-type": "application/json", ...extraHeaders },
+    headers: { "content-type": "application/json", ...(opts.extraHeaders ?? {}) },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
+    redirect: "error",
   });
 }
 
@@ -70,19 +79,23 @@ async function parseReplyFromApi<T>(
  * before the device code even prints (found live 2026-08-15: `fetch failed`
  * on the initial /auth/github/device call exited the whole flow — the 0.1.1
  * fix covered only the token poll).
+ *
+ * Retries default to failures that prove the request never reached the server (connection refused
+ * or DNS miss). Every auth POST mints or advances state, so a timeout or mid-request drop is not
+ * safe to replay unless a caller opts in explicitly.
  */
 async function postJsonRetry(
   baseUrl: string,
   path: string,
   body: unknown,
-  attempts = 4,
-  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
-  extraHeaders: Record<string, string> = {},
-  retryOn: (err: unknown) => boolean = () => true,
+  opts: PostJsonOptions = {},
 ): Promise<Response> {
+  const attempts = opts.attempts ?? 4;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const retryOn = opts.retryOn ?? requestNeverProcessed;
   for (let attempt = 1; ; attempt++) {
     try {
-      return await postJson(baseUrl, path, body, extraHeaders);
+      return await postJson(baseUrl, path, body, opts);
     } catch (err) {
       if (attempt >= attempts || !retryOn(err)) {
         throw new Error(NETWORK_TEXT, { cause: err });
@@ -152,11 +165,16 @@ function throwIfUpgradeRequired(status: number, body: RefusalBody | undefined): 
 
 export async function startDeviceFlow(
   baseUrl: string,
-  opts: { sleep?: (ms: number) => Promise<void> } = {},
+  opts: { sleep?: (ms: number) => Promise<void>; fetchImpl?: typeof fetch } = {},
 ): Promise<GithubDeviceResponse> {
   // Opt in to the poll secret (#1209): the server answers with a poll_secret we echo back on
   // every /auth/token poll. An older server ignores the flag and returns no secret.
-  const res = await postJsonRetry(baseUrl, "/auth/github/device", { poll_secret: true }, undefined, opts.sleep);
+  const res = await postJsonRetry(
+    baseUrl,
+    "/auth/github/device",
+    { poll_secret: true },
+    { sleep: opts.sleep, fetchImpl: opts.fetchImpl, retryOn: requestNeverProcessed },
+  );
   if (!res.ok) {
     const body = await readRefusal(res);
     throwIfUpgradeRequired(res.status, body);
@@ -175,6 +193,7 @@ export async function startConnect(
   baseUrl: string,
   consentVersion: string,
   client: { os?: string; cli_version?: string } = {},
+  opts: { sleep?: (ms: number) => Promise<void>; fetchImpl?: typeof fetch } = {},
 ): Promise<ConnectStartResponse> {
   const res = await postJsonRetry(
     baseUrl,
@@ -183,9 +202,12 @@ export async function startConnect(
       consent_version: consentVersion,
       client,
     },
-    undefined,
-    undefined,
-    { [SIGNIN_EXP_HEADER]: "1" },
+    {
+      sleep: opts.sleep,
+      fetchImpl: opts.fetchImpl,
+      extraHeaders: { [SIGNIN_EXP_HEADER]: "1" },
+      retryOn: requestNeverProcessed,
+    },
   );
   if (!res.ok) {
     const body = await readRefusal(res);
@@ -195,11 +217,22 @@ export async function startConnect(
   return parseReplyFromApi(res, (api) => api.ConnectStartResponseSchema);
 }
 
-export async function submitConsent(baseUrl: string, sessionId: string, consentVersion: string): Promise<void> {
-  const res = await postJsonRetry(baseUrl, "/auth/consent", {
-    session_id: sessionId,
-    consent_version: consentVersion,
-  });
+export async function submitConsent(
+  baseUrl: string,
+  sessionId: string,
+  consentVersion: string,
+  opts: { sleep?: (ms: number) => Promise<void>; fetchImpl?: typeof fetch } = {},
+): Promise<void> {
+  const res = await postJsonRetry(
+    baseUrl,
+    "/auth/consent",
+    {
+      session_id: sessionId,
+      consent_version: consentVersion,
+    },
+    // Consent is keyed by session_id and is idempotent, so a retry after a timeout is harmless.
+    { sleep: opts.sleep, fetchImpl: opts.fetchImpl, retryOn: () => true },
+  );
   if (!res.ok) {
     const body = await readRefusal(res);
     throwIfUpgradeRequired(res.status, body);
@@ -251,16 +284,14 @@ export async function startGuestSession(baseUrl: string, consentVersion: string)
       consent_version: consentVersion,
       ...deviceReport(),
     },
-    undefined,
-    undefined,
-    undefined,
-    requestNeverProcessed,
+    { retryOn: requestNeverProcessed },
   );
   if (res.status === 426) {
     throwIfUpgradeRequired(res.status, await readRefusal(res));
   }
   if (res.status === 403) {
     const body = (await readRefusal(res)) as (RefusalBody & { reason?: string }) | undefined;
+    throwIfUpgradeRequired(res.status, body);
     // A sanctioned region is not "guest trial unavailable": say so and stop.
     if (body?.code === "region_unavailable") throw new Error(refusalMessage(res.status, body)!);
     throw new GuestUnavailableError(body?.reason ?? "disabled");
@@ -391,6 +422,38 @@ export async function pollForToken(
   // once more at the deadline instead of sleeping past an approval made in the last interval.
   const finalPoll = opts.pollSecret !== undefined;
   let finalPollDone = false;
+  const boundedSeconds = (value: number, fallback: number): number => {
+    if (Number.isNaN(value)) return fallback;
+    if (value === Infinity) return MAX_POLL_WAIT_SECONDS;
+    if (value === -Infinity) return MIN_POLL_WAIT_SECONDS;
+    return Math.min(MAX_POLL_WAIT_SECONDS, Math.max(MIN_POLL_WAIT_SECONDS, value));
+  };
+  waitSeconds = boundedSeconds(waitSeconds, MIN_POLL_WAIT_SECONDS);
+  const sleepWithAbort = async (ms: number): Promise<void> => {
+    if (ms <= 0) return;
+    if (!opts.signal) {
+      await sleep(ms);
+      return;
+    }
+    if (opts.signal.aborted) throw new PollAbortedError();
+    let onAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => reject(new PollAbortedError());
+      opts.signal!.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      await Promise.race([sleep(ms), aborted]);
+    } finally {
+      if (onAbort) opts.signal.removeEventListener("abort", onAbort);
+    }
+    if (opts.signal.aborted) throw new PollAbortedError();
+  };
+  const wait = async (requestedMs: number): Promise<void> => {
+    const timerCap = Math.min(Math.max(0, requestedMs), SAFE_TIMER_MAX_MS);
+    const deadlineCap = opts.deadline !== undefined ? Math.min(timerCap, Math.max(0, opts.deadline - now())) : timerCap;
+    if (deadlineCap <= 0) return;
+    await sleepWithAbort(deadlineCap);
+  };
   for (;;) {
     if (opts.signal?.aborted) throw new PollAbortedError();
     if (opts.deadline !== undefined && now() >= opts.deadline) {
@@ -430,7 +493,7 @@ export async function pollForToken(
       if (consecutiveNetworkFailures >= 6) {
         throw new Error(NETWORK_TEXT, { cause: err });
       }
-      await sleep(Math.max(waitSeconds, 5) * 1000);
+      await wait(Math.max(waitSeconds, 5) * 1000);
       continue;
     }
     // The server sends consent_required as a 403, not as a 200 body, so the
@@ -469,7 +532,7 @@ export async function pollForToken(
       if (res.status >= 500 || res.status === 429) {
         consecutiveNetworkFailures++;
         if (consecutiveNetworkFailures >= 6) throw new Error(failureText(res.status, body));
-        await sleep(Math.max(waitSeconds, 5) * 1000);
+        await wait(Math.max(waitSeconds, 5) * 1000);
         continue;
       }
       throw new Error(failureText(res.status, body));
@@ -491,20 +554,20 @@ export async function pollForToken(
     }
     // GitHub answers slow_down when polled too fast, and the server forwards
     // the interval it asked for. Keep that floor for the rest of this poll.
-    const retryAfter = "retry_after" in parsed && typeof parsed.retry_after === "number" ? parsed.retry_after : 0;
-    if (retryAfter > waitSeconds) {
-      waitSeconds = retryAfter;
-      opts.onSlowDown?.(waitSeconds);
-    } else if (retryAfter > 0) {
-      opts.onSlowDown?.(waitSeconds);
+    const rawRetryAfter = "retry_after" in parsed && typeof parsed.retry_after === "number" ? parsed.retry_after : 0;
+    if (rawRetryAfter > 0) {
+      const retryAfter = boundedSeconds(rawRetryAfter, waitSeconds);
+      if (retryAfter > waitSeconds) {
+        waitSeconds = retryAfter;
+        opts.onSlowDown?.(waitSeconds);
+      } else {
+        opts.onSlowDown?.(waitSeconds);
+      }
     }
     if (opts.slowAfterMs !== undefined && now() - startedAt >= opts.slowAfterMs)
       waitSeconds = Math.max(waitSeconds, 10);
-    const waitMs =
-      finalPoll && opts.deadline !== undefined
-        ? Math.min(waitSeconds * 1000, Math.max(0, opts.deadline - now()))
-        : waitSeconds * 1000;
-    await sleep(waitMs);
+    waitSeconds = boundedSeconds(waitSeconds, MIN_POLL_WAIT_SECONDS);
+    await wait(waitSeconds * 1000);
     if (opts.signal?.aborted) throw new PollAbortedError();
   }
 }

@@ -44,13 +44,18 @@ export function parseCliArgs(argv: readonly string[]): CliCommand {
     let i = 0;
     while (i < argv.length) {
       const arg = argv[i] as string;
+      if (arg === "--") {
+        i += 1;
+        if (i < argv.length) return { kind: "unknown", arg: argv[i] as string };
+        continue;
+      }
       if (arg === "-c" || arg === "--continue" || arg === "--resume" || arg === "--new" || arg === "--device-login") {
         i += 1;
         continue;
       }
       if (arg === "--session" || arg === "--model") {
         i += 1;
-        if (argv[i] && !String(argv[i]).startsWith("--")) i += 1;
+        if (argv[i] && !String(argv[i]).startsWith("-")) i += 1;
         continue;
       }
       if (arg.startsWith("--session=") || arg.startsWith("--model=")) {
@@ -68,13 +73,24 @@ export function parseCliArgs(argv: readonly string[]): CliCommand {
 
 /** `--model <id>` or `--model=<id>`: start on this model (run.ts checks it against the served catalog). A flag with no id is still "requested". */
 export function parseModelFlag(argv: readonly string[]): { requested: boolean; id: string | undefined } {
+  let requested = false;
+  let id: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
+    if (arg === "--") break;
     if (arg === "--model") {
+      requested = true;
       const next = argv[i + 1];
-      return { requested: true, id: next && !next.startsWith("--") ? next : undefined };
+      if (next && !next.startsWith("-")) {
+        id = next;
+        i += 1;
+      } else {
+        id = undefined;
+      }
+    } else if (arg.startsWith("--model=")) {
+      requested = true;
+      id = arg.slice("--model=".length) || undefined;
     }
-    if (arg.startsWith("--model=")) return { requested: true, id: arg.slice("--model=".length) || undefined };
   }
-  return { requested: false, id: undefined };
+  return { requested, id };
 }

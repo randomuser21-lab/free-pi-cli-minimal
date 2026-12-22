@@ -14,6 +14,9 @@ import { run } from "./run";
 import { checkClientVersion } from "./update-check";
 
 async function main(): Promise<void> {
+  // Sessions, transcripts, sidecars and credential files hold private conversation data:
+  // make every file/directory created by the CLI or SDK private by default.
+  process.umask(0o077);
   // Commands dispatch before run(), without starting interactive onboarding.
   const command = parseCliArgs(process.argv.slice(2));
   if (command.kind === "version") {
@@ -36,6 +39,7 @@ async function main(): Promise<void> {
       loadCredentials,
       clearJwt,
       log: (message) => console.log(message),
+      gravityDir: join(dirname(agentDir), "gravity"),
     });
     process.exit(logoutCode);
   }
@@ -73,8 +77,10 @@ async function main(): Promise<void> {
     log: (message) => console.log(message),
     checkClientVersion: (baseUrl, cliVersion, jwt) => checkClientVersion(baseUrl, cliVersion, fetch, jwt),
     // Defer the Gravity SDK load until the first /ads/next request (after the TUI has started).
-    startGravityPixel: (jwt) =>
-      startGravityPixel(jwt, join(dirname(agentDir), "gravity"), process.env, undefined, { defer: true }),
+    startGravityPixel: (jwt) => {
+      if (!process.stdout.isTTY || process.env.CI) return undefined;
+      return startGravityPixel(jwt, join(dirname(agentDir), "gravity"), process.env, undefined, { defer: true });
+    },
   });
   process.exit(code);
 }

@@ -371,7 +371,7 @@ describe("x-ad-context header", () => {
     const t = net({ banner: ad() });
     const c = ctx().c; // no sessionManager: getBranch throws
     await createBannerRenderer().render(t.deps({ adContext: { redact } }), c, config);
-    expect("x-ad-context" in t.calls.find((x) => x.url.includes("/ads/next"))!.headers).toBe(false);
+    expect(t.calls.find((x) => x.url.includes("/ads/next"))!.headers["x-ad-context"]).toBe("none");
   });
 
   test("without adContext (opt-out or no consent) /ads/next sends x-ad-context: none and no text", async () => {

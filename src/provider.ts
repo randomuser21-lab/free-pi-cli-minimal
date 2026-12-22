@@ -48,6 +48,7 @@ const CONTEXT_LIMITS: Record<string, number> = {
   // Savant 1.4: 4M-token context; the server caps it at 4,000,000 estimated tokens (prompt-size-cap-savant-1-4), 85% of that here.
   "savant-1.4": 3_400_000,
   // Real limits unverified; pinned low until confirmed.
+  "deepseek-v4.1-flash": 850_000,
   "deepseek-v4.1-flash-1017-ultrafast": 200_000,
   "deepseek-v4.1-flash-600tps": 200_000,
   "abliterated-large-v2": 200_000,
@@ -59,9 +60,8 @@ export const contextWindowFor = (modelId: string): number => {
   return (
     CONTEXT_LIMITS[id] ??
     CONTEXT_LIMITS[lower] ??
-    (lower.startsWith("deepseek-v4.1-flash") || lower.startsWith("deepseek-v4-flash")
-      ? CONTEXT_WINDOW
-      : UNKNOWN_MODEL_CONTEXT)
+    // Only the known free variant gets the 850k window: pinned/unknown deepseek-v4.1-flash-* variants stay conservative.
+    (lower === "deepseek-v4-flash" || lower === "deepseek-v4.1-flash" ? CONTEXT_WINDOW : UNKNOWN_MODEL_CONTEXT)
   );
 };
 export const MODEL_ID = "deepseek/deepseek-v4-flash";
@@ -192,6 +192,9 @@ export function buildProviderConfig(
       name: m.name,
       // true so pi's thinking-level control works (shift+tab); the level starts at medium (buildSettingsManager).
       reasoning: true,
+      // Make "off" explicit on the wire: without this map the SDK omits reasoning_effort entirely,
+      // which the server treats as its own default (usually reasoning on).
+      thinkingLevelMap: { off: "none" },
       // pi switches the system prompt to the `developer` role for reasoning models; keep `system`,
       // which the server's prompt-cache breakpoint and the upstream models expect.
       compat: { supportsDeveloperRole: false },

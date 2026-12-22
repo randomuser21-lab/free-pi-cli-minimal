@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { redactSecrets } from "@freepi/shared/secret-patterns";
+import "./secret-bip39";
 import { updateAllowanceCache } from "./allowance-counter";
 import {
   fetchMe,
@@ -24,7 +25,7 @@ import {
 import { applyStartModel } from "./default-model";
 import { DEFAULT_BASE_URL } from "./env";
 import { reportExperiment } from "./experiment-telemetry";
-import type { GravityContextGetter } from "./gravity-pixel";
+import { type GravityContextGetter, gravityPixelDisabled } from "./gravity-pixel";
 import { formatGuestBonusBox, isHandoffTreatment, LOGIN_VALUE_LINE } from "./guest-handoff";
 import { readOneKeypress } from "./keypress";
 import {
@@ -40,7 +41,7 @@ import { STALE_LIST_NOTE, withModelListFallback } from "./model-list-cache";
 import { FIRST_TASK_EXPERIMENT, introSkipped, showFirstTaskHint, showIntro } from "./onboarding";
 import { clearPendingLogin, FINISH_SIGNIN_LINE, loadPendingLogin } from "./pending-login";
 import type { LaunchOptions } from "./pi-launch";
-import { splitCatalogModels } from "./provider";
+import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME, splitCatalogModels } from "./provider";
 import {
   fetchRefillStats,
   formatCreditsBackNudge,
@@ -108,6 +109,8 @@ export interface RunDeps {
   stdinIsTTY?: boolean;
   /** Environment and platform used to decide whether a browser sign-in is possible. Default: the process's. */
   env?: Record<string, string | undefined>;
+  /** Whether stdout is a real terminal (Gravity pixel gate). Default: process.stdout.isTTY === true. */
+  stdoutIsTTY?: boolean;
   platform?: NodeJS.Platform;
   now?: () => Date;
   /**
@@ -299,6 +302,12 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
   if (resumeFlags.sessionError) {
     deps.log(resumeFlags.sessionError);
     return 1;
+  }
+  if (argv.some((a) => a === "-p" || a === "--print")) {
+    deps.log(
+      "free-pi-cli does not support -p/--print or positional prompts yet. Run `free-pi-cli` and type your prompt in the TUI (resume with --session <id> or --continue).",
+    );
+    return 2;
   }
   if (resumeFlags.session) {
     const invalid = await validateSessionId(resumeFlags.session);
@@ -705,19 +714,34 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     }
   }
   let getGravityContext: GravityContextGetter | undefined;
-  if (consentCurrent) {
+  const runtimeEnv = deps.env ?? process.env;
+  const gravityOff = gravityPixelDisabled(runtimeEnv);
+  // Gravity's pixel sends device/session data and is only shown alongside ads in the interactive TUI; skip pipes and CI.
+  const ttyForPixel =
+    (deps.stdinIsTTY ?? process.stdin.isTTY === true) && (deps.stdoutIsTTY ?? process.stdout.isTTY === true);
+  if (consentCurrent && ttyForPixel && !gravityOff && !runtimeEnv.CI) {
     try {
-      getGravityContext = deps.startGravityPixel?.(jwt);
+      const pixel = deps.startGravityPixel?.(jwt);
+      if (pixel) {
+        // Recreate the pixel when /login switches the JWT mid-session (Gravity identity/attribution must follow the account).
+        const reset = (token: string) => {
+          try {
+            const next = deps.startGravityPixel?.(token);
+            if (next) getGravityContext = next;
+          } catch {
+            // keep old getter; pixel is optional
+          }
+        };
+        (pixel as GravityContextGetter & { reset?: (token: string) => void }).reset = reset;
+        getGravityContext = pixel;
+      }
     } catch {
       // The pixel is optional; never let it stop startup.
     }
   }
 
   // Same gate as the pixel: only after the current consent version was accepted, and not when the pixel is switched off.
-  const adContext =
-    consentCurrent && process.env.FREEPI_NO_GRAVITY_PIXEL !== "1"
-      ? { redact: (text: string) => redactSecrets(text) }
-      : undefined;
+  const adContext = consentCurrent && !gravityOff ? { redact: (text: string) => redactSecrets(text) } : undefined;
 
   if (me) updateAllowanceCache(me);
   guestHandoffVariant = me?.experiments?.guest_handoff ?? guestHandoffVariant;
@@ -740,7 +764,11 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
   const modelFlag = parseModelFlag(argv);
   if (modelFlag.requested) {
     const split = splitCatalogModels(versionCheck.models ?? []);
-    const problem = applyStartModel(deps.agentDir, modelFlag.id, split.main);
+    const served = [
+      ...split.main.map((m) => ({ id: m.id, provider: PROVIDER_NAME })),
+      ...split.defense.map((m) => ({ id: m.id, provider: DEFENSE_PROVIDER_NAME })),
+    ];
+    const problem = applyStartModel(deps.agentDir, modelFlag.id, served);
     if (problem) note(`\n${problem}\n`);
   }
 
@@ -759,7 +787,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     versionCheck.experiments?.[STARTER_EXPERIMENT]?.variant === "treatment" &&
     !initialMessage &&
     !session &&
-    !showFirstTask &&
     !resumeFlags.startNew &&
     canPrompt &&
     !introSkipped() &&
@@ -794,6 +821,23 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
 
   let finalSessionId: string | undefined;
   let launchError: unknown | undefined;
+  let exitHandled = false;
+  const onSessionEnd = async (id: string) => {
+    exitHandled = true;
+    const currentJwt = jwt ?? (await loadCredentials(deps.credentialsPath).catch(() => null))?.token;
+    const endRefill = currentJwt ? await fetchRefillStats(deps.baseUrl, currentJwt).catch(() => undefined) : undefined;
+    const exitCard = formatExitRefillCard(refillSession, endRefill);
+    if (exitCard) {
+      refillSession.shown = true;
+      deps.log(`\n${exitCard}`);
+      if (currentJwt) void reportRefillCardShown({ baseUrl: deps.baseUrl, jwt: currentJwt });
+    }
+    deps.log(
+      id
+        ? `\nfree-pi session ended. Start it again anytime:  free-pi-cli --session ${id}`
+        : "\nfree-pi session ended. Start it again anytime:  free-pi-cli",
+    );
+  };
   try {
     const launched = deps
       .launchPi({
@@ -811,6 +855,7 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
         guest: Boolean(me?.guest),
         startupMe: me ? { me, jwt, at: meAt } : undefined,
         refillCard: refillSession,
+        onSessionEnd,
         guestHandoffVariant,
         choiceArm: me?.choice_prompts_arm,
         initialMessage,
@@ -830,21 +875,8 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
 
   if (launchError) throw launchError;
 
-  const endRefill = await fetchRefillStats(deps.baseUrl, jwt).catch(() => undefined);
-  const exitCard = formatExitRefillCard(refillSession, endRefill);
-  if (exitCard) {
-    refillSession.shown = true;
-    deps.log(`\n${exitCard}`);
-    void reportRefillCardShown({ baseUrl: deps.baseUrl, jwt });
+  if (!exitHandled) {
+    await onSessionEnd(finalSessionId ?? "");
   }
-
-  // First user feedback (2026-08-17): after closing the terminal, users didn't
-  // know how to relaunch. The pi TUI's own exit line says `pi --session <id>`,
-  // but our users run `free-pi-cli`, not `pi`.
-  deps.log(
-    finalSessionId
-      ? `\nfree-pi session ended. Start it again anytime:  free-pi-cli --session ${finalSessionId}`
-      : "\nfree-pi session ended. Start it again anytime:  free-pi-cli",
-  );
   return 0;
 }

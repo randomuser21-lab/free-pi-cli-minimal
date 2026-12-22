@@ -12,21 +12,25 @@ export interface ReportExperimentOptions {
 }
 
 export function reportExperiment(opts: ReportExperimentOptions): void {
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  void fetchImpl(new URL("/telemetry/experiment", opts.baseUrl), {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${opts.jwt}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      experiment: opts.experiment,
-      event: opts.event,
-      ...(opts.extra ?? {}),
-    }),
-    signal: AbortSignal.timeout(3_000),
-    redirect: "error",
-  }).catch(() => {});
+  try {
+    const fetchImpl = opts.fetchImpl ?? fetch;
+    void fetchImpl(new URL("/telemetry/experiment", opts.baseUrl), {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${opts.jwt}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        ...(opts.extra ?? {}),
+        experiment: opts.experiment,
+        event: opts.event,
+      }),
+      signal: AbortSignal.timeout(3_000),
+      redirect: "error",
+    }).catch(() => {});
+  } catch {
+    // fire-and-forget: malformed base URLs and synchronous fetch throws must never affect startup
+  }
 }
 
 /** Count-only ping for a run that stayed on the user's own key: provider id, nothing else. Never throws. */

@@ -19,11 +19,13 @@ import {
   LoginTimeoutError,
   PollAbortedError,
   pollForToken,
+  startConnect,
   startDeviceFlow,
   startGuestSession,
   submitConsent,
   submitUserConsent,
   UnauthorizedError,
+  UpgradeRequiredError,
 } from "../src/auth-flow";
 
 /** Every test that may touch the filesystem runs with HOME pointed at a scratch dir — never the real one. */
@@ -862,6 +864,126 @@ describe("startGuestSession — /auth/guest is not idempotent", () => {
         timerSpy.mockRestore();
       }
     });
+  });
+});
+
+describe("startup POST retries and poll bounds", () => {
+  test("startDeviceFlow and startConnect retry only failures that prove the request never ran", async () => {
+    let calls = 0;
+    const timeoutFetch = (async () => {
+      calls++;
+      throw Object.assign(new Error("timeout"), { name: "TimeoutError" });
+    }) as unknown as typeof fetch;
+    await expect(
+      startDeviceFlow("http://unit.test", { fetchImpl: timeoutFetch, sleep: async () => {} }),
+    ).rejects.toThrow("Can't reach Freepi");
+    expect(calls).toBe(1);
+    calls = 0;
+    await expect(
+      startConnect("http://unit.test", "4", {}, { fetchImpl: timeoutFetch, sleep: async () => {} }),
+    ).rejects.toThrow("Can't reach Freepi");
+    expect(calls).toBe(1);
+
+    calls = 0;
+    const sleeps: number[] = [];
+    const refusedFetch = (async () => {
+      calls++;
+      if (calls < 3) throw Object.assign(new Error("refused"), { code: "ECONNREFUSED" });
+      return Response.json(DEVICE_BODY);
+    }) as unknown as typeof fetch;
+    const device = await startDeviceFlow("http://unit.test", {
+      fetchImpl: refusedFetch,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+    expect(device).toEqual(DEVICE_BODY);
+    expect(calls).toBe(3);
+    expect(sleeps).toEqual([1_500, 3_000]);
+  });
+
+  test("poll waits clamp huge retry_after/interval values and never overflow setTimeout", async () => {
+    const slept: number[] = [];
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls++;
+      return Response.json(calls === 1 ? { status: "pending", retry_after: 3_000_000_000 } : { token: "jwt" });
+    }) as unknown as typeof fetch;
+    const token = await pollForToken(
+      "http://unit.test",
+      "s",
+      0,
+      async (ms) => {
+        slept.push(ms);
+      },
+      { fetchImpl },
+    );
+    expect(token).toBe("jwt");
+    expect(slept).toEqual([300_000]);
+
+    let clock = 0;
+    const deadlineSleeps: number[] = [];
+    let deadlineCalls = 0;
+    const pendingFetch = (async () => {
+      deadlineCalls++;
+      return Response.json({ status: "pending", retry_after: 300 });
+    }) as unknown as typeof fetch;
+    await expect(
+      pollForToken(
+        "http://unit.test",
+        "s",
+        0,
+        async (ms) => {
+          deadlineSleeps.push(ms);
+          clock += ms;
+        },
+        { fetchImpl: pendingFetch, now: () => clock, deadline: 5_000 },
+      ),
+    ).rejects.toBeInstanceOf(LoginTimeoutError);
+    expect(deadlineCalls).toBe(1);
+    expect(deadlineSleeps).toEqual([5_000]);
+  });
+
+  test("interval 0 still waits at least one second between pending polls", async () => {
+    const slept: number[] = [];
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls++;
+      return Response.json(calls === 1 ? { status: "pending" } : { token: "jwt" });
+    }) as unknown as typeof fetch;
+    await pollForToken(
+      "http://unit.test",
+      "s",
+      0,
+      async (ms) => {
+        slept.push(ms);
+      },
+      { fetchImpl },
+    );
+    expect(slept).toEqual([1_000]);
+  });
+
+  test("aborting the signal interrupts a long pending sleep immediately", async () => {
+    const ac = new AbortController();
+    const fetchImpl = (async () => Response.json({ status: "pending" })) as unknown as typeof fetch;
+    const pending = pollForToken("http://unit.test", "s", 1, () => new Promise<void>(() => {}), {
+      fetchImpl,
+      signal: ac.signal,
+    });
+    await Bun.sleep(10);
+    ac.abort();
+    await expect(pending).rejects.toBeInstanceOf(PollAbortedError);
+  });
+
+  test("guest 403 upgrade_required is reported as UpgradeRequiredError, not guest_unavailable", async () => {
+    const stub = startScriptedStub([{ status: 403, body: { code: "upgrade_required", message: "Update required." } }]);
+    try {
+      const err = await startGuestSession(stub.url, "4").catch((e) => e);
+      expect(err).toBeInstanceOf(UpgradeRequiredError);
+      expect((err as Error).message).toBe("Update required.");
+    } finally {
+      stub.stop();
+    }
   });
 });
 

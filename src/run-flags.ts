@@ -28,12 +28,14 @@ export function parseResumeFlags(argv: readonly string[]): ResumeFlags {
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string;
+    if (arg === "--") break;
     if (arg === "--session") {
       const value = args[i + 1];
-      if (!value || value.startsWith("--")) {
+      if (!value || value.startsWith("-")) {
         sessionError = "Missing value for --session";
       } else {
         session = value;
+        sessionError = undefined;
         i += 1;
       }
       continue;
@@ -41,7 +43,10 @@ export function parseResumeFlags(argv: readonly string[]): ResumeFlags {
     if (arg.startsWith("--session=")) {
       const value = arg.slice("--session=".length);
       if (!value) sessionError = "Missing value for --session";
-      else session = value;
+      else {
+        session = value;
+        sessionError = undefined;
+      }
       continue;
     }
     if (arg === "-c" || arg === "--continue" || arg === "--resume") {
@@ -53,7 +58,7 @@ export function parseResumeFlags(argv: readonly string[]): ResumeFlags {
       continue;
     }
     if (arg === "--model") {
-      if (args[i + 1] && !String(args[i + 1]).startsWith("--")) i += 1;
+      if (args[i + 1] && !String(args[i + 1]).startsWith("-")) i += 1;
       continue;
     }
     if (arg.startsWith("--model=")) continue;

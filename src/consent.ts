@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 
 export const CONSENT_TEXT = `
-Freepi is free. In exchange, we show you ads and may train on your data.
+Freepi is free. In exchange, we show you ads (delivered with our partner Gravity, which receives ad interaction data) and may train on your data.
 If you want to use Freepi, you accept that. If you don't, don't use it.
 You must be at least 13 in the US, 16 in the EEA/UK, or 18 elsewhere.
 Terms: https://freepi.ai/terms   Privacy: https://freepi.ai/privacy
@@ -33,7 +33,7 @@ const receiptPath = (agentDir: string) => `${agentDir}/consent.json`;
 
 /** Local proof that this device's user accepted a consent version: written whenever the consent screen is accepted. */
 export async function saveConsentReceipt(agentDir: string, version = CONSENT_VERSION): Promise<void> {
-  await mkdir(agentDir, { recursive: true });
+  await mkdir(agentDir, { recursive: true, mode: 0o700 });
   await writeFile(receiptPath(agentDir), JSON.stringify({ version, accepted_at: new Date().toISOString() }), {
     mode: 0o600,
   });

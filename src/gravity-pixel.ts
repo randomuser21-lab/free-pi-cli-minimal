@@ -3,10 +3,17 @@
 // accepted the consent version that discloses it (run.ts) — never from the ad
 // extension's pi hooks. It must never block or crash startup.
 import { createHash, randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync } from "node:fs";
 import { GRAVITY_CONTEXT_MAX_BYTES } from "@freepi/shared/constants";
 
 /** Public identifier of our Gravity pixel (not a secret). */
 export const GRAVITY_PIXEL_ID = "6cd74804-0541-4d9b-899d-d7fceb465b6f";
+
+/** FREEPI_NO_GRAVITY_PIXEL accepts both documented forms, case-insensitively for "true". */
+export function gravityPixelDisabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  const raw = env.FREEPI_NO_GRAVITY_PIXEL;
+  return raw === "1" || raw?.toLowerCase() === "true";
+}
 
 type GravitySdk = typeof import("@gravity-ai/api");
 
@@ -66,7 +73,14 @@ export function startGravityPixel(
   load: () => Promise<GravitySdk> = () => import("@gravity-ai/api"),
   options: StartGravityPixelOptions = {},
 ): GravityContextGetter | undefined {
-  if (env.FREEPI_NO_GRAVITY_PIXEL === "1") return undefined;
+  if (gravityPixelDisabled(env)) return undefined;
+  try {
+    // The SDK writes visitor/session ids with default modes; keep the whole directory private to this user.
+    mkdirSync(storageDir, { recursive: true, mode: 0o700 });
+    chmodSync(storageDir, 0o700);
+  } catch {
+    // best effort; pixel failures never block startup
+  }
   const userId = userIdFromJwt(jwt);
   if (!userId) return undefined;
   const userHash = createHash("sha256").update(userId).digest("hex");

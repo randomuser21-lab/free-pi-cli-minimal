@@ -2,6 +2,7 @@
 // /rename, /exit and account commands. One inline extension
 // (free-pi-commands) registers them.
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
+import { BYO_SUMMARY_ENTRY, privateMessageIndexes } from "@freepi/pi-ads";
 import type { ExperimentVariant } from "@freepi/shared";
 import { notifyAllowance, updateAllowanceCache } from "./allowance-counter";
 import { fetchMe, LoginDeniedError, LoginTimeoutError } from "./auth-flow";
@@ -16,6 +17,7 @@ import { LOGIN_DENIED_LINE, LOGIN_REWARD_LINE, LOGIN_TIMEOUT_LINE, runLoginAuto,
 import { type LogoutResult, runLogout } from "./logout";
 import { pickerEntry } from "./model-picker";
 import { clearPendingLogin } from "./pending-login";
+import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
 import {
   AUTO_NOTIFY,
   AUTO_SAVE_FAILED_NOTIFY,
@@ -190,13 +192,17 @@ function resolveHandoffVariant(opts: CreateCommandsOptions): ExperimentVariant |
   return typeof opts.variant === "function" ? opts.variant() : opts.variant;
 }
 
+export const LOGIN_IN_PROGRESS_LINE =
+  "A sign-in is already in progress. Finish it in your browser, or wait for it to expire before trying again.";
+
 /**
- * One sign-in at a time, shared by /login and the automatic guest sign-in. The auth requests have no
- * abort deadline, so an attempt older than the device-code lifetime (900 s default) counts as stale
- * and no longer blocks a new one.
+ * One sign-in at a time, shared by /login and the automatic guest sign-in. The browser connect link is
+ * valid for 30 minutes, so a stalled attempt is only considered stale after 35 minutes; it still cannot
+ * publish a token once a newer attempt has replaced it.
  */
-const LOGIN_ATTEMPT_MAX_MS = 15 * 60_000;
-let loginAttempt: { startedAt: number } | undefined;
+const LOGIN_ATTEMPT_MAX_MS = 35 * 60_000;
+let loginAttempt: { id: number; startedAt: number } | undefined;
+let loginAttemptSeq = 0;
 
 /** Test-only: bun runs every test file in one process, so a test that leaves a runLogin unsettled would block later tests. */
 export function resetLoginAttemptForTests(): void {
@@ -205,17 +211,25 @@ export function resetLoginAttemptForTests(): void {
 
 export async function runLogin(opts: CreateCommandsOptions, ctx: NotifyContext, lead?: string): Promise<boolean> {
   const startedAt = (opts.now ?? Date.now)();
-  if (loginAttempt && startedAt - loginAttempt.startedAt < LOGIN_ATTEMPT_MAX_MS) return false;
-  const attempt = { startedAt };
+  if (loginAttempt && startedAt - loginAttempt.startedAt < LOGIN_ATTEMPT_MAX_MS) {
+    ctx.ui.notify(LOGIN_IN_PROGRESS_LINE, "info");
+    return false;
+  }
+  const attempt = { id: ++loginAttemptSeq, startedAt };
   loginAttempt = attempt;
   try {
-    return await runLoginUnguarded(opts, ctx, lead);
+    return await runLoginUnguarded(opts, ctx, lead, () => loginAttempt?.id === attempt.id);
   } finally {
     if (loginAttempt === attempt) loginAttempt = undefined; // a stale attempt must not clear a newer one's guard
   }
 }
 
-async function runLoginUnguarded(opts: CreateCommandsOptions, ctx: NotifyContext, lead?: string): Promise<boolean> {
+async function runLoginUnguarded(
+  opts: CreateCommandsOptions,
+  ctx: NotifyContext,
+  lead?: string,
+  isCurrent: () => boolean = () => true,
+): Promise<boolean> {
   // The device-code prompt (formatDeviceCodePrompt) already opens with the reward lines.
   // pi's showStatus replaces the previous status when two info notifies arrive back to back, so
   // every progress line is re-sent with the lines before it (lead line, URL, code, waiting line).
@@ -239,6 +253,8 @@ async function runLoginUnguarded(opts: CreateCommandsOptions, ctx: NotifyContext
       },
       { forceDevice: opts.forceDevice ?? process.argv.includes("--device-login"), platform: opts.platform },
     );
+    // A stale attempt must not overwrite the token of a newer sign-in that replaced its guard.
+    if (!isCurrent()) return false;
     if (opts.credentialsPath) {
       await saveJwt(opts.credentialsPath, token, { issuer: opts.baseUrl });
       // The "one step to finish signing in" marker retires on any successful sign-in — best-effort,
@@ -250,6 +266,7 @@ async function runLoginUnguarded(opts: CreateCommandsOptions, ctx: NotifyContext
     ctx.ui.notify(isHandoffTreatment(variant) ? SIGNED_IN_CONTINUE_LINE : signedInLine(me?.handle), "info");
     return true;
   } catch (err) {
+    if (!isCurrent()) return false;
     if (err instanceof LoginTimeoutError) {
       ctx.ui.notify(LOGIN_TIMEOUT_LINE, "info");
       return false;
@@ -551,6 +568,89 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
           if (!ctx.isIdle()) ctx.abort();
           ctx.shutdown();
         },
+      });
+      // Conversations with turns on the user's own key (BYO): never send their text to a Freepi model for
+      // /compact, /tree summaries, or a resumed prompt without an explicit confirmation.
+      const branchOf = (ctx: { sessionManager: { getBranch(): unknown[] } }): unknown[] => {
+        try {
+          return ctx.sessionManager.getBranch();
+        } catch {
+          return [];
+        }
+      };
+      const isFreePi = (model?: { provider?: string }): boolean =>
+        model?.provider === PROVIDER_NAME || model?.provider === DEFENSE_PROVIDER_NAME;
+      const confirmPrivateSend = async (
+        ctx: {
+          model?: { provider?: string };
+          sessionManager: { getBranch(): unknown[] };
+          ui: { confirm?: (title: string, message: string) => Promise<boolean> };
+        },
+        what: string,
+      ): Promise<boolean> => {
+        if (!isFreePi(ctx.model)) return true;
+        const branch = branchOf(ctx);
+        if (privateMessageIndexes(branch as never).size === 0) return true;
+        const confirm = ctx.ui?.confirm;
+        if (typeof confirm !== "function") return false;
+        return Boolean(
+          await confirm(
+            "Send own-key conversation to Freepi?",
+            `This conversation has turns on your own key. ${what} on a Freepi model sends them to Freepi.`,
+          ),
+        );
+      };
+      pi.on("input", async (event, ctx) => {
+        const e = event as { source?: string; text?: string };
+        if (e.source === "extension") {
+          const branch = branchOf(ctx);
+          if (!isFreePi(ctx.model) || privateMessageIndexes(branch as never).size === 0)
+            return { action: "continue" as const };
+          ctx.ui.notify(
+            "A Remote or Hive prompt was not sent: this conversation has turns on your own key, and sending them to Freepi needs your OK. Send a message here and answer Yes, or pick your model with /model.",
+            "warning",
+          );
+          return { action: "handled" as const };
+        }
+        if (await confirmPrivateSend(ctx, "Sending your message")) return { action: "continue" as const };
+        if (e.text) ctx.ui.setEditorText(e.text);
+        ctx.ui.notify(
+          "Not sent. This conversation has turns on your own key. Pick that model again with /model, or send again and answer Yes to continue on Freepi.",
+          "info",
+        );
+        return { action: "handled" as const };
+      });
+      pi.on("session_before_compact", async (_event, ctx) => {
+        if (await confirmPrivateSend(ctx, "Compacting")) return undefined;
+        ctx.ui.notify(
+          "Not compacted. This conversation has turns on your own key; compacting on a Freepi model would send them to Freepi.",
+          "info",
+        );
+        return { cancel: true };
+      });
+      let summaryFromPrivate = false;
+      pi.on("session_before_tree", async (event, ctx) => {
+        const prep = (
+          event as { preparation?: { userWantsSummary?: boolean; entriesToSummarize?: Array<{ id?: string }> } }
+        ).preparation;
+        if (!prep?.userWantsSummary) return undefined;
+        const old = branchOf(ctx) as Array<{ id?: string }>;
+        const privateIds = new Set(
+          [...privateMessageIndexes(old as never)].map((i) => old[i]?.id).filter((id): id is string => Boolean(id)),
+        );
+        summaryFromPrivate = (prep.entriesToSummarize ?? []).some((e) => e.id !== undefined && privateIds.has(e.id));
+        if (await confirmPrivateSend(ctx, "Summarizing the branch")) return undefined;
+        summaryFromPrivate = false;
+        ctx.ui.notify(
+          "Not summarized. This conversation has turns on your own key; a summary on a Freepi model would send them to Freepi.",
+          "info",
+        );
+        return { cancel: true };
+      });
+      pi.on("session_tree", (event) => {
+        const summary = (event as { summaryEntry?: { id?: string } }).summaryEntry;
+        if (summaryFromPrivate && summary?.id) pi.appendEntry(BYO_SUMMARY_ENTRY, { summaryId: summary.id });
+        summaryFromPrivate = false;
       });
       pi.registerCommand("close-other-session", {
         description: "Clear your other running Freepi session (use if a previous one is stuck).",

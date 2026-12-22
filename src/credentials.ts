@@ -128,7 +128,7 @@ export async function saveJwt(
   const issuer = opts.issuer === undefined ? undefined : normalizeOrigin(opts.issuer);
   const record: StoredCredentials = issuer === undefined ? { token } : { token, issuer };
   const directory = dirname(credentialsPath);
-  await mkdir(directory, { recursive: true });
+  await mkdir(directory, { recursive: true, mode: 0o700 });
   const temporaryPath = join(directory, `.${basename(credentialsPath)}.save-${randomUUID()}`);
   const handle = await open(temporaryPath, "wx", 0o600);
   let failure: { error: unknown } | undefined;

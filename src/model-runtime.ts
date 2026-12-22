@@ -13,27 +13,45 @@ import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT } from "@freepi/shared/constants"
 const trimSlash = (u: string | undefined) => (u ?? "").replace(/\/+$/, "");
 
 /** pi's side requests that serialize the conversation into one new message (compaction, branch summaries). */
-const SIDE_REQUEST_PROMPTS = ["You are a context summarization assistant."];
+const SIDE_REQUEST_PROMPTS = [
+  "You are a context summarization assistant.",
+  "You are helping a user file a bug report about pi",
+];
+const SUMMARY_SYSTEM_RE = /\b(?:summari[sz](?:e|ation)|summary|bug report)\b/i;
+const SUMMARY_CONVO_RE = /\b(?:conversation|transcript)\b/i;
+const SUMMARY_USER_RE = /^(?:#\s*Conversation\b|<conversation>|<previous-summary>)/i;
+
+function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.map((p) => (typeof p === "string" ? p : ((p as { text?: unknown })?.text as string) || "")).join("");
+  }
+  return "";
+}
+
 export function isSummaryRequest(
   context: { systemPrompt?: unknown; messages?: ReadonlyArray<{ role?: string; content?: unknown }> } | undefined,
 ): boolean {
   const first = context?.messages?.[0];
-  const raw =
+  const systemRaw =
     typeof context?.systemPrompt === "string"
       ? context.systemPrompt
       : first?.role === "system"
         ? first.content
         : undefined;
-  const text =
-    typeof raw === "string"
-      ? raw
-      : Array.isArray(raw)
-        ? raw.map((p) => (p as { text?: string }).text ?? "").join("")
-        : "";
-  return SIDE_REQUEST_PROMPTS.some((p) => text.startsWith(p));
+  const system = contentText(systemRaw);
+  if (SIDE_REQUEST_PROMPTS.some((p) => system.startsWith(p))) return true;
+  // Fail closed if the SDK rewords its summary prompt: a system request about summarizing a conversation/transcript still opts out.
+  if (SUMMARY_SYSTEM_RE.test(system) && SUMMARY_CONVO_RE.test(system)) return true;
+  // Structural check: compaction and branch summaries serialize the whole transcript into one tagged user message.
+  for (const message of context?.messages ?? []) {
+    if (message.role === "system") continue;
+    if (SUMMARY_USER_RE.test(contentText(message.content).trimStart())) return true;
+  }
+  return false;
 }
 
-interface GuardableRuntime {
+export interface GuardableRuntime {
   prepareRequest(
     model: never,
     options?: { transformHeaders?: (h: Record<string, string>) => unknown },
@@ -43,9 +61,11 @@ interface GuardableRuntime {
     context: Parameters<typeof isSummaryRequest>[0],
     options?: { headers?: Record<string, string> },
   ): unknown;
+  stream?: (...args: any[]) => unknown;
+  complete?: (...args: any[]) => unknown;
 }
 
-function guardFreePiRuntime(
+export function guardFreePiRuntime(
   runtime: GuardableRuntime,
   freePi: { providers: readonly string[]; baseUrl: string },
 ): void {
@@ -72,20 +92,27 @@ function guardFreePiRuntime(
     }
     return prepared;
   };
-  const streamSimple = (runtime as unknown as { streamSimple: GuardableRuntime["streamSimple"] }).streamSimple.bind(
-    runtime,
-  );
-  (runtime as unknown as { streamSimple: unknown }).streamSimple = (
+  const withSummaryOptOut = (
     model: { provider: string },
     context: Parameters<typeof isSummaryRequest>[0],
     options?: { headers?: Record<string, string> },
   ) =>
     freePi.providers.includes(model.provider) && isSummaryRequest(context)
-      ? streamSimple(model as never, context, {
-          ...options,
-          headers: { ...options?.headers, [AD_CONTEXT_HEADER]: AD_CONTEXT_OPT_OUT },
-        })
-      : streamSimple(model as never, context, options);
+      ? { ...options, headers: { ...options?.headers, [AD_CONTEXT_HEADER]: AD_CONTEXT_OPT_OUT } }
+      : options;
+  const wrap = <T extends (...args: any[]) => unknown>(name: keyof GuardableRuntime) => {
+    const target = (runtime as unknown as Record<string, T | undefined>)[name as string];
+    if (typeof target !== "function") return;
+    const original = target.bind(runtime);
+    (runtime as unknown as Record<string, unknown>)[name as string] = (
+      model: { provider: string },
+      context: Parameters<typeof isSummaryRequest>[0],
+      options?: { headers?: Record<string, string> },
+    ) => original(model as never, context, withSummaryOptOut(model, context, options));
+  };
+  wrap<GuardableRuntime["streamSimple"]>("streamSimple");
+  wrap<(...args: any[]) => unknown>("stream");
+  wrap<(...args: any[]) => unknown>("complete");
 }
 
 export async function createFreePiModelRuntime(o: {

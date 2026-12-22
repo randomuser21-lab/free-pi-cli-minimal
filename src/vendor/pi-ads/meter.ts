@@ -158,20 +158,16 @@ export async function renderMeter(deps: AdsDeps, ctx: ExtensionContext, opts: Re
     ctx.ui.setWidget(METER_WIDGET_ID, [renderWarningLine(`${SLOW_LANE_NOTICE}${buyMore(me.buy_url)}`, theme)]);
     return;
   }
-  if (
-    typeof me.remaining_credits_today === "number" &&
-    typeof me.allowance_credits === "number" &&
-    typeof me.refill_at === "string"
-  ) {
-    const refill = new Date(me.refill_at);
-    if (!Number.isNaN(refill.getTime()) && me.lane !== "wait") {
+  if (typeof me.remaining_credits_today === "number" && typeof me.allowance_credits === "number") {
+    const parsedRefill = typeof me.refill_at === "string" ? new Date(me.refill_at) : undefined;
+    const refill = parsedRefill && !Number.isNaN(parsedRefill.getTime()) ? parsedRefill : undefined;
+    {
       const left = me.remaining_credits_today;
       // Purchased credits ride along in the footer as Premium credits; the low warning below stays on free credits.
       const bought =
         typeof me.bonus_credits === "number" && me.bonus_credits > 0
           ? `, ${me.bonus_credits.toLocaleString("en-US")} Premium credits`
           : "";
-      const refill = new Date(me.refill_at);
       const treatment = me.visible_allowance === true;
       // Credit tiers (server flag; absent = unchanged): "N credits · resets T   M premium credits (K expire D)".
       const tiered = me.credit_tiers === true && typeof me.premium_credits === "number";
@@ -191,7 +187,7 @@ export async function renderMeter(deps: AdsDeps, ctx: ExtensionContext, opts: Re
               refillAt: refill,
               guest: me.guest === true,
             })
-          : `${left.toLocaleString("en-US")} free credits${bought}`;
+          : `${left.toLocaleString("en-US")} free credits${bought}${me.lane === "wait" ? " · waiting for capacity" : ""}`;
       ctx.ui.setStatus(METER_STATUS_KEY, reward ?? theme.fg("muted", status));
       const low = left > 0 && left <= me.allowance_credits * LOW_CREDIT_FRACTION;
       const warning = treatment

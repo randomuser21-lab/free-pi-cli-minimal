@@ -4,7 +4,13 @@ import { createHash } from "node:crypto";
 // widget and move on — nothing here may block or delay the chat turn.
 import { arch } from "node:os";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { AdNextResponse, AdSlot, MeResponse } from "@freepi/shared/api";
+import {
+  type AdNextResponse,
+  AdNextResponseSchema,
+  type AdSlot,
+  type MeResponse,
+  MeResponseSchema,
+} from "@freepi/shared/api";
 import {
   AD_CONTEXT_HEADER,
   AD_CONTEXT_MAX_CHARS,
@@ -59,6 +65,8 @@ async function authedFetch(deps: AdsDeps, path: string, init?: RequestInit): Pro
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   return doFetch(`${deps.baseUrl}${path}`, {
     ...init,
+    // Never follow a redirect with the account JWT and ad/Gravity context headers attached.
+    redirect: "error",
     signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     headers: {
       ...(init?.headers ?? {}),
@@ -129,7 +137,8 @@ function textParts(content: unknown): string {
  * a secret cut in half no longer matches its patterns (the CLI redactor is weaker than the server's), and secrets have no spaces.
  */
 function cut(redact: (t: string) => string, text: string): string {
-  const full = redact(text.slice(0, 20_000));
+  // Redact the whole text first: cutting before redaction can slice a secret out of its pattern.
+  const full = redact(text);
   const s = full.slice(0, AD_CONTEXT_MAX_CHARS);
   return full.length > s.length && /\S/.test(full[s.length]!) ? s.replace(/\S+$/, "").trimEnd() : s;
 }
@@ -248,6 +257,8 @@ export function privateMessageIndexes(entries: ReadonlyArray<SessionEntry>): Set
  */
 export function latestPairIsPrivate(entries: ReadonlyArray<SessionEntry>): boolean {
   const priv = privateMessageIndexes(entries);
+  // A private /tree branch summary carries own-key text too; treat the branch as private even though summaries are not messages.
+  if ([...priv].some((i) => entries[i]?.type !== "message")) return true;
   const seen = new Set<string>();
   for (let i = entries.length - 1; i >= 0 && seen.size < 2; i--) {
     const m = entries[i]!.type === "message" ? entries[i]!.message : undefined;
@@ -264,10 +275,13 @@ export function latestPairIsPrivate(entries: ReadonlyArray<SessionEntry>): boole
  */
 export function adContextHeader(deps: AdsDeps, ctx: ExtensionContext | undefined, prompt?: string): string | undefined {
   if (!deps.adContext) return AD_CONTEXT_OPT_OUT;
-  if (!ctx) return undefined;
+  if (!ctx) return AD_CONTEXT_OPT_OUT;
   try {
     const out: { user?: string; assistant?: string } = {};
     const entries = ctx.sessionManager.getBranch() as unknown as SessionEntry[];
+    const privAll = privateMessageIndexes(entries);
+    // A branch summary made from private turns carries own-key text; never fall back to server-remembered context.
+    if ([...privAll].some((i) => entries[i]?.type !== "message")) return AD_CONTEXT_OPT_OUT;
     // The new user message is not in the session yet when the hook fires, so the caller passes it in.
     if (prompt?.trim()) out.user = cut(deps.adContext.redact, prompt.trim());
     const priv = privateMessageIndexes(entries);
@@ -294,7 +308,8 @@ export function adContextHeader(deps: AdsDeps, ctx: ExtensionContext | undefined
     }
     return encoded;
   } catch {
-    return undefined;
+    // Fail closed: if the context cannot be built, explicitly opt out instead of letting the server reuse remembered text.
+    return AD_CONTEXT_OPT_OUT;
   }
 }
 
@@ -324,7 +339,11 @@ export function fireGravityImpression(deps: AdsDeps, ad: AdNextResponse): boolea
   if (!(deps.isTTY?.() ?? process.stdout.isTTY === true)) return false; // Gravity: skip pipes, scripts and CI
   try {
     void Promise.resolve(
-      (deps.fetchImpl ?? fetch)(ad.imp_url, { method: "GET", signal: AbortSignal.timeout(IMP_TIMEOUT_MS) }),
+      (deps.fetchImpl ?? fetch)(ad.imp_url, {
+        method: "GET",
+        signal: AbortSignal.timeout(IMP_TIMEOUT_MS),
+        redirect: "error",
+      }),
     ).catch(() => {});
   } catch {
     // synchronous failure still counts as attempted
@@ -347,7 +366,8 @@ export async function fetchAdNext(
     const headers = { ...(trigger ? { "x-ad-trigger": trigger } : {}), ...(pair ? { [AD_CONTEXT_HEADER]: pair } : {}) };
     const res = await authedFetch(deps, `/ads/next?slot=${slot}`, { headers });
     if (res.status === 204 || !res.ok) return undefined;
-    return (await res.json()) as AdNextResponse;
+    const parsed = AdNextResponseSchema.safeParse(await res.json());
+    return parsed.success ? parsed.data : undefined;
   } catch {
     return undefined;
   }
@@ -373,7 +393,10 @@ export async function fetchMe(
   try {
     const res = await authedFetch(deps, "/me");
     if (!res.ok) return undefined;
-    const me = (await res.json()) as MeResponse;
+    // Older/partial servers and tests may omit top-level handle/tier/credit_usd; validate every present field.
+    const parsed = MeResponseSchema.partial().safeParse(await res.json());
+    if (!parsed.success) return undefined;
+    const me = parsed.data as MeResponse;
     try {
       (hooks?.onMe ?? deps.onMe)?.(me);
     } catch {

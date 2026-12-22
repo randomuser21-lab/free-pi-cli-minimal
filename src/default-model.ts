@@ -4,10 +4,11 @@
 // This storage keeps the in-memory behavior and mirrors default-model + thinking-level keys
 // to one small file in the free-pi agent dir; startup reads them back and checks the saved
 // model still exists and is available in the catalog.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { atomicRenameSync } from "./atomic-rename";
 import { PROVIDER_NAME } from "./provider";
+import { ULTRAFAST_CATALOG_ID, ULTRAFAST_LEGACY_PICKER_ID, ULTRAFAST_PICKER_ID } from "./ultrafast";
 
 const GLM_RESET_MODEL = "glm-5.3-flash";
 
@@ -60,7 +61,7 @@ function writeSavedState(agentDir: string, state: SavedDefaultModel): void {
   }
   const tmp = `${path}.${process.pid}.tmp`;
   try {
-    mkdirSync(dirname(path), { recursive: true });
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     writeFileSync(tmp, JSON.stringify(out));
     atomicRenameSync(tmp, path);
   } catch {
@@ -147,6 +148,32 @@ export function clearSavedDefaultModel(agentDir: string | undefined): void {
   }
 }
 
+function readProjectSettingsText(cwd: string): string | undefined {
+  try {
+    const path = resolve(cwd, ".pi", "settings.json");
+    if (!existsSync(path)) return undefined;
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    // Project settings may tune model/thinking and resources, but fork-pinned security/UI settings stay global-only.
+    const out: Record<string, unknown> = { ...parsed };
+    for (const key of [
+      "packages",
+      "defaultTools",
+      "quietStartup",
+      "tuiMode",
+      "fullscreenExitOutput",
+      "enableInstallTelemetry",
+      "httpIdleTimeoutMs",
+      "compaction",
+      "theme",
+    ])
+      delete out[key];
+    return JSON.stringify(out);
+  } catch {
+    return undefined;
+  }
+}
+
 type StoredSettingsShape = {
   defaultProvider?: string;
   defaultModel?: string;
@@ -158,12 +185,19 @@ type StoredSettingsShape = {
 export class DefaultModelStorage {
   private global: string | undefined;
   private project: string | undefined;
-  constructor(private readonly agentDir: string | undefined) {}
+  constructor(
+    private readonly agentDir: string | undefined,
+    private readonly projectCwd?: string,
+    private readonly projectTrusted = false,
+  ) {
+    if (this.projectCwd && this.projectTrusted) this.project = readProjectSettingsText(this.projectCwd);
+  }
 
   withLock(scope: "global" | "project", fn: (current: string | undefined) => string | undefined): void {
     const next = fn(scope === "global" ? this.global : this.project);
     if (next === undefined) return;
     if (scope === "project") {
+      // Project settings are read-only for free-pi: pinned security settings must not be overridden.
       this.project = next;
       return;
     }
@@ -234,24 +268,24 @@ export function resetSavedGlmDefault(agentDir: string | undefined, startId: stri
 export function applyStartModel(
   agentDir: string,
   id: string | undefined,
-  served: ReadonlyArray<{ id: string }>,
+  served: ReadonlyArray<{ id: string; provider?: string }>,
 ): string | undefined {
-  const inMain = Boolean(id && served.some((m) => m.id === id));
-  if (!id || !inMain) {
+  const aliases = id === ULTRAFAST_PICKER_ID || id === ULTRAFAST_LEGACY_PICKER_ID ? ULTRAFAST_CATALOG_ID : undefined;
+  const match = id ? served.find((m) => m.id === id || (aliases !== undefined && m.id === aliases)) : undefined;
+  if (!id || !match) {
     return `--model: ${id ? `"${id}" is not an available model` : "give a model id"}; starting on your usual model. Pick one with /model.`;
   }
-  const provider = PROVIDER_NAME;
+  const provider = match.provider ?? PROVIDER_NAME;
+  // The Ultrafast alias is registered by free-pi's extension under a picker id; save that id so the picker starts on it.
+  const model = match.id === ULTRAFAST_CATALOG_ID ? ULTRAFAST_PICKER_ID : match.id;
   try {
     const existing = readDefaultModel(agentDir);
-    const out: SavedDefaultModel = {
+    writeSavedState(agentDir, {
       provider,
-      model: id,
+      model,
       ...(existing?.thinkingLevel ? { thinkingLevel: existing.thinkingLevel } : {}),
       ...(existing?.modelThinkingLevels ? { modelThinkingLevels: existing.modelThinkingLevels } : {}),
-    };
-    mkdirSync(dirname(getDefaultModelPath(agentDir)), { recursive: true });
-    writeFileSync(getDefaultModelPath(agentDir), JSON.stringify(out));
-    claimGlmReset(agentDir); // an explicit pick wins over the one-time reset
+    });
   } catch {
     return "--model: could not save the model choice; starting on your usual model. Pick one with /model.";
   }

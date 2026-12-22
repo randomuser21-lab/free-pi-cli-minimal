@@ -28,8 +28,8 @@ describe("parseCliArgs — full command & flag matrix", () => {
     [["--model=savant-1.4"], { kind: "run" }],
     [["--model="], { kind: "run" }],
     // Single-dash values after value flags are consumed as values (not startsWith("--"))
-    [["--model", "-h"], { kind: "run" }],
-    [["--session", "-h"], { kind: "run" }],
+    [["--model", "-h"], { kind: "unknown", arg: "-h" }],
+    [["--session", "-h"], { kind: "unknown", arg: "-h" }],
     // Combined flags in mixed orders
     [["-c", "--session", "s-123"], { kind: "run" }],
     [["-c", "--new"], { kind: "run" }],
@@ -144,10 +144,10 @@ describe("individual flag parsers — edge cases & duplicate precedence", () => 
     expect(parseResumeFlags(["node", "cli", "--session="]).sessionError).toBe("Missing value for --session");
   });
 
-  test("parseModelFlag handles space, =, missing value, and first-wins on duplicates", () => {
+  test("parseModelFlag handles space, =, missing value, and last valid value on duplicates", () => {
     expect(parseModelFlag(["--model", "flash"])).toEqual({ requested: true, id: "flash" });
     expect(parseModelFlag(["--model=flash"])).toEqual({ requested: true, id: "flash" });
     expect(parseModelFlag(["--model="])).toEqual({ requested: true, id: undefined });
-    expect(parseModelFlag(["--model", "first", "--model", "second"])).toEqual({ requested: true, id: "first" });
+    expect(parseModelFlag(["--model", "first", "--model", "second"])).toEqual({ requested: true, id: "second" });
   });
 });

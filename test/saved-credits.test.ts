@@ -64,23 +64,26 @@ describe("savedCreditsAtStake", () => {
       expect(savedCreditsAtStake(access, BALANCES)).toBe(0);
     }
   });
-  test("premium_only draws premium credits, whatever the daily allowance says", () => {
+  test("premium_only draws premium and wallet credits, whatever the daily allowance says", () => {
     expect(savedCreditsAtStake("premium_only", BALANCES)).toBe(500);
     expect(savedCreditsAtStake("premium_only", { ...BALANCES, remaining_credits_today: 99 })).toBe(500);
     expect(savedCreditsAtStake("premium_only", { ...BALANCES, premium_credits: 0 })).toBe(0);
+    expect(savedCreditsAtStake("premium_only", { ...BALANCES, regular_wallet_credits: 300 })).toBe(800);
   });
-  test("a free model draws bonus credits only once today's allowance is used up", () => {
-    expect(savedCreditsAtStake("free", BALANCES)).toBe(1_200);
-    expect(savedCreditsAtStake("free", { ...BALANCES, remaining_credits_today: -1 })).toBe(1_200);
+  test("a free model draws bonus and premium credits once today's allowance is used up", () => {
+    expect(savedCreditsAtStake("free", BALANCES)).toBe(1_700);
+    expect(savedCreditsAtStake("free", { ...BALANCES, remaining_credits_today: -1 })).toBe(1_700);
     expect(savedCreditsAtStake("free", { ...BALANCES, remaining_credits_today: 10 })).toBe(0);
-    expect(savedCreditsAtStake("free", { ...BALANCES, bonus_credits: 0 })).toBe(0);
+    expect(savedCreditsAtStake("free", { ...BALANCES, bonus_credits: 0 })).toBe(500);
+    expect(savedCreditsAtStake("free", { ...BALANCES, bonus_credits: 0, premium_credits: 0 })).toBe(0);
+    expect(savedCreditsAtStake("free", { ...BALANCES, regular_wallet_credits: 300 })).toBe(2_000);
   });
   test("each case needs only its own fields: a missing or non-number field is 0 for that case, not for the others", () => {
-    // premium_only needs only premium_credits.
+    // premium_only needs its own fields only.
     expect(savedCreditsAtStake("premium_only", { premium_credits: 500 })).toBe(500);
     expect(savedCreditsAtStake("premium_only", { remaining_credits_today: 0, bonus_credits: 1_200 })).toBe(0);
     expect(savedCreditsAtStake("premium_only", { premium_credits: "lots" as unknown as number })).toBe(0);
-    // the wall case needs only remaining_credits_today and bonus_credits.
+    // the wall case needs remaining_credits_today before counting bonus/premium credits.
     expect(savedCreditsAtStake("free", { remaining_credits_today: 0, bonus_credits: 1_200 })).toBe(1_200);
     expect(savedCreditsAtStake("free", { bonus_credits: 1_200 })).toBe(0);
     expect(savedCreditsAtStake("free", { remaining_credits_today: 0 })).toBe(0);
@@ -120,7 +123,7 @@ describe("saved-credits guard", () => {
     const premium = mk({ balances: { ...BALANCES, premium_credits: 0 } });
     const a = ask(USE_THEM);
     expect((await premium.guard.check({ model: PREMIUM_MODEL, select: a.select })).decision).toBe("send");
-    const wall = mk({ balances: { remaining_credits_today: 0, bonus_credits: 0, premium_credits: 9 } });
+    const wall = mk({ balances: { remaining_credits_today: 0, bonus_credits: 0, premium_credits: 0 } });
     expect((await wall.guard.check({ model: FREE_MODEL, select: a.select })).decision).toBe("send");
     expect(a.titles).toEqual([]);
   });
@@ -170,7 +173,7 @@ describe("saved-credits guard", () => {
     const a = ask(NOT_NOW);
     expect(await m.guard.check({ model: FREE_MODEL, select: a.select })).toEqual({ decision: "cancel" });
     expect(a.titles[0]).toBe(
-      "Today's free credits are used up. This message will use the credits you bought or were given (1,200 left). Use them?",
+      "Today's free credits are used up. This message will use the credits you bought or were given (1,700 left). Use them?",
     );
     const rich = mk({ balances: { ...BALANCES, remaining_credits_today: 10 } });
     expect((await rich.guard.check({ model: FREE_MODEL, select: noDialog })).decision).toBe("send");

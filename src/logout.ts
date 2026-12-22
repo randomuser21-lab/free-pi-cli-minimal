@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { type ClearJwtOutcome, normalizeOrigin, type StoredCredentials } from "./credentials";
 import { clearPendingLogin } from "./pending-login";
 
@@ -29,6 +30,8 @@ export interface LogoutDeps {
   fetchImpl?: typeof fetch;
   /** The active TUI sign-in and its recorded issuer, independent of the file on disk. */
   activeCredentials?: StoredCredentials;
+  /** Gravity pixel state (visitor/session ids) removed with the sign-in. */
+  gravityDir?: string;
 }
 
 /**
@@ -134,6 +137,7 @@ export async function runLogout(deps: LogoutDeps): Promise<LogoutResult> {
   if (local === "cleared") {
     // A leftover "one step to finish signing in" marker died with the sign-in; best effort, never reported.
     await clearPendingLogin(path).catch(() => {});
+    if (deps.gravityDir) await rm(deps.gravityDir, { recursive: true, force: true }).catch(() => {});
   }
 
   const skippedNote =

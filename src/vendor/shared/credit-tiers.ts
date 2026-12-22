@@ -3,10 +3,13 @@
 import { formatRefillEt, formatRefillLocal } from "./credits";
 
 const n = (v: number): string => v.toLocaleString("en-US");
-const day = (iso: string, timeZone?: string): string =>
-  new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", ...(timeZone ? { timeZone } : {}) }).format(
-    new Date(iso),
+const day = (iso: string, timeZone?: string): string | undefined => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return undefined;
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", ...(timeZone ? { timeZone } : {}) }).format(
+    d,
   );
+};
 const valid = (d?: Date): d is Date => !!d && !Number.isNaN(d.getTime());
 
 /** Footer: "12,400 credits · resets 8:00 PM PDT   8,000 premium credits (5,000 expire Nov 16)". */
@@ -27,7 +30,7 @@ export function formatTieredFooter(i: {
   let prem = `${n(i.premium)} premium credits`;
   if (i.expiring && i.expiring > 0 && i.expiresAt) {
     const when = day(i.expiresAt, i.timeZone);
-    prem += i.expiring >= i.premium ? ` (expire ${when})` : ` (${n(i.expiring)} expire ${when})`;
+    if (when) prem += i.expiring >= i.premium ? ` (expire ${when})` : ` (${n(i.expiring)} expire ${when})`;
   }
   return `${left}   ${prem}`;
 }

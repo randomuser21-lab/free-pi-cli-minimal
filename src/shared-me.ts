@@ -12,9 +12,15 @@ export function createSharedMeFetcher<T>(opts: {
   const ttlMs = opts.ttlMs ?? SHARED_ME_TTL_MS;
   let cached: { token: string; at: number; promise: Promise<T | undefined> } | undefined;
   return () => {
-    const token = opts.getToken();
-    const at = now();
-    if (cached && cached.token === token && at - cached.at < ttlMs) return cached.promise;
+    let token: string;
+    let at: number;
+    try {
+      token = opts.getToken();
+      at = now();
+      if (cached && cached.token === token && at - cached.at < ttlMs) return cached.promise;
+    } catch {
+      return Promise.resolve(undefined);
+    }
     let promise: Promise<T | undefined>;
     try {
       promise = opts.fetch(token).catch(() => undefined);

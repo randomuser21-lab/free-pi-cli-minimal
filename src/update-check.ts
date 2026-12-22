@@ -118,8 +118,11 @@ export function parseModelsPayload(value: unknown): ModelRow[] | undefined {
 function parseExperiments(value: unknown): Experiments | undefined {
   if (value === undefined) return undefined;
   if (!isRecord(value)) return undefined;
-  const out: Record<string, { variant: "control" | "treatment"; recent_hours?: number }> = {};
-  for (const [key, item] of Object.entries(value)) {
+  const out: Record<string, { variant: "control" | "treatment"; recent_hours?: number }> = Object.create(null);
+  const entries = Object.entries(value);
+  if (entries.length > 64) return undefined;
+  for (const [key, item] of entries) {
+    if (!key || key.length > 80 || key === "__proto__" || key === "constructor" || key === "prototype") continue;
     if (!isRecord(item) || (item.variant !== "control" && item.variant !== "treatment")) return undefined;
     if (
       item.recent_hours !== undefined &&
@@ -127,8 +130,13 @@ function parseExperiments(value: unknown): Experiments | undefined {
     ) {
       return undefined;
     }
-    // The old schema used passthrough() here: preserve extra experiment knobs.
-    out[key] = item as { variant: "control" | "treatment"; recent_hours?: number };
+    // Preserve extra scalar experiment knobs without exposing prototype setters.
+    const extra: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(item)) {
+      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+      if (typeof v === "string" || typeof v === "number" || typeof v === "boolean" || v === null) extra[k] = v;
+    }
+    out[key] = { variant: item.variant, ...(extra as { recent_hours?: number }) };
   }
   return out;
 }
@@ -159,9 +167,7 @@ function parseClientVersionPayload(value: unknown):
     if (value[key] !== undefined && typeof value[key] !== "string") return undefined;
   }
   const models = value.models === undefined ? undefined : parseModelsPayload(value);
-  if (value.models !== undefined && !models) return undefined;
   const experiments = parseExperiments(value.experiments);
-  if (value.experiments !== undefined && !experiments) return undefined;
   const out: {
     min: string;
     latest: string;
@@ -174,9 +180,9 @@ function parseClientVersionPayload(value: unknown):
     latest: value.latest,
   };
   if (typeof value.model === "string") out.model = value.model;
-  if (models !== undefined) out.models = models;
+  if (models) out.models = models;
   if (typeof value.notice === "string") out.notice = value.notice;
-  if (experiments !== undefined) out.experiments = experiments;
+  if (experiments) out.experiments = experiments;
   return out;
 }
 

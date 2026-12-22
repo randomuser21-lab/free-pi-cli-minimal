@@ -213,7 +213,10 @@ describe("startGravityPixel", () => {
 });
 
 describe("run(): pixel starts only after consent for the current version", () => {
-  async function runWith(meConsent: string | null | undefined, opts: { accept?: boolean; pixelThrows?: boolean } = {}) {
+  async function runWith(
+    meConsent: string | null | undefined,
+    opts: { accept?: boolean; pixelThrows?: boolean; stdoutIsTTY?: boolean } = {},
+  ) {
     const server = Bun.serve({
       port: 0,
       fetch(req) {
@@ -240,6 +243,8 @@ describe("run(): pixel starts only after consent for the current version", () =>
       promptConsent: async () => opts.accept ?? true,
       openBrowser: () => {},
       sleep: async () => {},
+      stdinIsTTY: true,
+      stdoutIsTTY: opts.stdoutIsTTY ?? true,
       launchPi: async (o) => {
         launchedCtx = o.getGravityContext;
       },
@@ -268,7 +273,7 @@ describe("run(): pixel starts only after consent for the current version", () =>
 
   test("older consent, declined: exits before any pixel", async () => {
     const r = await runWith("3", { accept: false });
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(0);
     expect(r.started).toBe(0);
   });
 
@@ -279,6 +284,13 @@ describe("run(): pixel starts only after consent for the current version", () =>
   test("a pixel that throws does not break startup", async () => {
     const r = await runWith(CONSENT_VERSION, { pixelThrows: true });
     expect(r.code).toBe(0);
+    expect(r.launchedCtx).toBeUndefined();
+  });
+
+  test("piped stdout never starts the pixel", async () => {
+    const r = await runWith(CONSENT_VERSION, { stdoutIsTTY: false });
+    expect(r.code).toBe(0);
+    expect(r.started).toBe(0);
     expect(r.launchedCtx).toBeUndefined();
   });
 });

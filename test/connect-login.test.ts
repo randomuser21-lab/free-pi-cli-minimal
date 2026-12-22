@@ -156,7 +156,9 @@ describe("short consent", () => {
   test("states the exchange and minimum age in four lines and links the Terms and Privacy Policy", () => {
     expect(CONSENT_TEXT.split("\n")).toHaveLength(4);
     expect(CONSENT_TEXT).toContain("You must be at least 13 in the US, 16 in the EEA/UK, or 18 elsewhere.");
-    expect(CONSENT_TEXT).toContain("we show you ads and may train on your data");
+    expect(CONSENT_TEXT).toContain("we show you ads");
+    expect(CONSENT_TEXT).toContain("delivered with our partner Gravity");
+    expect(CONSENT_TEXT).toContain("may train on your data");
     expect(CONSENT_TEXT).toContain("https://freepi.ai/terms");
     expect(CONSENT_TEXT).toContain("https://freepi.ai/privacy");
   });

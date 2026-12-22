@@ -43,7 +43,7 @@ export async function loadPendingLogin(
 
 export async function savePendingLogin(credentialsPath: string, pending: PendingLogin): Promise<void> {
   const path = pendingLoginPath(credentialsPath);
-  await mkdir(dirname(path), { recursive: true });
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   await writeFile(path, JSON.stringify(pending), { mode: 0o600 });
 }
 
