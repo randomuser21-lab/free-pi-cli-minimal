@@ -134,4 +134,47 @@ describe("fast bounded edit diff", () => {
       patched.applyEditsToNormalizedContent("a xx b xx c\n", [{ oldText: "xx", newText: "y" }], "p"),
     ).toThrow(/Found 2 occurrences/);
   });
+
+  test("empty fuzzy oldText reports not found instead of looping", async () => {
+    const patched = await loadPatchedEditDiff();
+    expect(() =>
+      patched.applyEditsToNormalizedContent("if x:\n    pass\n", [{ oldText: "\t", newText: "    " }], "h.py"),
+    ).toThrow(/Could not find the exact text/);
+    expect(() =>
+      patched.applyEditsToNormalizedContent(
+        "a\nb\n",
+        [
+          { oldText: "a", newText: "A" },
+          { oldText: "\u00a0", newText: " " },
+        ],
+        "h.py",
+      ),
+    ).toThrow(/Could not find edits\[1\]/);
+    expect(() => patched.applyEditsToNormalizedContent("a\nb\n", [{ oldText: "   ", newText: "x" }], "h.py")).toThrow(
+      /Could not find the exact text/,
+    );
+  });
+
+  test("diff line numbers stay correct when a blank line opens the context window", async () => {
+    const [patched, original] = await Promise.all([loadPatchedEditDiff(), originalEditDiffModule()]);
+    const content = [
+      "const a = 1;",
+      "",
+      "function f() {",
+      "const x = 1;",
+      "const y = 2;",
+      "return x + y;",
+      "}",
+      "",
+    ].join("\n");
+    const result = patched.applyEditsToNormalizedContent(
+      content,
+      [{ oldText: "return x + y;", newText: "return x + y + 1;" }],
+      "f.js",
+    );
+    const expected = original.generateDiffString(result.baseContent, result.newContent);
+    const withHint = patched.generateDiffString(result.baseContent, result.newContent, 4, result.hint);
+    expect(withHint.diff).toBe(expected.diff);
+    expect(withHint.firstChangedLine).toBe(expected.firstChangedLine);
+  });
 });

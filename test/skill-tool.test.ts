@@ -423,7 +423,9 @@ describe("find_skill", () => {
     expect(JSON.parse((await s.run({ id })).content[0].text).content).toMatch(
       /skill-helpers[\\/]validate-findings\.cjs/,
     );
-    expect((await setup(() => ({ ...skill, content: "{{helper:../unknown}}" })).run({ id })).isError).toBe(true);
+    const unknown = await setup(() => ({ ...skill, content: "node {{helper:../unknown}}" })).run({ id });
+    expect(unknown.isError).toBeFalsy();
+    expect(JSON.parse(unknown.content[0].text).content).toContain("[unavailable helper: ../unknown]");
   });
 
   test("refuses malformed, mismatched, redirected and oversized responses", async () => {

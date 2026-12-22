@@ -99,7 +99,18 @@ describe("slash-command registration & /help contract", () => {
     const names = cmds.map((c) => c.name);
 
     // Core free-pi commands + pi-mcp's /mcp present in every signed-in session
-    for (const expected of ["help", "exit", "close-other-session", "rename", "btw", "usage", "jobs", "tools", "mcp"]) {
+    for (const expected of [
+      "help",
+      "exit",
+      "close-other-session",
+      "rename",
+      "btw",
+      "usage",
+      "jobs",
+      "tools",
+      "mcp",
+      "spend-bonus-credits",
+    ]) {
       expect(names).toContain(expected);
     }
 
@@ -111,7 +122,6 @@ describe("slash-command registration & /help contract", () => {
     expect(names).not.toContain("connect");
     expect(names).not.toContain("disconnect");
     expect(names).not.toContain("hive");
-    expect(names).not.toContain("spend-bonus-credits");
     expect(names).not.toContain("invite");
     expect(names).not.toContain("referrals");
     expect(names).not.toContain("redeem");
@@ -142,9 +152,8 @@ describe("slash-command registration & /help contract", () => {
     const cmds = collectRegisteredCommands(baseOpts({ savedCredits }));
     const names = cmds.map((c) => c.name);
     expect(names).not.toContain("gift");
-    expect(names).not.toContain("spend-bonus-credits");
+    expect(names).not.toContain("invite");
     const help = helpLines(cmds).join("\n");
     expect(help).not.toContain("/gift");
-    expect(help).not.toContain("/spend-bonus-credits");
   });
 });

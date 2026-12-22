@@ -293,6 +293,17 @@ describe("M1 lazy compacted history", () => {
     expect(reopenedEntries.some((e) => e.id === newId)).toBe(true);
     expect(reopenedEntries.find((e) => e.id === newId)!.message!.content).toBe("appended after resume");
 
+    // A tampered sidecar record fails its chained checksum and falls back to the transcript on disk.
+    const idxBefore = readFileSync(idxFile, "utf8");
+    const tampered = idxBefore.replace("sidecar summary", "sidecar Xummary");
+    expect(tampered).not.toBe(idxBefore);
+    writeFileSync(idxFile, tampered);
+    const fromTampered = SessionManager.open(file, sessionDir);
+    const tamperedText = JSON.stringify(fromTampered.getEntries());
+    expect(tamperedText).toContain("old sidecar");
+    expect(tamperedText).not.toContain("sidecar Xummary");
+    expect(tamperedText).toContain("sidecar summary");
+
     // A stale/corrupt sidecar falls back to the normal loader and rebuilds.
     writeFileSync(idxFile, "GARBAGE\n");
     const fromFallback = SessionManager.open(file, sessionDir);
@@ -422,5 +433,38 @@ describe("M1 lazy compacted history", () => {
     } finally {
       clearInterval(timer);
     }
+  });
+
+  test("compaction after transcript recreation reads the new inode, not a stale fd", () => {
+    const cwd = tempDir("freepi-stale-cwd-");
+    const sessionDir = join(tempDir("freepi-stale-root-"), "sessions");
+    const sm = SessionManager.create(cwd, sessionDir);
+    const file = sm.getSessionFile()!;
+    sm.appendMessage({ role: "user", content: `old ${"x".repeat(4000)}`, timestamp: 1 } as never);
+    const keptId = sm.appendMessage({ role: "user", content: "kept", timestamp: 2 } as never);
+    sm.appendCompaction("summary", keptId, 100, undefined, false);
+    // Delete the transcript mid-session; the next append recreates it on a new inode.
+    rmSync(sessionDir, { recursive: true, force: true });
+    const aId = sm.appendMessage({
+      role: "user",
+      content: `after delete A ${"y".repeat(6000)}`,
+      timestamp: 3,
+    } as never);
+    const bId = sm.appendMessage({ role: "user", content: "after delete B", timestamp: 4 } as never);
+    expect(existsSync(file)).toBe(true);
+    // A second compaction must release the newly appended messages from the new file.
+    sm.appendCompaction("summary 2", bId, 200, undefined, false);
+    const entries = sm.getEntries() as Array<{
+      id: string;
+      message?: Record<string, unknown> & { content?: unknown };
+    }>;
+    const a = entries.find((e) => e.id === aId)!;
+    expect(String(a.message!.content)).toContain("after delete A yyyy");
+    // Delete again and append: the rewrite must keep the materialized content.
+    rmSync(sessionDir, { recursive: true, force: true });
+    sm.appendMessage({ role: "user", content: "final", timestamp: 5 } as never);
+    const raw = readFileSync(file, "utf8");
+    expect(raw).toContain("after delete A yyyy");
+    expect(raw).toContain("old xxxx");
   });
 });

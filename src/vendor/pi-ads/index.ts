@@ -57,6 +57,8 @@ export interface CreateAdsExtensionOptions {
    * call to one of these starts the ad fetch for that turn. Without them, a BYO-only turn never fetches.
    */
   freePiTools?: readonly string[];
+  /** Called once per run (a user message, its queued follow-ups and retries) that ran only on the user's own key. Provider id only. */
+  onByoTurn?: (provider: string) => void;
 }
 
 /** Init function the cli calls with baseUrl + a token getter, decoupled from any credential-store detail. */
@@ -163,7 +165,7 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
       let launchAdPromise: Promise<void> | undefined;
       // The current run (from a user message until pi settles: queued follow-ups and retries included) started on the user's own key.
       // `escalated`: it has since used something free-pi serves, so it shows an ad.
-      let byoRun: { escalated: boolean } | undefined;
+      let byoRun: { provider?: string; escalated: boolean } | undefined;
       const renderBanner = async (ctx: ExtensionContext, trigger: AdTrigger, prompt?: string, noContext = false) => {
         if (stopped) return;
         // The response paints only while it still belongs to the turn that asked for it and that turn still shows ads.
@@ -241,6 +243,13 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
       const LAUNCH_AD_MAX_AGE_MS = 60 * 60_000;
       const LAUNCH_AD_WAIT_MS = 1_500;
       const settleRun = () => {
+        if (byoRun && !byoRun.escalated && byoRun.provider) {
+          try {
+            opts.onByoTurn?.(byoRun.provider);
+          } catch {
+            // telemetry must never break settling
+          }
+        }
         byoRun = undefined;
         setByoRun(false);
       };
@@ -258,7 +267,7 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
         }
         if (!queued && suppressAds) {
           // A run on the user's own key: no /ads/next, no banner. The launch ad is spent so the next free-pi message asks for its own.
-          byoRun = { escalated: false };
+          byoRun = { provider: ctx.model?.provider, escalated: false };
           setByoRun(true);
           launchTurnUnused = false;
           startTurn(); // drops any ad response still in flight for the previous run

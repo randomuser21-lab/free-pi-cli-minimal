@@ -39,6 +39,7 @@ const PI_CODING_FILES = [
   "dist/modes/interactive/theme/theme.js",
   "dist/modes/interactive/components/settings-selector.js",
   "dist/modes/interactive/interactive-mode.js",
+  "dist/modes/interactive/components/session-selector.js",
   "dist/core/slash-commands.js",
   "dist/utils/image-resize.js",
   "dist/core/tools/edit.js",

@@ -57,7 +57,7 @@ import {
   saveDefaultThinkingLevel,
 } from "./default-model";
 import { createActiveLimitTracker, createErrorNoticeExtension, NO_SERVING_RECOVERY } from "./error-notice";
-import { reportExperiment } from "./experiment-telemetry";
+import { postByoTurn, reportExperiment } from "./experiment-telemetry";
 import {
   inputPlaceholderForFolder,
   installBottomPin,
@@ -571,6 +571,7 @@ export function buildRuntimeOptions(
     adContext: opts.adContext,
     // A turn on the user's own key shows no ads, unless it also uses something free-pi serves (server tools).
     freePiTools: FREE_PI_SERVER_TOOLS,
+    onByoTurn: (provider) => postByoTurn({ baseUrl: opts.baseUrl, getToken: () => auth.getJwt(), provider }),
     onMe: (me) => {
       updateAllowanceCache(me);
     },

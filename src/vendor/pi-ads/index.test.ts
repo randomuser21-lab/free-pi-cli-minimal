@@ -25,7 +25,11 @@ function adResponse() {
 }
 
 /** `bannerGate`, when it returns a promise, holds that banner fetch until it resolves. */
-async function setup(bannerGate?: () => Promise<void> | undefined, tools = ["web_search", "find_skill"]) {
+async function setup(
+  bannerGate?: () => Promise<void> | undefined,
+  tools = ["web_search", "find_skill"],
+  onByoTurn?: (provider: string) => void,
+) {
   const handlers = new Map<string, Handler>();
   // The session, as pi keeps it: appendEntry adds a custom entry, like pi's SessionManager.
   const branch: Array<Record<string, unknown>> = [];
@@ -85,6 +89,7 @@ async function setup(bannerGate?: () => Promise<void> | undefined, tools = ["web
     fetchImpl,
     adContext: { redact: (x: string) => x },
     freePiTools: tools,
+    onByoTurn,
   }) as unknown as { factory: (pi: ExtensionAPI) => void; toolGate: { factory: (pi: ExtensionAPI) => void } };
   ext.factory(pi);
   // The main extension listens to no tool event: escalation lives in the gate, registered after every guard (see toolGate).
@@ -557,6 +562,29 @@ describe("bring your own key: no ads on a turn that runs only on the user's key"
     await t.userMessage();
     await t.agentEnd();
     expect(t.adRequests).toHaveLength(1); // only the launch ad
+    t.shutdown();
+  });
+
+  test("onByoTurn fires once per settled run that stayed on the user's own key", async () => {
+    const providers: string[] = [];
+    const t = await setup(undefined, undefined, (p) => providers.push(p));
+    t.setModel("openai");
+    await t.userMessage("first");
+    await t.queuedMessage("follow-up in the same run");
+    await t.agentEnd();
+    expect(providers).toEqual(["openai"]);
+    await t.userMessage("second");
+    await t.toolCall("web_search"); // escalated: this run uses a free-pi tool
+    await t.agentEnd();
+    expect(providers).toEqual(["openai"]);
+    t.setModel("free-pi");
+    await t.userMessage("free");
+    await t.agentEnd();
+    expect(providers).toEqual(["openai"]);
+    t.setModel("anthropic");
+    await t.userMessage("third");
+    await t.agentEnd();
+    expect(providers).toEqual(["openai", "anthropic"]);
     t.shutdown();
   });
 

@@ -32,18 +32,19 @@ describe("shared /me fetcher for the credit guards", () => {
     expect(calls).toBe(3);
   });
 
-  test("a failed fetch resolves undefined and is shared until the TTL", async () => {
+  test("a failed fetch resolves undefined and is not cached until the TTL", async () => {
     let calls = 0;
-    const get = createSharedMeFetcher({
+    const get = createSharedMeFetcher<{ value: string } | undefined>({
       getToken: () => "a",
       fetch: async () => {
         calls++;
-        throw new Error("down");
+        if (calls === 1) throw new Error("down");
+        return { value: "ok" };
       },
     });
     expect(await get()).toBeUndefined();
-    expect(await get()).toBeUndefined();
-    expect(calls).toBe(1);
+    expect(await get()).toEqual({ value: "ok" });
+    expect(calls).toBe(2);
   });
 
   test("withTimeout bounds a hung fetch and clears its timer when the fetch wins", async () => {

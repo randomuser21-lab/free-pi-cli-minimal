@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   EXPECTED_SDK_VERSIONS,
+  EXTRA_PATCHED_FILES,
   PATCH_REVISION,
   PATCH_STATE_FILE,
   PATCHED_PROVIDER_HELPER,
@@ -54,6 +55,10 @@ const MARKERS: Array<[string, string[]]> = [
     ["freePiThemeSettingRemoved"],
   ],
   ["@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js", ["freePiHighlightAllDisabled"]],
+  [
+    "@earendil-works/pi-coding-agent/dist/modes/interactive/components/session-selector.js",
+    ["freePiDeleteSidecar", "removeSidecar"],
+  ],
   ["@earendil-works/pi-coding-agent/dist/core/slash-commands.js", ["freePiSlashCommandsTrimmed"]],
   [
     "@earendil-works/pi-coding-agent/dist/utils/image-resize.js",
@@ -61,13 +66,16 @@ const MARKERS: Array<[string, string[]]> = [
   ],
   ["@gravity-ai/api/dist/index.mjs", ["freePiGravityAxiosStub"]],
   ["@gravity-ai/api/dist/index.js", ["freePiGravityAxiosStub"]],
-  ["@earendil-works/pi-ai/dist/api/openai-completions.js", ["parseStreamingJsonThrottle"]],
+  ["@earendil-works/pi-ai/dist/api/openai-completions.js", ["parseStreamingJsonThrottle", "freePiCatchFinalParse"]],
   ["@earendil-works/pi-ai/dist/utils/sanitize-unicode.js", ["freePiWellFormed"]],
   ["@earendil-works/pi-ai/dist/api/transform-messages.js", ["freePiNoImages"]],
   ["@earendil-works/pi-coding-agent/dist/core/tools/edit.js", ["freePiEditNoPatch", "freePiFastEditDiff"]],
   ["@earendil-works/pi-coding-agent/dist/core/tools/edit-diff.js", ["freePiFastEditDiff", "freePiBlockParts"]],
   ["@earendil-works/pi-coding-agent/dist/core/extensions/runner.js", ["freePiReadOnlyContext"]],
-  ["@earendil-works/pi-coding-agent/dist/core/tools/output-accumulator.js", ["freePiBackpressureDrain"]],
+  [
+    "@earendil-works/pi-coding-agent/dist/core/tools/output-accumulator.js",
+    ["freePiBackpressureDrain", "freePiTempFileError"],
+  ],
   ["@earendil-works/pi-coding-agent/dist/utils/child-process.js", ["freePiPauseAwareGrace", "onResume"]],
   ["@earendil-works/pi-coding-agent/dist/core/tools/bash.js", ["freePiBackpressure"]],
   ["@earendil-works/pi-coding-agent/dist/core/session-manager.js", ["freePiLazyLoad", "freePiOpenAsync("]],
@@ -129,13 +137,15 @@ describe("pristine SDK patch verification", () => {
     const statePath = pkgPath(root, PATCH_STATE_FILE);
     const state = JSON.parse(readFileSync(statePath, "utf8")) as {
       revision: number;
+      scriptHash: string;
       sdkVersions: Record<string, string>;
       files: Record<string, string>;
     };
     expect(state.revision).toBe(PATCH_REVISION);
+    expect(state.scriptHash).toMatch(/^[a-f0-9]{64}$/);
     expect(state.sdkVersions).toEqual(baseline.sdkVersions);
     expect(Object.keys(state.files).sort()).toEqual(
-      [...Object.keys(baseline.pristineFiles), PATCHED_PROVIDER_HELPER].sort(),
+      [...Object.keys(baseline.pristineFiles), PATCHED_PROVIDER_HELPER, ...EXTRA_PATCHED_FILES].sort(),
     );
 
     const snapshot = Object.fromEntries(

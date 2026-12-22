@@ -243,7 +243,11 @@ describe("renderer by mode", () => {
     );
     expect(s.view.redraws.size).toBe(2);
     expect(s.view.isPinned("t2")).toBe(true);
-    s.handlers.get("session_before_compact")!({}, s.ctx);
+    // A cancelled or failed /compact does not emit session_compact: keep pinned rows and redrawers until success.
+    expect(s.handlers.has("session_before_compact")).toBe(false);
+    expect(s.view.redraws.size).toBe(2);
+    expect(s.view.isPinned("t2")).toBe(true);
+    s.handlers.get("session_compact")!({}, s.ctx);
     expect(s.view.redraws.size).toBe(0);
     expect(s.view.isPinned("t2")).toBe(false);
     // Rows re-rendered after compaction register fresh closures.

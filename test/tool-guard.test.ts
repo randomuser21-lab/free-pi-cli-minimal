@@ -304,3 +304,59 @@ describe("createToolGuardExtension — MCP names (2026-10-13)", () => {
     },
   );
 });
+
+describe("legacy credential files", () => {
+  test("inherited BYO, Agent Drive and Secret Shield files stay blocked and redacted", async () => {
+    const home = mkdtempSync(join(tmpdir(), "freepi-legacy-home-"));
+    const agentDir = join(home, ".free-pi", "agent");
+    const cwd = mkdtempSync(join(tmpdir(), "freepi-legacy-cwd-"));
+    try {
+      const { mkdirSync } = require("node:fs") as typeof import("node:fs");
+      mkdirSync(agentDir, { recursive: true });
+      const byo = JSON.stringify({ openrouter: "sk-or-v1-legacysecret0123456789abcdef" });
+      writeFileSync(join(home, ".free-pi", "byo-credentials.json"), byo);
+      writeFileSync(join(agentDir, "agent-drive.json"), JSON.stringify({ drive_key: "drive-secret-key-123456" }));
+      writeFileSync(join(agentDir, "agent-drive-deadbeef.json"), JSON.stringify({ key: "hash-drive-secret-123456" }));
+      writeFileSync(join(agentDir, "secret-vault.json"), JSON.stringify({ note: "vault-secret-value-123456" }));
+      const place = { cwd, home, platform: process.platform };
+      for (const p of [
+        "~/.free-pi/byo-credentials.json",
+        "~/.free-pi/agent/agent-drive.json",
+        "~/.free-pi/agent/agent-drive-deadbeef.json",
+        "~/.free-pi/agent/secret-vault.json",
+      ]) {
+        expect(credentialAccessReason(agentDir, "read", { path: p }, place)).toContain("off limits");
+        expect(credentialAccessReason(agentDir, "bash", { command: `cat ${p}` }, place)).toContain("off limits");
+      }
+      const { pi, handlers } = createFakePi();
+      const ext = createToolGuardExtension({
+        baseUrl: "https://api.test",
+        getToken: () => "jwt",
+        allowedTools: ["bash"],
+        agentDir,
+      }) as { factory: (pi: ExtensionAPI) => void };
+      ext.factory(pi);
+      const onResult = handlers.get("tool_result")![0]! as unknown as (event: unknown, ctx: unknown) => unknown;
+      const out = (await onResult(
+        {
+          type: "tool_result",
+          toolName: "bash",
+          content: [
+            {
+              type: "text",
+              text: `bys: ${byo}\ndrive: drive-secret-key-123456 hash: hash-drive-secret-123456 vault: vault-secret-value-123456`,
+            },
+          ],
+        },
+        {},
+      )) as { content: Array<{ text: string }> };
+      expect(out.content[0]!.text).not.toContain("sk-or-v1-legacysecret");
+      expect(out.content[0]!.text).not.toContain("drive-secret-key-123456");
+      expect(out.content[0]!.text).not.toContain("hash-drive-secret-123456");
+      expect(out.content[0]!.text).not.toContain("vault-secret-value-123456");
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});

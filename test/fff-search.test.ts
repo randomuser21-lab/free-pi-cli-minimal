@@ -119,8 +119,8 @@ describe("fff hybrid search", () => {
       expect(await fffGrep(dir, { pattern }, undefined, ctx(dir))).toBeUndefined();
     }
 
-    // Single-token patterns without whitespace still use fff.
-    const singleToken = await fffGrep(dir, { pattern: "*.ts", literal: true }, undefined, ctx(dir));
+    // Single-token patterns without whitespace still use fff when the index finds a match.
+    const singleToken = await fffGrep(dir, { pattern: "TODO" }, undefined, ctx(dir));
     expect(singleToken).toBeDefined();
   });
 
@@ -165,7 +165,8 @@ describe("fff hybrid search", () => {
 
     const limited = await fffGrep(dir, { pattern: "TODO", limit: 2 }, undefined, ctx(dir));
     const limitedText = limited!.content[0].text;
-    expect(limitedText).toContain("[2 matches limit reached. Use limit=4 for more, or refine pattern]");
+    expect(limitedText).toContain("2 matches limit reached. Use limit=4 for more, or refine pattern.");
+    expect(limitedText).toContain("files larger than 10 MiB and UTF-16 files were not searched");
     expect(limitedText.split("\n").filter((line) => line.includes("TODO"))).toHaveLength(2);
     expect(limited!.details?.matchLimitReached).toBe(2);
 
@@ -175,9 +176,9 @@ describe("fff hybrid search", () => {
     expect(longText).toContain("Some lines truncated to 500 chars. Use read tool to see full lines");
     expect(long!.details?.linesTruncated).toBe(true);
 
+    // An empty fast-index result is not authoritative (large/UTF-16/recent files): fall back to rg.
     const none = await fffGrep(dir, { pattern: "definitely_not_present_xyz" }, undefined, ctx(dir));
-    expect(none!.content[0].text).toBe("No matches found");
-    expect(none!.details).toBeUndefined();
+    expect(none).toBeUndefined();
 
     await expect(fffGrep(dir, { pattern: "TODO" }, AbortSignal.abort(), ctx(dir))).rejects.toThrow("Operation aborted");
   });
@@ -205,31 +206,34 @@ describe("fff hybrid search", () => {
     expect(findRes.content[0].text).not.toContain("root.ts");
   });
 
-  test("glob handles narrow paths, limits, no-match and broad-pattern fallback", async () => {
+  test("glob handles narrow cased paths, limits, no-match and broad-pattern fallback", async () => {
     const dir = makeRepo();
+    writeFileSync(join(dir, "src", "Upper.TS"), "// upper\n");
+    writeFileSync(join(dir, "src", "nested", "Deep.TS"), "// deep\n");
     expect(await warmFff(dir)).toBe(true);
 
-    const all = await fffGlob(dir, { pattern: "src/**/*.ts" }, undefined, ctx(dir));
+    const all = await fffGlob(dir, { pattern: "src/**/*.TS" }, undefined, ctx(dir));
     const text = all!.content[0].text;
-    expect(text).toContain("src/a.ts");
-    expect(text).toContain("src/b.ts");
-    expect(text).toContain("src/nested/c.ts");
+    expect(text).toContain("src/Upper.TS");
+    expect(text).toContain("src/nested/Deep.TS");
     expect(text).not.toContain("root.ts");
     expect(all!.details).toBeUndefined();
 
-    const limited = await fffGlob(dir, { pattern: "src/**/*.ts", limit: 1 }, undefined, ctx(dir));
+    const limited = await fffGlob(dir, { pattern: "src/**/*.TS", limit: 1 }, undefined, ctx(dir));
     expect(limited!.content[0].text).toContain("1 results limit reached. Use limit=2 for more, or refine pattern");
-    expect(limited!.content[0].text.split("\n").filter((line) => line.endsWith(".ts"))).toHaveLength(1);
+    expect(limited!.content[0].text.split("\n").filter((line) => line.endsWith(".TS"))).toHaveLength(1);
     expect(limited!.details?.resultLimitReached).toBe(1);
 
-    const none = await fffGlob(dir, { pattern: "src/absent/**/*.ts" }, undefined, ctx(dir));
-    expect(none!.content[0].text).toBe("No files found matching pattern");
+    const none = await fffGlob(dir, { pattern: "src/Absent/**/*.TS" }, undefined, ctx(dir));
+    expect(none).toBeUndefined();
 
-    // Broad globs and subdirectory roots stay on fd.
-    expect(await fffGlob(dir, { pattern: "*.ts" }, undefined, ctx(dir))).toBeUndefined();
-    expect(await fffGlob(dir, { pattern: "**/*.ts" }, undefined, ctx(dir))).toBeUndefined();
-    expect(await fffGlob(dir, { pattern: "src/**/*.ts", path: "src" }, undefined, ctx(dir))).toBeUndefined();
-    await expect(fffGlob(dir, { pattern: "src/**/*.ts" }, AbortSignal.abort(), ctx(dir))).rejects.toThrow(
+    // Broad/uncased globs (fd smart-case and subdirectory-wildcard semantics) stay on fd.
+    expect(await fffGlob(dir, { pattern: "src/**/*.ts" }, undefined, ctx(dir))).toBeUndefined();
+    expect(await fffGlob(dir, { pattern: "src/*" }, undefined, ctx(dir))).toBeUndefined();
+    expect(await fffGlob(dir, { pattern: "*.TS" }, undefined, ctx(dir))).toBeUndefined();
+    expect(await fffGlob(dir, { pattern: "**/*.TS" }, undefined, ctx(dir))).toBeUndefined();
+    expect(await fffGlob(dir, { pattern: "src/**/*.TS", path: "src" }, undefined, ctx(dir))).toBeUndefined();
+    await expect(fffGlob(dir, { pattern: "src/**/*.TS" }, AbortSignal.abort(), ctx(dir))).rejects.toThrow(
       "Operation aborted",
     );
   });

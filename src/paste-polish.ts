@@ -53,9 +53,19 @@ export function formatPasteMarker(id: number, text: string): string {
   return `[paste #${id} ${normalized.length} chars]`;
 }
 
+/** Decodes tmux csi-u Ctrl+<letter> encodings (notably newlines as ESC[106;5u) like pi-tui Editor. */
+function decodeCsiUControls(text: string): string {
+  return text.replace(/\x1b\[(\d+);5u/g, (_match, code) => {
+    const cp = Number(code);
+    if (cp >= 97 && cp <= 122) return String.fromCharCode(cp - 96);
+    if (cp >= 65 && cp <= 90) return String.fromCharCode(cp - 64);
+    return "";
+  });
+}
+
 /** Strips unsafe C0 control chars (< 0x20 except \n and \t) and normalizes line endings + tabs like pi-tui Editor. */
-function sanitizePastedText(text: string): string {
-  return text
+export function sanitizePastedText(text: string): string {
+  return decodeCsiUControls(text)
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n")
     .replace(/\t/g, "    ")
@@ -111,6 +121,8 @@ export function installPastePolish(mode: object, opts: PastePolishOptions = {}):
   const watchdogMs = opts.watchdogMs ?? PASTE_WATCHDOG_MS;
   let editorWatchdog: ReturnType<typeof setTimeout> | undefined;
   let stdinWatchdog: ReturnType<typeof setTimeout> | undefined;
+  let editorRecovering = false;
+  let stdinRecovering = false;
 
   const clearWatchdogs = () => {
     if (editorWatchdog) {
@@ -126,6 +138,27 @@ export function installPastePolish(mode: object, opts: PastePolishOptions = {}):
   const editor = m.defaultEditor ?? m.editor;
   if (editor && typeof editor.handleInput === "function") {
     const origHandleInput = editor.handleInput.bind(editor);
+    const armEditorWatchdog = () => {
+      if (editorWatchdog) clearTimeout(editorWatchdog);
+      editorWatchdog = setTimeout(() => {
+        editorWatchdog = undefined;
+        if (!editor.isInPaste) {
+          editorRecovering = false;
+          return;
+        }
+        // First silence: keep accepting data as paste (the end marker may still arrive late). Second silence:
+        // close the stuck paste so input never locks permanently, without ever interpreting continuation CRs as submit.
+        if (!editorRecovering) {
+          editorRecovering = true;
+          armEditorWatchdog();
+          return;
+        }
+        editorRecovering = false;
+        origHandleInput(PASTE_END);
+        m.ui?.requestRender?.();
+      }, watchdogMs);
+      editorWatchdog.unref?.();
+    };
     editor.handleInput = (data: string) => {
       // Fallback paste key (non-Latin Alt+V like Russian \x1bм)
       if (!editor.isInPaste && isFallbackPasteKey(data) && typeof editor.onPasteImage === "function") {
@@ -133,19 +166,14 @@ export function installPastePolish(mode: object, opts: PastePolishOptions = {}):
         return;
       }
       origHandleInput(data);
-      // Stuck-paste watchdog: if a terminal drops \x1b[201~, flush after watchdogMs so input never locks permanently.
-      if (editor.isInPaste) {
-        if (editorWatchdog) clearTimeout(editorWatchdog);
-        editorWatchdog = setTimeout(() => {
+      // Stuck-paste watchdog: if a terminal drops \x1b[201~, flush after two watchdog periods so input never locks.
+      if (editor.isInPaste) armEditorWatchdog();
+      else {
+        editorRecovering = false;
+        if (editorWatchdog) {
+          clearTimeout(editorWatchdog);
           editorWatchdog = undefined;
-          if (!editor.isInPaste) return;
-          origHandleInput(PASTE_END);
-          m.ui?.requestRender?.();
-        }, watchdogMs);
-        editorWatchdog.unref?.();
-      } else if (editorWatchdog) {
-        clearTimeout(editorWatchdog);
-        editorWatchdog = undefined;
+        }
       }
     };
   }
@@ -203,25 +231,40 @@ export function installPastePolish(mode: object, opts: PastePolishOptions = {}):
     if (!stdinBuf || typeof stdinBuf.process !== "function" || patchedBuffers.has(stdinBuf)) return;
     patchedBuffers.add(stdinBuf);
     const origProcess = stdinBuf.process.bind(stdinBuf);
+    const armStdinWatchdog = (buf: StdinBufferLike) => {
+      if (stdinWatchdog) clearTimeout(stdinWatchdog);
+      stdinWatchdog = setTimeout(() => {
+        stdinWatchdog = undefined;
+        if (!buf.pasteMode) {
+          stdinRecovering = false;
+          return;
+        }
+        // Keep buffering as paste while a late end marker or continuation arrives; only close after a second silence.
+        if (!stdinRecovering) {
+          stdinRecovering = true;
+          armStdinWatchdog(buf);
+          return;
+        }
+        stdinRecovering = false;
+        const buffered = buf.pasteBuffer ?? "";
+        buf.pasteMode = false;
+        buf.pasteBuffer = "";
+        if (buffered && typeof buf.emit === "function") {
+          buf.emit("paste", buffered);
+        }
+        m.ui?.requestRender?.();
+      }, watchdogMs);
+      stdinWatchdog.unref?.();
+    };
     stdinBuf.process = (data: Buffer | string) => {
       origProcess(data);
-      if (stdinBuf.pasteMode) {
-        if (stdinWatchdog) clearTimeout(stdinWatchdog);
-        stdinWatchdog = setTimeout(() => {
+      if (stdinBuf.pasteMode) armStdinWatchdog(stdinBuf);
+      else {
+        stdinRecovering = false;
+        if (stdinWatchdog) {
+          clearTimeout(stdinWatchdog);
           stdinWatchdog = undefined;
-          if (!stdinBuf.pasteMode) return;
-          const buffered = stdinBuf.pasteBuffer ?? "";
-          stdinBuf.pasteMode = false;
-          stdinBuf.pasteBuffer = "";
-          if (buffered && typeof stdinBuf.emit === "function") {
-            stdinBuf.emit("paste", buffered);
-          }
-          m.ui?.requestRender?.();
-        }, watchdogMs);
-        stdinWatchdog.unref?.();
-      } else if (stdinWatchdog) {
-        clearTimeout(stdinWatchdog);
-        stdinWatchdog = undefined;
+        }
       }
     };
   };

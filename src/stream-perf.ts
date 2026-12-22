@@ -16,6 +16,29 @@ export const FAST_TAIL_CHARS = 4000;
 const STREAM_PATCH = Symbol.for("free-pi.stream-render-perf");
 const MERMAID_GUARD = Symbol.for("free-pi.mermaid-markdown-guard");
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const LIST_ITEM_RE = /^( {0,3})([-*+]|\d+[.)])([ \t]+)/;
+function matchFence(line: string): RegExpExecArray | null {
+  const match = FENCE_RE.exec(line);
+  if (!match) return null;
+  // Backtick fence info strings may not contain a backtick (CommonMark), e.g. "```js``` is the tag".
+  if (match[1]![0] === "`" && (match[2] ?? "").includes("`")) return null;
+  return match;
+}
+function hasReferenceLinks(text: string): boolean {
+  return /^ {0,3}\[[^\]\n]+\]:\s*\S/m.test(text) || /\]\[[^\]\n]*\]/.test(text);
+}
+function nextNonBlankLine(text: string, from: number): string | undefined {
+  let pos = from;
+  while (pos <= text.length) {
+    const nl = text.indexOf("\n", pos);
+    const end = nl === -1 ? text.length : nl;
+    const line = text.slice(pos, end);
+    if (line.trim() !== "") return line;
+    if (nl === -1) return undefined;
+    pos = nl + 1;
+  }
+  return undefined;
+}
 
 // The TUI wires this to mode.ui.requestRender(); a throttled component update that lands
 // after handleEvent returned (a model pause) must still repaint the new text.
@@ -89,13 +112,15 @@ function splitStreamingBlocks(text: string): { blocks: string[]; tail: string } 
   let inFence = false;
   let fenceChar = "";
   let fenceLen = 0;
+  let inList = false;
+  let inIndentedCode = false;
   let pos = 0;
   while (pos <= text.length) {
     const nl = text.indexOf("\n", pos);
     const end = nl === -1 ? text.length : nl;
     const line = text.slice(pos, end);
     const lineEnd = nl === -1 ? text.length : nl + 1;
-    const fence = FENCE_RE.exec(line);
+    const fence = matchFence(line);
     if (fence) {
       const marker = fence[1]!;
       if (!inFence) {
@@ -112,12 +137,36 @@ function splitStreamingBlocks(text: string): { blocks: string[]; tail: string } 
       haveContent = true;
     } else if (!inFence && line.trim() === "") {
       if (haveContent) {
-        blocks.push(text.slice(blockStart, lineEnd));
-        blockStart = lineEnd;
-        haveContent = false;
+        // A blank line inside a loose list or an indented code block does not end the block.
+        let continues = false;
+        if (inList || inIndentedCode) {
+          const next = nextNonBlankLine(text, lineEnd);
+          if (next !== undefined) {
+            if (inList) continues = LIST_ITEM_RE.test(next) || /^( {2,}|\t)\S/.test(next);
+            else continues = /^( {4}|\t)\S/.test(next);
+          }
+        }
+        if (!continues) {
+          blocks.push(text.slice(blockStart, lineEnd));
+          blockStart = lineEnd;
+          haveContent = false;
+          inList = false;
+          inIndentedCode = false;
+        }
       }
     } else if (line.trim() !== "") {
       haveContent = true;
+      if (!inFence) {
+        if (LIST_ITEM_RE.test(line)) {
+          inList = true;
+          inIndentedCode = false;
+        } else if (/^( {4}|\t)\S/.test(line)) {
+          if (!inList) inIndentedCode = true;
+        } else {
+          inList = false;
+          inIndentedCode = false;
+        }
+      }
     }
     if (nl === -1) break;
     pos = nl + 1;
@@ -194,7 +243,7 @@ function applyDefaultStyle(text: string, source: MarkdownLike): string {
 function openFenceInfo(tail: string): { lang: string; body: string } | undefined {
   const lines = tail.split("\n");
   const first = lines[0] ?? "";
-  const match = FENCE_RE.exec(first);
+  const match = matchFence(first);
   if (!match) return undefined;
   const marker = match[1]!;
   const ch = marker[0]!;
@@ -215,60 +264,10 @@ function openFenceInfo(tail: string): { lang: string; body: string } | undefined
   return { lang, body: lines.slice(1).join("\n") };
 }
 
-function charColumns(cp: number): number {
-  if (cp >= 32 && cp < 127) return 1;
-  if (cp >= 0x0300 && cp <= 0x036f) return 0;
-  if (
-    (cp >= 0x1100 && cp <= 0x115f) ||
-    (cp >= 0x2e80 && cp <= 0xa4cf) ||
-    (cp >= 0xac00 && cp <= 0xd7a3) ||
-    (cp >= 0xf900 && cp <= 0xfaff) ||
-    (cp >= 0xfe30 && cp <= 0xfe6f) ||
-    (cp >= 0xff00 && cp <= 0xff60) ||
-    (cp >= 0xffe0 && cp <= 0xffe6) ||
-    (cp >= 0x1f300 && cp <= 0x1faff)
-  ) {
-    return 2;
-  }
-  return 1;
-}
-
-/** Fast word-wrap for long plain streaming lines (no ANSI); falls back for styled text. */
+/** Wraps a long plain streaming line with pi-tui's exact width/grapheme logic. */
 function fastWrapLine(text: string, width: number): string[] {
   if (!text) return [""];
-  if (text.includes("\x1b")) return wrapTextWithAnsi(text, width);
-  const lines: string[] = [];
-  let start = 0;
-  let lineWidth = 0;
-  let lastSpace = -1;
-  let idx = 0;
-  while (idx < text.length) {
-    const cp = text.codePointAt(idx)!;
-    const len = cp > 0xffff ? 2 : 1;
-    const w = charColumns(cp);
-    if (lineWidth + w > width && idx > start) {
-      if (lastSpace > start) {
-        lines.push(text.slice(start, lastSpace));
-        start = lastSpace + 1;
-        lineWidth = 0;
-        for (let j = start; j < idx; ) {
-          const c = text.codePointAt(j)!;
-          lineWidth += charColumns(c);
-          j += c > 0xffff ? 2 : 1;
-        }
-      } else {
-        lines.push(text.slice(start, idx));
-        start = idx;
-        lineWidth = 0;
-      }
-      lastSpace = -1;
-    }
-    lineWidth += w;
-    if (cp === 32) lastSpace = idx;
-    idx += len;
-  }
-  if (start < text.length) lines.push(text.slice(start));
-  return lines.length > 0 ? lines : [""];
+  return wrapTextWithAnsi(text, width);
 }
 
 function cachedLines(cache: BlockCache, key: string, make: () => string[]): string[] {
@@ -351,7 +350,12 @@ export function renderStreamingMarkdown(source: MarkdownLike, width: number, cac
     cache.last = { text: source.text, width, style, lines: [] };
     return [];
   }
-  const normalized = transformed.replace(/\t/g, "   ");
+  if (hasReferenceLinks(transformed)) {
+    const lines = source.render(width);
+    cache.last = { text: source.text, width, style, lines };
+    return lines;
+  }
+  const normalized = transformed.replace(/\r\n?/g, "\n").replace(/\t/g, "   ");
   const { blocks, tail } = splitStreamingBlocks(normalized);
   const out: string[] = [];
   for (const block of blocks) {

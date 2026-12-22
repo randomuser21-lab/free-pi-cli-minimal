@@ -24,6 +24,10 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 - Skill helpers: every helper file (including `report-schema.json`) is extracted in the compiled binary, unknown helpers no longer make a whole guide unavailable, and the validators reject `:`/`\` in relative paths.
 - `install.sh` never deletes an arbitrary `FREEPI_SRC_DIR` (marker + origin check), honors a changed `FREEPI_REPO_URL`, keeps the build lock while its PID is alive, and swaps the runtime only after the staged binary passes its check.
 - Transcript windowing preserves OSC 133;A prompt markers (Ctrl+Up/Down works in long sessions), clamps scroll position after collapses, and keeps pinned error/sponsor rows when `/compact` is cancelled or fails.
+- Paste watchdogs keep buffering as paste across a dropped end marker (no CR ever submits a partial prompt), and tmux csi-u control sequences inside pastes decode to real newlines before collapsing.
+- Streaming markdown keeps lists, indented code, reference links, CRLF code blocks and emoji widths identical to the final render, and blocks that look like backtick fences with backticks in the info string are not misparsed.
+- Count-only `/telemetry/byo-turn` pings are restored for runs that settle entirely on the user's own key (provider id only).
+- Exact-match `edit` behavior is kept intentionally: visually similar but different text is no longer rejected as ambiguous.
 - Added regression tests for credential/crypto detection, the slash-command/extension/tool allowlist contract, and the new SDK patches.
 
 ## Cleanup follow-up (0.6.44)
@@ -34,7 +38,7 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 - Restored the local `/usage` command (allowance, credits, premium balance, refill and optional token stats).
 - Removed referral/campaign attribution plumbing (`--ref`, `--src`, `attribution.json`, `signup_src`/`referral_code` fields) and unused client `/me` fields.
 - Removed unused devDependencies (`@dennisonbertram/agent-drive`, `tweetnacl`), stale `rapports/` audit files and outdated fork metadata.
-- Removed dead ads options/paths (`REFRESH_ON_TURN_END`, `onByoTurn`), the stale `.mirror-state.json`, and unused `MeResponseSchema` fields.
+- Removed dead ads options/paths (`REFRESH_ON_TURN_END`), the stale `.mirror-state.json`, and unused `MeResponseSchema` fields.
 - Hardened SDK patch tests with a pre-patch fixture and refreshed fork contributing/copy tests.
 
 ## Fork cleanup

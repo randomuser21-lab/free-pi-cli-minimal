@@ -60,12 +60,18 @@ async function loadMcpRuntime(): Promise<{
   McpServerConnection: { prototype: { oauthSettings(): { clientName?: string; clientRegistration?: string } } };
 }> {
   try {
-    // Bundled specifier: in the compiled binary this resolves to the same chunk the bundled mcp CLI uses.
-    return (await import("@freepi/pi-mcp-runtime")) as never;
+    // Static re-export from the bundled MCP CLI chunk: works in the compiled binary too.
+    const bundled = (await import("./mcp-cli")) as {
+      McpServerConnection?: {
+        prototype: { oauthSettings(): { clientName?: string; clientRegistration?: string } };
+      };
+    };
+    if (bundled.McpServerConnection) return { McpServerConnection: bundled.McpServerConnection };
   } catch {
-    const path = join(dirname(piMcpCliPath()), "runtime.js");
-    return (await import(pathToFileURL(path).href)) as never;
+    // Fall through to the on-disk runtime for custom installs.
   }
+  const path = join(dirname(piMcpCliPath()), "runtime.js");
+  return (await import(pathToFileURL(path).href)) as never;
 }
 
 /** Sign-in pages show the app name the client registers with ("pi" by default). A name set in mcp.json still wins. */

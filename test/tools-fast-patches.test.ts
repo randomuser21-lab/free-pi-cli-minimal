@@ -205,3 +205,32 @@ describe("fast read/ls SDK patches", () => {
     expect(stats).toContain("/tmp/remote/dir");
   });
 });
+
+describe("temp-file error handling patch", () => {
+  test("closeTempFile rejects quickly when the temp-file stream failed", async () => {
+    const outputPath = join(
+      PKG_DIR,
+      "node_modules/@earendil-works/pi-coding-agent/dist/core/tools/output-accumulator.js",
+    );
+    const { OutputAccumulator } = await import(pathToFileURL(outputPath).href);
+    const badTmp = join(tempDir("freepi-bad-tmp-"), "missing");
+    const previousTmpdir = process.env.TMPDIR;
+    process.env.TMPDIR = badTmp;
+    try {
+      const acc = new OutputAccumulator({ maxBytes: 16, maxLines: 1, tempFilePrefix: "freepi-test" });
+      acc.append(Buffer.from("x".repeat(200)));
+      acc.finish();
+      const outcome = await Promise.race([
+        acc.closeTempFile().then(
+          () => "resolved",
+          () => "rejected",
+        ),
+        new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 1000)),
+      ]);
+      expect(outcome).toBe("rejected");
+    } finally {
+      if (previousTmpdir === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = previousTmpdir;
+    }
+  });
+});

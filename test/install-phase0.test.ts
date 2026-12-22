@@ -83,6 +83,7 @@ describe("SDK patch script", () => {
     ).toContain("freePiNoImages");
     expect(readFileSync(join(piDist, "core/extensions/runner.js"), "utf8")).toContain("freePiReadOnlyContext");
     expect(outputAcc).toContain("freePiBackpressureDrain");
+    expect(outputAcc).toContain("freePiTempFileError");
     expect(outputAcc).toContain("waitForDrain()");
     expect(childProcess).toContain("freePiPauseAwareGrace");
     expect(childProcess).toContain("onResume");
@@ -302,7 +303,7 @@ describe("SDK patch script", () => {
     expect(install).toContain("scripts/patch-sdk.ts");
     expect(install).toContain("scripts/build-runtime.ts");
     expect(install).toContain("rtk-oss-");
-    expect(install).toContain("CACHE_VERSION=14");
+    expect(install).toContain("CACHE_VERSION=16");
     expect(install).toContain('rm -rf "$SRC_DIR/node_modules"');
     expect(install).toContain("--compile --aot --minify");
     expect(install).toContain("failed its startup check");

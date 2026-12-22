@@ -130,6 +130,36 @@ describe("streaming markdown renderer", () => {
     expect(stripTerminalSequences(lines.join("\n"))).toContain("Voici une explication");
   });
 
+  test("streaming keeps markdown constructs exact beyond 4000 chars", () => {
+    const theme = getMarkdownTheme();
+    const filler = "Un paragraphe de remplissage suffisamment long pour dépasser le seuil. ".repeat(80);
+    const cases: Array<[string, string]> = [
+      ["loose ordered list", `1. first\n\n1. second\n\n1. third\n\n${filler}`],
+      ["indented list continuation", `- item\n\n    continued paragraph\n\n${filler}`],
+      ["indented code block with blank line", `    const a = 1;\n\n    const b = 2;\n\n${filler}`],
+      ["reference link defined later", `See [docs][d].\n\n${filler}\n\n[d]: https://example.test\n`],
+      ["backticks in a fence-looking line", `\`\`\`js\`\`\` is the tag\`\`\`\n\nplain text\n\n${filler}`],
+    ];
+    for (const [name, text] of cases) {
+      expect(text.length).toBeGreaterThan(4000);
+      const source = new Markdown(text, 1, 0, theme);
+      const expected = source.render(60);
+      const actual = renderStreamingMarkdown(new Markdown(text, 1, 0, theme) as never, 60, newBlockCache());
+      expect(actual, name).toEqual(expected);
+    }
+  });
+
+  test("streaming handles CRLF code blocks and emoji width", () => {
+    const theme = getMarkdownTheme();
+    const crlf = `\`\`\`ts\r\nconst a = 1;\r\n\r\nconst b = 2;\r\n\`\`\`\r\n${"x".repeat(4100)}`;
+    const crlfLines = renderStreamingMarkdown(new Markdown(crlf, 1, 0, theme) as never, 60, newBlockCache());
+    expect(crlfLines.join("\n")).not.toContain("\r");
+    expect(stripTerminalSequences(crlfLines.join("\n"))).toContain("const b = 2;");
+    const emoji = `${"ok ".repeat(1600)}✅ ⚠️`;
+    const emojiLines = renderStreamingMarkdown(new Markdown(emoji, 1, 0, theme) as never, 60, newBlockCache());
+    expect(emojiLines.every((line) => visibleWidth(line) <= 60)).toBe(true);
+  });
+
   test("installed patch renders streaming content and forces the final text", () => {
     installStreamingRenderPatch();
     const component = new AssistantMessageComponent(undefined, false, undefined, "Thinking…", 1);

@@ -28,3 +28,22 @@ export function reportExperiment(opts: ReportExperimentOptions): void {
     redirect: "error",
   }).catch(() => {});
 }
+
+/** Count-only ping for a run that stayed on the user's own key: provider id, nothing else. Never throws. */
+export function postByoTurn(opts: {
+  baseUrl: string;
+  getToken: () => string | Promise<string>;
+  provider: string;
+  fetchImpl?: typeof fetch;
+}): void {
+  void (async () => {
+    const token = await opts.getToken();
+    await (opts.fetchImpl ?? fetch)(new URL("/telemetry/byo-turn", opts.baseUrl), {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ provider: opts.provider }),
+      signal: AbortSignal.timeout(3_000),
+      redirect: "error",
+    });
+  })().catch(() => {});
+}
