@@ -96,6 +96,29 @@ describe("fff hybrid search", () => {
     expect(await fffGrep(dir, { pattern: "TODO", path: "missing" }, undefined, ctx(dir))).toBeUndefined();
   });
 
+  test("grep avoids fff query constraint syntax so path/glob tokens stay literal", async () => {
+    const dir = makeRepo();
+    expect(await warmFff(dir)).toBe(true);
+
+    for (const pattern of [
+      "src/ foo",
+      "*.ts ALPHA",
+      "ALPHA *.md",
+      "foo src/",
+      "under .* line",
+      "foo [a-z]+ bar",
+      "!node_modules TODO",
+    ]) {
+      expect(await fffGrep(dir, { pattern }, undefined, ctx(dir))).toBeUndefined();
+    }
+
+    // Plain phrases without constraint tokens and single-token patterns still use fff.
+    const phrase = await fffGrep(dir, { pattern: "const first" }, undefined, ctx(dir));
+    expect(phrase!.content[0].text).toContain("src/a.ts:1: const first = 1;");
+    const singleToken = await fffGrep(dir, { pattern: "*.ts", literal: true }, undefined, ctx(dir));
+    expect(singleToken).toBeDefined();
+  });
+
   test("grep formats limits, long lines, no matches and abort", async () => {
     const dir = makeRepo();
     expect(await warmFff(dir)).toBe(true);

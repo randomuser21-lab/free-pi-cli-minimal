@@ -2,7 +2,8 @@
 // cases where its warm index beats spawning rg/fd, with an async, non-blocking
 // setup so the first call falls back and later calls use the ready index.
 //
-// - grep: no context, no glob filter, case-sensitive, search root == cwd.
+// - grep: no context, no glob filter, case-sensitive, search root == cwd, and no
+//   whitespace-separated fff file-constraint tokens ("*.ts code", "src/ code").
 // - find: path-bearing glob patterns only (broad patterns stay on fd).
 //
 // Everything here returns undefined to mean "use the normal rg/fd fallback".
@@ -178,11 +179,20 @@ export function resetFffForTests(): void {
   modulePromise = null;
 }
 
+function hasFffConstraintSyntax(pattern: string): boolean {
+  // fff.grep(query) parses whitespace-separated path/glob tokens as file constraints
+  // (e.g. "*.ts pattern", "src/ pattern"), even when they are not the first token.
+  const tokens = pattern.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length < 2) return false;
+  return tokens.some((token) => token.includes("/") || /[*?[\]{}]/.test(token) || token.startsWith("!"));
+}
+
 function canUseFffGrep(params: FastGrepParams): boolean {
   if (params.context && params.context > 0) return false;
   if (params.glob) return false;
   if (params.ignoreCase) return false;
   if (!params.pattern || params.pattern.includes("\n") || params.pattern.includes("\r")) return false;
+  if (hasFffConstraintSyntax(params.pattern)) return false;
   return true;
 }
 
