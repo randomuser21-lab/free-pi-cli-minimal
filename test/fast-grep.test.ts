@@ -40,8 +40,26 @@ if (pattern === "many") {
   for (let i = 1; i <= 5; i++) out(base + "/a.txt\\0" + i + ":match " + i);
   process.exit(0);
 }
-const line = args.includes("--fixed-strings") ? "literal \\"foo\\"" : args.includes("--ignore-case") ? "upper FOO" : "match foo";
-out(base + "/a.txt\\0" + (args.includes("--ignore-case") ? "2:" : "1:") + line);
+if (pattern === "huge") {
+  process.stdout.write(base + "/a.txt\\0" + "1:" + "x".repeat(200000) + "\\n", () => process.exit(0));
+} else if (pattern === "big") {
+  let pending = 1;
+  const line = "y".repeat(600);
+  const writeNext = () => {
+    while (pending <= 400) {
+      pending++;
+      if (!process.stdout.write(base + "/a.txt\\0" + (pending - 1) + ":" + line + "\\n")) {
+        process.stdout.once("drain", writeNext);
+        return;
+      }
+    }
+    process.exit(0);
+  };
+  writeNext();
+} else {
+  const line = args.includes("--fixed-strings") ? "literal \\"foo\\"" : args.includes("--ignore-case") ? "upper FOO" : "match foo";
+  out(base + "/a.txt\\0" + (args.includes("--ignore-case") ? "2:" : "1:") + line);
+}
 `;
 }
 
@@ -97,6 +115,26 @@ describe("fast grep execution", () => {
       expect(long.content[0]!.text).toContain("... [truncated]");
       expect(long.content[0]!.text).toContain("Some lines truncated to 500 chars");
       expect(long.details?.linesTruncated).toBe(true);
+    });
+  });
+
+  test("handles huge lines in bounded time and strips the duplicated truncation content", async () => {
+    await withFakeRg(async (_agentDir, cwd) => {
+      const huge = (await fastGrepExecute(cwd, { pattern: "huge" }, undefined, { cwd }, async () => ({
+        fallback: true,
+      }))) as { content: Array<{ text: string }>; details?: Record<string, unknown> };
+      expect(huge.content[0]!.text).toContain(`a.txt:1: ${"x".repeat(500)}... [truncated]`);
+      expect(huge.content[0]!.text.length).toBeLessThan(1000);
+      expect(huge.details?.linesTruncated).toBe(true);
+
+      const big = (await fastGrepExecute(cwd, { pattern: "big" }, undefined, { cwd }, async () => ({
+        fallback: true,
+      }))) as { content: Array<{ text: string }>; details?: { truncation?: Record<string, unknown> } };
+      expect(big.content[0]!.text).toContain("50.0KB limit reached");
+      const truncation = big.details?.truncation;
+      expect(truncation?.truncated).toBe(true);
+      expect(truncation?.totalBytes).toBeGreaterThan(50 * 1024);
+      expect(truncation).not.toHaveProperty("content");
     });
   });
 

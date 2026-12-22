@@ -14,6 +14,7 @@ import { posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, InlineExtension, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 import { type DestructiveOsCommandMatch, destructiveOsCommandReason } from "./os-command-guard";
+import { stripDetailsTruncationContent } from "./truncation-details";
 
 export { type DestructiveOsCommandMatch, destructiveOsCommandReason };
 
@@ -397,7 +398,7 @@ function secretValues(agentDir: string): string[] {
  * "agent/credentials.json", in any absolute or relative form) and replace any secret value from
  * those files with "[redacted]". This is what keeps a search of $HOME, / or ~/.free-pi from showing credentials.
  */
-export function credentialOutputFilter(agentDir: string): (text: string) => string {
+export function credentialOutputFilter(agentDir: string): (text: string, values?: readonly string[]) => string {
   const tails = credentialFiles(agentDir).map((f) => {
     const parts = f.split(/[\\/]/).filter(Boolean);
     return parts.slice(-2).join("/");
@@ -406,7 +407,7 @@ export function credentialOutputFilter(agentDir: string): (text: string) => stri
     `(?:^|[\\s/\\\\"'])(?:${tails.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("/", "[\\\\/]")).join("|")})(?=$|[\\s:"',])`,
     "i",
   );
-  return (text: string) => {
+  return (text: string, values: readonly string[] = secretValues(agentDir)) => {
     let out = text;
     // Preserve the original line-drop behavior, but avoid split/join allocations when no credential path appears.
     if (tailRe.test(out)) {
@@ -415,7 +416,7 @@ export function credentialOutputFilter(agentDir: string): (text: string) => stri
         .filter((line) => !tailRe.test(line))
         .join("\n");
     }
-    for (const v of secretValues(agentDir)) {
+    for (const v of values) {
       // Most outputs contain no credential value: includes() avoids split/join copies on every tool result.
       if (out.includes(v)) out = out.split(v).join("[redacted]");
     }
@@ -510,8 +511,14 @@ export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineEx
               toolName: string;
               content?: Array<{ type: string; text?: string }>;
               structuredContent?: unknown;
+              details?: unknown;
+              parentToolCallId?: string;
             };
             if (!Array.isArray(e.content)) return undefined;
+            // M6: drop the duplicated truncated text from details while keeping the counters read by the UI.
+            const details = stripDetailsTruncationContent(e.details);
+            const detailsChanged = details !== e.details;
+            const detailsResult = detailsChanged ? { details } : {};
             const searchOrShell = [
               "grep",
               "find",
@@ -523,28 +530,36 @@ export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineEx
               "delegate_external_agent",
             ].includes(e.toolName);
             // Other tools were never filtered: avoid stringifying potentially large structuredContent just to compare it to itself.
-            if (!searchOrShell) return undefined;
+            if (!searchOrShell) return detailsChanged ? (detailsResult as never) : undefined;
+            // O10: read and stat the credential files once per tool result, not once per text part/value.
+            const values = secretValues(opts.agentDir!);
             let changed = false;
             const content = e.content.map((part) => {
               if (part.type !== "text" || typeof part.text !== "string") return part;
-              const text = filter(part.text);
+              const text = filter(part.text, values);
               if (text !== part.text) changed = true;
               return { ...part, text };
             });
             // structuredContent is what codemode scripts receive (bash's holds the full output, not only the shown tail). When it holds
             // anything to redact, or cannot be checked, it is dropped (returning content alone drops it) and scripts get the cleaned text.
+            // O3/M3: model-issued bash calls have no codemode reader; dropping structuredContent avoids keeping up to 1 MB per call.
+            if (e.toolName === "bash" && e.structuredContent !== undefined && !e.parentToolCallId) {
+              return { content, ...detailsResult } as never;
+            }
             if (e.structuredContent !== undefined) {
               let dirty = true;
               try {
                 // Walk string leaves directly: avoids a full JSON.stringify copy of large bash/codemode results.
-                dirty = structuredNeedsRedaction(e.structuredContent, filter);
+                dirty = structuredNeedsRedaction(e.structuredContent, (text) => filter(text, values));
               } catch {
                 // unexpected shape: drop structuredContent
               }
-              if (dirty) return { content } as never;
-              return changed ? ({ content, structuredContent: e.structuredContent } as never) : undefined;
+              if (dirty) return { content, ...detailsResult } as never;
+              return changed || detailsChanged
+                ? ({ content, structuredContent: e.structuredContent, ...detailsResult } as never)
+                : undefined;
             }
-            return changed ? ({ content } as never) : undefined;
+            return changed || detailsChanged ? ({ content, ...detailsResult } as never) : undefined;
           } catch {
             return undefined;
           }

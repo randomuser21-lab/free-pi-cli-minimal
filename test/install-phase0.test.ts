@@ -32,6 +32,11 @@ function copySdkFixture(root: string): void {
     "modes/interactive/components/settings-selector.js",
     "modes/interactive/interactive-mode.js",
     "utils/image-resize.js",
+    "core/tools/edit.js",
+    "core/tools/edit-diff.js",
+    "core/tools/output-accumulator.js",
+    "core/tools/bash.js",
+    "utils/child-process.js",
   ]) {
     const dest = join(piTarget, rel);
     mkdirSync(dirname(dest), { recursive: true });
@@ -48,7 +53,7 @@ function copySdkFixture(root: string): void {
 }
 
 describe("SDK patch script", () => {
-  test("patches theme, settings, highlight, gravity and image worker; second run is a no-op", () => {
+  test("patches theme, settings, highlight, gravity, image worker and phase 3 SDK perf targets; second run is a no-op", () => {
     const root = tempDir("freepi-patch-sdk-");
     copySdkFixture(root);
     patchSdk(root);
@@ -69,6 +74,25 @@ describe("SDK patch script", () => {
     expect(completions).toContain("parseStreamingJsonThrottle");
     expect(completions).toContain("delete block.parsedAt;");
     expect(completions).toContain("delete block.parsedLen;");
+    const edit = readFileSync(join(piDist, "core/tools/edit.js"), "utf8");
+    const editDiff = readFileSync(join(piDist, "core/tools/edit-diff.js"), "utf8");
+    const outputAcc = readFileSync(join(piDist, "core/tools/output-accumulator.js"), "utf8");
+    const childProcess = readFileSync(join(piDist, "utils/child-process.js"), "utf8");
+    const bash = readFileSync(join(piDist, "core/tools/bash.js"), "utf8");
+    expect(edit).not.toContain("generateUnifiedPatch");
+    expect(edit).not.toContain("patch, firstChangedLine");
+    expect(edit).toContain("freePiEditNoPatch");
+    expect(editDiff).toContain("freePiBlockParts");
+    expect(editDiff).toContain("maxEditLength: freePiMaxDiffEditLength");
+    expect(editDiff).toContain("freePiCountOnce");
+    expect(editDiff).toContain("fuzzyContentOverride");
+    expect(outputAcc).toContain("freePiBackpressureDrain");
+    expect(outputAcc).toContain("waitForDrain()");
+    expect(childProcess).toContain("freePiPauseAwareGrace");
+    expect(childProcess).toContain("onResume");
+    expect(bash).toContain("freePiBackpressure");
+    expect(bash).toContain("handleStreamData");
+    expect(bash).toContain("output.waitForDrain()");
     const gravityDir = join(root, "node_modules", "@gravity-ai", "api", "dist");
     if (existsSync(join(gravityDir, "index.mjs"))) {
       expect(readFileSync(join(gravityDir, "index.mjs"), "utf8")).not.toContain('import axios from "axios";');
@@ -79,23 +103,20 @@ describe("SDK patch script", () => {
       );
     }
 
-    const snapshot = JSON.stringify(
-      [
-        "modes/interactive/theme/theme.js",
-        "modes/interactive/components/settings-selector.js",
-        "modes/interactive/interactive-mode.js",
-        "utils/image-resize.js",
-      ].map((rel) => readFileSync(join(piDist, rel), "utf8")),
-    );
+    const snapshotPaths = [
+      "modes/interactive/theme/theme.js",
+      "modes/interactive/components/settings-selector.js",
+      "modes/interactive/interactive-mode.js",
+      "utils/image-resize.js",
+      "core/tools/edit.js",
+      "core/tools/edit-diff.js",
+      "core/tools/output-accumulator.js",
+      "core/tools/bash.js",
+      "utils/child-process.js",
+    ];
+    const snapshot = JSON.stringify(snapshotPaths.map((rel) => readFileSync(join(piDist, rel), "utf8")));
     patchSdk(root);
-    const second = JSON.stringify(
-      [
-        "modes/interactive/theme/theme.js",
-        "modes/interactive/components/settings-selector.js",
-        "modes/interactive/interactive-mode.js",
-        "utils/image-resize.js",
-      ].map((rel) => readFileSync(join(piDist, rel), "utf8")),
-    );
+    const second = JSON.stringify(snapshotPaths.map((rel) => readFileSync(join(piDist, rel), "utf8")));
     expect(second).toBe(snapshot);
     expect(
       readFileSync(
@@ -127,7 +148,7 @@ describe("SDK patch script", () => {
     expect(install).toContain("--frozen-lockfile");
     expect(install).toContain("--backend=copyfile");
     expect(install).toContain("scripts/patch-sdk.ts");
-    expect(install).toContain("CACHE_VERSION=4");
+    expect(install).toContain("CACHE_VERSION=5");
   });
 });
 

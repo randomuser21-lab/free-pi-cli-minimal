@@ -118,6 +118,17 @@ describe("OutputRingBuffer", () => {
     expect(r1.nextOffset).toBe(30);
   });
 
+  test("clears references to evicted blocks so dead output is collectable", () => {
+    const buf = new OutputRingBuffer(8);
+    buf.append("aaaa");
+    buf.append("bbbb");
+    buf.append("cccc");
+    expect(buf.bufferedBytes).toBe(8);
+    expect(buf.readFrom(0).text).toBe("bbbbcccc");
+    const chunks = (buf as unknown as { chunks: Buffer[] }).chunks;
+    expect(chunks[0]!.length).toBe(0);
+  });
+
   test("handles single chunk larger than maxBytes and preserves valid UTF-8 boundaries", () => {
     const buf = new OutputRingBuffer(8);
     // 'é' is 2 bytes (0xC3 0xA9), '🚀' is 4 bytes

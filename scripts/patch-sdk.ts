@@ -149,6 +149,347 @@ export function patchSdk(srcDir: string): void {
     );
     writeIfChanged(openAiCompletionsPath, completionsBefore, completionsAfter);
   }
+
+  // O1: edit.js computed details.patch (never read) and duplicated the diff in session data.
+  const editPath = requireFile(join(piDist, "core", "tools", "edit.js"), "edit.js");
+  const editBefore = read(editPath);
+  let editAfter = editBefore;
+  const editMarker = "freePiEditNoPatch";
+  if (!editAfter.includes(editMarker)) {
+    const editImport =
+      'import { applyEditsToNormalizedContent, detectLineEnding, generateDiffString, generateUnifiedPatch, normalizeToLF, restoreLineEndings, } from "./edit-diff.js";';
+    if (!editAfter.includes(editImport)) throw new Error("edit.js import target not found");
+    editAfter = editAfter.replace(
+      editImport,
+      'import { applyEditsToNormalizedContent, detectLineEnding, generateDiffString, normalizeToLF, restoreLineEndings, } from "./edit-diff.js";',
+    );
+    const editDiffBlock = [
+      "                const diffResult = generateDiffString(baseContent, newContent);",
+      "                const patch = generateUnifiedPatch(path, baseContent, newContent);",
+    ].join("\n");
+    if (!editAfter.includes(editDiffBlock)) throw new Error("edit.js unified patch target not found");
+    editAfter = editAfter.replace(
+      editDiffBlock,
+      [
+        `                // ${editMarker}: details.patch is unused and duplicates the diff stored in sessions.`,
+        "                const diffResult = generateDiffString(baseContent, newContent);",
+      ].join("\n"),
+    );
+    const editDetails = "details: { diff: diffResult.diff, patch, firstChangedLine: diffResult.firstChangedLine }";
+    if (!editAfter.includes(editDetails)) throw new Error("edit.js details target not found");
+    editAfter = editAfter.replace(
+      editDetails,
+      "details: { diff: diffResult.diff, firstChangedLine: diffResult.firstChangedLine }",
+    );
+    writeIfChanged(editPath, editBefore, editAfter);
+  }
+
+  // O1 + O7: bound Myers diff work with a prefix/suffix block fallback, and normalize the
+  // edited content once per call instead of once per replacement.
+  const editDiffPath = requireFile(join(piDist, "core", "tools", "edit-diff.js"), "edit-diff.js");
+  const editDiffBefore = read(editDiffPath);
+  let editDiffAfter = editDiffBefore;
+  if (!editDiffAfter.includes("freePiBlockParts")) {
+    const helper = [
+      "const freePiMaxDiffEditLength = 300;",
+      "function freePiSplitLines(content) {",
+      "    return content.match(/[^\\n]*\\n|[^\\n]+/g) ?? [];",
+      "}",
+      "function freePiBlockParts(oldContent, newContent) {",
+      "    const oldLines = freePiSplitLines(oldContent);",
+      "    const newLines = freePiSplitLines(newContent);",
+      "    let prefix = 0;",
+      "    const maxPrefix = Math.min(oldLines.length, newLines.length);",
+      "    while (prefix < maxPrefix && oldLines[prefix] === newLines[prefix])",
+      "        prefix++;",
+      "    let suffix = 0;",
+      "    const maxSuffix = Math.min(oldLines.length - prefix, newLines.length - prefix);",
+      "    while (suffix < maxSuffix && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix])",
+      "        suffix++;",
+      "    const parts = [];",
+      "    const addPart = (lines, added, removed) => {",
+      "        if (lines.length === 0)",
+      "            return;",
+      '        parts.push({ count: lines.length, added, removed, value: lines.join("") });',
+      "    };",
+      "    addPart(oldLines.slice(0, prefix), false, false);",
+      "    addPart(oldLines.slice(prefix, oldLines.length - suffix), false, true);",
+      "    addPart(newLines.slice(prefix, newLines.length - suffix), true, false);",
+      "    addPart(oldLines.slice(oldLines.length - suffix), false, false);",
+      "    return parts;",
+      "}",
+      "",
+    ].join("\n");
+    const diffMarker = "export function generateDiffString(";
+    if (!editDiffAfter.includes(diffMarker)) throw new Error("edit-diff.js generateDiffString target not found");
+    editDiffAfter = editDiffAfter.replace(diffMarker, helper + diffMarker);
+    const diffNeedle = "    const parts = Diff.diffLines(oldContent, newContent);";
+    if (!editDiffAfter.includes(diffNeedle)) throw new Error("edit-diff.js diffLines target not found");
+    editDiffAfter = editDiffAfter.replace(
+      diffNeedle,
+      [
+        "    // freePiBlockParts: cap Myers diff work; fall back to prefix/suffix block parts for huge edits.",
+        "    const parts = Diff.diffLines(oldContent, newContent, { maxEditLength: freePiMaxDiffEditLength }) ?? freePiBlockParts(oldContent, newContent);",
+      ].join("\n"),
+    );
+  }
+  if (!editDiffAfter.includes("freePiCountOnce")) {
+    const fuzzyHeader = "export function fuzzyFindText(content, oldText) {";
+    if (!editDiffAfter.includes(fuzzyHeader)) throw new Error("edit-diff.js fuzzyFindText target not found");
+    editDiffAfter = editDiffAfter.replace(
+      fuzzyHeader,
+      "export function fuzzyFindText(content, oldText, fuzzyContentOverride) {",
+    );
+    const fuzzyNormalize = [
+      "    const fuzzyContent = normalizeForFuzzyMatch(content);",
+      "    const fuzzyOldText = normalizeForFuzzyMatch(oldText);",
+    ].join("\n");
+    if (!editDiffAfter.includes(fuzzyNormalize)) throw new Error("edit-diff.js fuzzy normalize target not found");
+    editDiffAfter = editDiffAfter.replace(
+      fuzzyNormalize,
+      [
+        "    const fuzzyContent = fuzzyContentOverride ?? normalizeForFuzzyMatch(content);",
+        "    const fuzzyOldText = normalizeForFuzzyMatch(oldText);",
+      ].join("\n"),
+    );
+    const countBlock = [
+      "function countOccurrences(content, oldText) {",
+      "    const fuzzyContent = normalizeForFuzzyMatch(content);",
+      "    const fuzzyOldText = normalizeForFuzzyMatch(oldText);",
+      "    return fuzzyContent.split(fuzzyOldText).length - 1;",
+      "}",
+    ].join("\n");
+    if (!editDiffAfter.includes(countBlock)) throw new Error("edit-diff.js countOccurrences target not found");
+    editDiffAfter = editDiffAfter.replace(
+      countBlock,
+      [
+        "function countOccurrences(fuzzyContent, fuzzyOldText) {",
+        "    // freePiCountOnce: both arguments are already normalized by applyEditsToNormalizedContent.",
+        "    return fuzzyContent.split(fuzzyOldText).length - 1;",
+        "}",
+      ].join("\n"),
+    );
+    const applyBlock = [
+      "    const initialMatches = normalizedEdits.map((edit) => fuzzyFindText(normalizedContent, edit.oldText));",
+      "    const usedFuzzyMatch = initialMatches.some((match) => match.usedFuzzyMatch);",
+      "    const replacementBaseContent = usedFuzzyMatch ? normalizeForFuzzyMatch(normalizedContent) : normalizedContent;",
+      "    const matchedEdits = [];",
+      "    for (let i = 0; i < normalizedEdits.length; i++) {",
+      "        const edit = normalizedEdits[i];",
+      "        const matchResult = fuzzyFindText(replacementBaseContent, edit.oldText);",
+      "        if (!matchResult.found) {",
+      "            throw getNotFoundError(path, i, normalizedEdits.length);",
+      "        }",
+      "        const occurrences = countOccurrences(replacementBaseContent, edit.oldText);",
+    ].join("\n");
+    if (!editDiffAfter.includes(applyBlock)) throw new Error("edit-diff.js applyEdits target not found");
+    editDiffAfter = editDiffAfter.replace(
+      applyBlock,
+      [
+        "    // freePiCountOnce: normalize the whole file at most once and reuse it for matching and duplicate checks.",
+        "    const fuzzyNormalizedContent = normalizeForFuzzyMatch(normalizedContent);",
+        "    const initialMatches = normalizedEdits.map((edit) =>",
+        "        fuzzyFindText(normalizedContent, edit.oldText, fuzzyNormalizedContent),",
+        "    );",
+        "    const usedFuzzyMatch = initialMatches.some((match) => match.usedFuzzyMatch);",
+        "    const replacementBaseContent = usedFuzzyMatch ? fuzzyNormalizedContent : normalizedContent;",
+        "    const matchedEdits = [];",
+        "    for (let i = 0; i < normalizedEdits.length; i++) {",
+        "        const edit = normalizedEdits[i];",
+        "        const matchResult = fuzzyFindText(replacementBaseContent, edit.oldText, fuzzyNormalizedContent);",
+        "        if (!matchResult.found) {",
+        "            throw getNotFoundError(path, i, normalizedEdits.length);",
+        "        }",
+        "        const occurrences = countOccurrences(fuzzyNormalizedContent, normalizeForFuzzyMatch(edit.oldText));",
+      ].join("\n"),
+    );
+  }
+  writeIfChanged(editDiffPath, editDiffBefore, editDiffAfter);
+
+  // O2: pause child stdout/stderr while the temp-file stream needs drain, and keep the
+  // post-exit stdio grace timer suspended while the pipes are paused so the tail is not lost.
+  const outputAccPath = requireFile(join(piDist, "core", "tools", "output-accumulator.js"), "output-accumulator.js");
+  const outputAccBefore = read(outputAccPath);
+  let outputAccAfter = outputAccBefore;
+  if (!outputAccAfter.includes("freePiBackpressureDrain")) {
+    const accNeedle = ["    getLastLineBytes() {", "        return this.currentLineBytes;", "    }"].join("\n");
+    if (!outputAccAfter.includes(accNeedle)) throw new Error("output-accumulator.js getLastLineBytes target not found");
+    outputAccAfter = outputAccAfter.replace(
+      accNeedle,
+      [
+        "    // freePiBackpressureDrain: wait for the temp-file stream to drain before resuming child stdout/stderr.",
+        "    waitForDrain() {",
+        "        const stream = this.tempFileStream;",
+        "        if (!stream || !stream.writableNeedDrain) {",
+        "            return Promise.resolve();",
+        "        }",
+        "        return new Promise((resolve) => {",
+        "            const done = () => {",
+        '                stream.off("drain", done);',
+        '                stream.off("error", done);',
+        '                stream.off("close", done);',
+        "                resolve();",
+        "            };",
+        '            stream.once("drain", done);',
+        '            stream.once("error", done);',
+        '            stream.once("close", done);',
+        "        });",
+        "    }",
+        "",
+        accNeedle,
+      ].join("\n"),
+    );
+    writeIfChanged(outputAccPath, outputAccBefore, outputAccAfter);
+  }
+
+  const childProcessPath = requireFile(join(piDist, "utils", "child-process.js"), "child-process.js");
+  const childBefore = read(childProcessPath);
+  let childAfter = childBefore;
+  if (!childAfter.includes("freePiPauseAwareGrace")) {
+    const cleanupNeedle = [
+      '            child.stdout?.removeListener("data", onData);',
+      '            child.stderr?.removeListener("data", onData);',
+    ].join("\n");
+    if (!childAfter.includes(cleanupNeedle)) throw new Error("child-process.js cleanup target not found");
+    childAfter = childAfter.replace(
+      cleanupNeedle,
+      [
+        cleanupNeedle,
+        '            child.stdout?.removeListener("resume", onResume);',
+        '            child.stderr?.removeListener("resume", onResume);',
+      ].join("\n"),
+    );
+    const timerNeedle = [
+      "        const armIdleTimer = () => {",
+      "            if (postExitTimer)",
+      "                clearTimeout(postExitTimer);",
+      "            postExitTimer = setTimeout(() => finalize(exitCode), EXIT_STDIO_GRACE_MS);",
+      "        };",
+    ].join("\n");
+    if (!childAfter.includes(timerNeedle)) throw new Error("child-process.js idle timer target not found");
+    childAfter = childAfter.replace(
+      timerNeedle,
+      [
+        "        const streamsPaused = () => Boolean(child.stdout?.isPaused?.() || child.stderr?.isPaused?.());",
+        "        const armIdleTimer = () => {",
+        "            if (postExitTimer)",
+        "                clearTimeout(postExitTimer);",
+        "            postExitTimer = undefined;",
+        "            // freePiPauseAwareGrace: a paused pipe (temp-file backpressure) can hold the tail longer than 100 ms.",
+        "            if (streamsPaused())",
+        "                return;",
+        "            postExitTimer = setTimeout(() => finalize(exitCode), EXIT_STDIO_GRACE_MS);",
+        "        };",
+        "        const onResume = () => {",
+        "            if (exited && !settled)",
+        "                armIdleTimer();",
+        "        };",
+      ].join("\n"),
+    );
+    const dataListenerNeedle = [
+      '        child.stdout?.on("data", onData);',
+      '        child.stderr?.on("data", onData);',
+    ].join("\n");
+    if (!childAfter.includes(dataListenerNeedle)) throw new Error("child-process.js data listener target not found");
+    childAfter = childAfter.replace(
+      dataListenerNeedle,
+      [
+        dataListenerNeedle,
+        '        child.stdout?.on("resume", onResume);',
+        '        child.stderr?.on("resume", onResume);',
+      ].join("\n"),
+    );
+    writeIfChanged(childProcessPath, childBefore, childAfter);
+  }
+
+  const bashPath = requireFile(join(piDist, "core", "tools", "bash.js"), "bash.js");
+  const bashBefore = read(bashPath);
+  let bashAfter = bashBefore;
+  if (!bashAfter.includes("freePiBackpressure")) {
+    const execHeader = "        exec: async (command, cwd, { onData, signal, timeout, env }) => {";
+    if (!bashAfter.includes(execHeader)) throw new Error("bash.js exec header target not found");
+    bashAfter = bashAfter.replace(
+      execHeader,
+      "        exec: async (command, cwd, { onData, signal, timeout, env, waitForDrain }) => {",
+    );
+    const streamNeedle = [
+      "                // Stream stdout and stderr.",
+      '                child.stdout?.on("data", onData);',
+      '                child.stderr?.on("data", onData);',
+    ].join("\n");
+    if (!bashAfter.includes(streamNeedle)) throw new Error("bash.js stream listener target not found");
+    bashAfter = bashAfter.replace(
+      streamNeedle,
+      [
+        "                // Stream stdout and stderr with backpressure: pause pipes while the temp-file stream drains.",
+        "                let pausedForDrain = false;",
+        "                const resumeStreams = () => {",
+        "                    if (!pausedForDrain)",
+        "                        return;",
+        "                    pausedForDrain = false;",
+        "                    if (child.stdout && !child.stdout.destroyed)",
+        "                        child.stdout.resume();",
+        "                    if (child.stderr && !child.stderr.destroyed)",
+        "                        child.stderr.resume();",
+        "                };",
+        "                const pauseForDrain = () => {",
+        "                    if (pausedForDrain)",
+        "                        return;",
+        "                    pausedForDrain = true;",
+        "                    child.stdout?.pause();",
+        "                    child.stderr?.pause();",
+        '                    const wait = typeof waitForDrain === "function" ? waitForDrain() : Promise.resolve();',
+        "                    void Promise.resolve(wait).then(resumeStreams, resumeStreams);",
+        "                };",
+        "                const handleStreamData = (data) => {",
+        "                    const needsDrain = onData(data);",
+        "                    if (needsDrain === true)",
+        "                        pauseForDrain();",
+        "                };",
+        '                child.stdout?.on("data", handleStreamData);',
+        '                child.stderr?.on("data", handleStreamData);',
+      ].join("\n"),
+    );
+    const handleDataNeedle = [
+      "            const handleData = (data) => {",
+      "                if (!acceptingOutput)",
+      "                    return;",
+      "                output.append(data);",
+      "                scheduleOutputUpdate();",
+      "            };",
+    ].join("\n");
+    if (!bashAfter.includes(handleDataNeedle)) throw new Error("bash.js handleData target not found");
+    bashAfter = bashAfter.replace(
+      handleDataNeedle,
+      [
+        "            const handleData = (data) => {",
+        "                if (!acceptingOutput)",
+        "                    return false;",
+        "                output.append(data);",
+        "                scheduleOutputUpdate();",
+        "                // freePiBackpressure: pause stdout/stderr while the temp file drains.",
+        "                return output.tempFileStream?.writableNeedDrain === true;",
+        "            };",
+      ].join("\n"),
+    );
+    const execCall = [
+      "                    const result = await ops.exec(spawnContext.command, spawnContext.cwd, {",
+      "                        onData: handleData,",
+      "                        signal,",
+      "                        timeout,",
+      "                        env: spawnContext.env,",
+      "                    });",
+    ].join("\n");
+    if (!bashAfter.includes(execCall)) throw new Error("bash.js ops.exec call target not found");
+    bashAfter = bashAfter.replace(
+      execCall,
+      execCall.replace(
+        "                        env: spawnContext.env,",
+        "                        env: spawnContext.env,\n                        waitForDrain: () => output.waitForDrain(),",
+      ),
+    );
+    writeIfChanged(bashPath, bashBefore, bashAfter);
+  }
 }
 
 if (import.meta.main) {

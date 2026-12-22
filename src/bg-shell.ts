@@ -71,6 +71,7 @@ function sliceUtf8Safe(buf: Buffer, maxLen: number): Buffer {
  * Fixed-capacity byte ring buffer for background command output.
  * Retains the most recent `maxBytes` of UTF-8 output while tracking monotonic byte offsets.
  */
+const EMPTY = Buffer.alloc(0);
 export class OutputRingBuffer {
   private chunks: Buffer[] = [];
   // Index of the first live chunk: advancing it avoids O(n) Array.shift() on every append once full.
@@ -127,12 +128,12 @@ export class OutputRingBuffer {
       const excess = this._bufferedBytes - this.maxBytes;
       const head = this.chunks[this.head]!;
       if (head.length <= excess) {
-        this.head++;
+        this.chunks[this.head++] = EMPTY;
         this._bufferedBytes -= head.length;
       } else {
         const trimmed = trimLeadingUtf8Continuations(head.subarray(excess));
         this._bufferedBytes -= head.length - trimmed.length;
-        if (trimmed.length === 0) this.head++;
+        if (trimmed.length === 0) this.chunks[this.head++] = EMPTY;
         else this.chunks[this.head] = trimmed;
         break;
       }
@@ -144,7 +145,7 @@ export class OutputRingBuffer {
       const cleaned = trimLeadingUtf8Continuations(head);
       if (cleaned.length === head.length) break;
       this._bufferedBytes -= head.length - cleaned.length;
-      if (cleaned.length === 0) this.head++;
+      if (cleaned.length === 0) this.chunks[this.head++] = EMPTY;
       else {
         this.chunks[this.head] = cleaned;
         break;

@@ -175,11 +175,12 @@ describe("createToolGuardExtension", () => {
       expect(second.content[0]!.text).not.toContain(secretB);
       expect(second.content[0]!.text).toContain("clean line");
 
-      // A credential path in an object key must drop structuredContent just like one in a value.
+      // A credential path in an object key must drop structuredContent just like one in a value (nested codemode call keeps the full check).
       const keyOnly = (await onResult(
         {
           type: "tool_result",
           toolName: "bash",
+          parentToolCallId: "parent",
           content: [{ type: "text", text: "clean line" }],
           structuredContent: { [join(agentDir, "credentials.json")]: "value" },
         },
@@ -187,6 +188,74 @@ describe("createToolGuardExtension", () => {
       )) as { content: Array<{ text: string }>; structuredContent?: unknown } | undefined;
       expect(keyOnly).toBeDefined();
       expect(keyOnly!.structuredContent).toBeUndefined();
+
+      // A nested call whose content is clean but structuredContent holds a secret still drops structuredContent.
+      const nestedSecret = (await onResult(
+        {
+          type: "tool_result",
+          toolName: "bash",
+          parentToolCallId: "parent",
+          content: [{ type: "text", text: "clean line" }],
+          structuredContent: { output: `token=${secretB}` },
+        },
+        {},
+      )) as { content: Array<{ text: string }>; structuredContent?: unknown } | undefined;
+      expect(nestedSecret).toBeDefined();
+      expect(nestedSecret!.content[0]!.text).toBe("clean line");
+      expect(nestedSecret!.structuredContent).toBeUndefined();
+
+      // A clean nested call keeps structuredContent; a model-issued bash call drops it because nothing reads it.
+      const nestedClean = await onResult(
+        {
+          type: "tool_result",
+          toolName: "bash",
+          parentToolCallId: "parent",
+          content: [{ type: "text", text: "clean line" }],
+          structuredContent: { output: "clean line" },
+        },
+        {},
+      );
+      expect(nestedClean).toBeUndefined();
+      const modelClean = (await onResult(
+        {
+          type: "tool_result",
+          toolName: "bash",
+          content: [{ type: "text", text: "clean line" }],
+          structuredContent: { output: "clean line" },
+        },
+        {},
+      )) as { content: Array<{ text: string }>; structuredContent?: unknown };
+      expect(modelClean.content[0]!.text).toBe("clean line");
+      expect(modelClean.structuredContent).toBeUndefined();
+
+      // M6: duplicated truncated content is stripped from details while counters stay intact.
+      const stripped = (await onResult(
+        {
+          type: "tool_result",
+          toolName: "read",
+          content: [{ type: "text", text: "shown" }],
+          details: {
+            truncation: {
+              truncated: true,
+              truncatedBy: "lines",
+              totalLines: 100,
+              totalBytes: 50000,
+              outputLines: 50,
+              outputBytes: 20000,
+              lastLinePartial: false,
+              firstLineExceedsLimit: false,
+              maxLines: 50,
+              maxBytes: 50000,
+              content: "x".repeat(20000),
+            },
+          },
+        },
+        {},
+      )) as { content: Array<{ text: string }>; details: { truncation: Record<string, unknown> } };
+      expect(stripped.content[0]!.text).toBe("shown");
+      expect(stripped.details.truncation.truncated).toBe(true);
+      expect(stripped.details.truncation.totalLines).toBe(100);
+      expect(stripped.details.truncation).not.toHaveProperty("content");
 
       // edit is not a search/shell tool: unchanged behavior and no full JSON.stringify of its diff.
       const untouched = await onResult(

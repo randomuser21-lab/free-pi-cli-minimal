@@ -8,6 +8,7 @@ import { basename, relative } from "node:path";
 import { DEFAULT_MAX_BYTES, formatSize, truncateHead } from "@earendil-works/pi-coding-agent";
 import { resolveManagedToolPath } from "./managed-tools";
 import { resolveLikePi } from "./tool-guard";
+import { withoutTruncationContent } from "./truncation-details";
 
 export interface FastGrepParams {
   pattern: string;
@@ -29,6 +30,7 @@ export interface FastGrepResult {
 }
 
 const DEFAULT_LIMIT = 100;
+const LONG_LINE = 64 * 1024;
 const GREP_MAX_LINE_LENGTH = 500; // matches pi-coding-agent 1.2.0 truncate.js
 
 function truncateLine(line: string): { text: string; wasTruncated: boolean } {
@@ -110,6 +112,7 @@ export function fastGrepExecute(
 
     let stderr = "";
     let buffered = "";
+    let skipToNewline = false;
     let matchCount = 0;
     let matchLimitReached = false;
     let linesTruncated = false;
@@ -151,7 +154,17 @@ export function fastGrepExecute(
         if (nul !== -1) {
           const nl = buffered.indexOf("\n", nul + 1);
           if (nl === -1) {
-            if (!final) return;
+            if (!final) {
+              // O5: a huge line (minified file/JSON) only ever shows its first 500 chars, so record it
+              // as soon as the line is known to be long and skip the rest until the newline.
+              if (buffered.length - nul < LONG_LINE) return;
+              const rec = parseRecordParts(buffered.slice(0, nul), buffered.slice(nul + 1));
+              if (!rec || rec.lineText.replace(/\r/g, "").length <= GREP_MAX_LINE_LENGTH) return;
+              buffered = "";
+              skipToNewline = true;
+              recordMatch(rec);
+              return;
+            }
             const rec = parseRecordParts(buffered.slice(0, nul), buffered.slice(nul + 1));
             buffered = "";
             if (rec) recordMatch(rec);
@@ -177,6 +190,12 @@ export function fastGrepExecute(
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
       if (matchLimitReached) return;
+      if (skipToNewline) {
+        const nl = chunk.indexOf("\n");
+        if (nl === -1) return;
+        skipToNewline = false;
+        chunk = chunk.slice(nl + 1);
+      }
       buffered += chunk;
       consumeBuffered(false);
     });
@@ -216,7 +235,7 @@ export function fastGrepExecute(
       }
       if (truncation.truncated) {
         notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`);
-        details.truncation = truncation;
+        details.truncation = withoutTruncationContent(truncation);
       }
       if (linesTruncated) {
         notices.push(`Some lines truncated to ${GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines`);

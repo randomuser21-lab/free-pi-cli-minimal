@@ -89,7 +89,7 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   changes; the saved-credits and big-turn guards share one `/me` fetch (2 s TTL,
   invalidated on token change, bounded by timeouts). The SDK patch also throttles
   intermediate streaming tool-argument JSON parses to 80 ms / 2% growth (final
-  arguments still parse completely); `CACHE_VERSION` is now 4.
+  arguments still parse completely).
 - TUI rendering: streaming `message_update` events are coalesced to one frame per
   80 ms (flushed in order before any other event, bounded timer) and a throttled
   component flush that lands during a model pause now requests a repaint. The
@@ -100,3 +100,14 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   to 8 000 blocks / 20 000 fence lines, and wraps visible thinking markdown in
   `MouseRegion` with its own block cache. A plain click (selection anchor equal
   to focus) no longer disables the viewport window.
+- Tool execution/memory: model-issued bash results drop unused
+  `structuredContent` (nested codemode calls keep the full redaction check); the
+  tool-result handler removes the duplicated `details.truncation.content` while
+  keeping the counters, and reads/stat secret values once per result instead of
+  once per chunk. Fast-grep records huge lines (64 KB+) early and skips to the
+  newline, and the background output ring buffer clears references to evicted
+  chunks. The SDK patch removes the unused `edit` `details.patch`, bounds Myers
+  diff work with a prefix/suffix fallback for huge edits, normalizes edit
+  content once per call instead of once per replacement, and applies temp-file
+  backpressure to bash stdout/stderr while suspending the post-exit stdio grace
+  timer so the tail is not lost. `CACHE_VERSION` is now 5.
