@@ -303,7 +303,15 @@ describe("SDK patch script", () => {
     expect(install).toContain("scripts/patch-sdk.ts");
     expect(install).toContain("scripts/build-runtime.ts");
     expect(install).toContain("rtk-oss-");
-    expect(install).toContain("CACHE_VERSION=16");
+    expect(install).toContain("CACHE_VERSION=17");
+    expect(install).toContain("CARGO_PROFILE_RELEASE_LTO=fat");
+    expect(install).toContain("CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1");
+    expect(install).toContain("-C target-cpu=native");
+    expect(install).toContain("https://github.com/BurntSushi/ripgrep.git");
+    expect(install).toContain("https://github.com/sharkdp/fd.git");
+    expect(install).toContain("https://github.com/rtk-ai/rtk.git");
+    expect(install).toContain("https://github.com/dmtrKovalenko/fff.git");
+    expect(install).toContain("source:$source_path");
     expect(install).toContain('rm -rf "$SRC_DIR/node_modules"');
     expect(install).toContain("--compile --aot --minify");
     expect(install).toContain("failed its startup check");

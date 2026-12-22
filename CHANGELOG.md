@@ -5,6 +5,8 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 
 ## Review fixes
 
+- `install.sh` now compiles the Rust helpers (`rg`, `fd`, `rtk`) and the `fff` native library from pinned tagged source on the install machine with an optimized release profile (`opt-level=3`, fat LTO, one codegen unit, `strip=symbols`, `-C target-cpu=native`), installs Rust via rustup when missing, and caches the locally built artifacts. System binaries and SHA-256-verified release assets remain fallbacks only; `FREEPI_SOURCE_TOOLS=0` opts out. Build cache version 17.
+
 - fff search now stays on ripgrep outside the root of a git repository, whenever a `.rgignore`/`.ignore` override exists on the path, and for patterns containing whitespace or `type:` tokens; it cannot skip parent `.gitignore` rules or hidden files anymore.
 - The SDK bash backpressure grace timer ignores destroyed/ended streams, so a background process holding one pipe no longer blocks the tool call; SDK patch state now records a hash of `patch-sdk.ts` so stale patches are rejected (SDK patch revision 16, cache version 16).
 - The bash tool no longer hangs on temp-file write errors (permanent stream error listener + `closeTempFile` rejection).

@@ -8,8 +8,10 @@ TUI and low memory during sessions.
 ## Install
 
 No npm, no Node. The installer clones this repo with `git` and builds a
-standalone binary with [Bun](https://bun.sh) (installed automatically if
-missing):
+standalone binary with [Bun](https://bun.sh) and the Rust helpers from pinned
+source with Cargo (both installed automatically if missing). Builds use an
+optimized release profile with fat LTO and `target-cpu=native`, so installation
+is slower but native tools are tuned for the current machine:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/randomuser21-lab/free-pi-cli-minimal/main/install.sh | bash
@@ -24,10 +26,12 @@ complete, verified and efficient installed runtime.
   `free-pi-cli` on `PATH`, else `/usr/local/bin` if writable, else
   `~/.local/bin`.
 - Supported: Linux and macOS (x64 and arm64).
-- Preinstalled tools: `rg`, `fd` and `rtk` are linked into `~/.free-pi/agent/bin`
-  when the system has them; otherwise pinned GitHub releases are downloaded and
-  checked against SHA-256 digests before use. `rtk` rewrites common bash commands
-  for shorter output (disable with `FREEPI_RTK=0` or `RTK_DISABLED=1`).
+- Native helpers: `rg`, `fd`, `rtk` and the `fff` native library are compiled
+  locally from pinned tagged source into `~/.free-pi/agent/bin` and the runtime.
+  If Cargo/Rust cannot be installed or a source build fails, the installer falls
+  back to a valid system tool or a SHA-256-verified pinned release. Set
+  `FREEPI_SOURCE_TOOLS=0` to skip local compilation. `rtk` rewrites common bash
+  commands for shorter output (disable with `FREEPI_RTK=0` or `RTK_DISABLED=1`).
 
 ## Usage
 

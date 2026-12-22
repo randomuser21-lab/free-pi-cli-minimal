@@ -102,7 +102,7 @@ esac
 # The default build uses Bun --aot (faster startup, lower CPU/RAM); set FREEPI_FAST=1
 # (or FREEPI_AOT=0) to force the fast --minify --splitting fallback build.
 # Bump CACHE_VERSION when the SDK patches or the cached runtime layout change.
-CACHE_VERSION=16
+CACHE_VERSION=17
 commit="$(git -C "$SRC_DIR" rev-parse --short=12 HEAD)"
 build_kind="aot"
 if [ "${FREEPI_FAST:-0}" = "1" ] || [ "${FREEPI_AOT:-1}" = "0" ]; then
@@ -133,9 +133,11 @@ tmp="$dir/.free-pi-cli.$$.tmp"
 build_dir=""
 lock_dir=""
 lock_owned=0
+source_tmp=""
 cleanup() {
   rm -f "$tmp"
   if [ -n "$build_dir" ]; then rm -rf "$build_dir"; fi
+  if [ -n "$source_tmp" ]; then rm -rf "$source_tmp"; fi
   if [ "$lock_owned" = "1" ] && [ -n "$lock_dir" ]; then rm -rf "$lock_dir"; fi
 }
 trap cleanup EXIT
@@ -174,7 +176,7 @@ prune_build_cache() {
   [ -d "$cache_root" ] || return 0
   find "$cache_root" -mindepth 1 -maxdepth 1 -type d -name '.tmp-*' -mtime +1 -exec rm -rf {} + 2>/dev/null || true
   find "$cache_root" -mindepth 1 -maxdepth 1 -type d ! -name '.tmp-*' ! -name '.lock-*' \
-    ! -path "$cache_dir" -mtime +30 -exec rm -rf {} + 2>/dev/null || true
+    ! -name 'source-tools-*' ! -path "$cache_dir" -mtime +30 -exec rm -rf {} + 2>/dev/null || true
 }
 
 build_fast_binary() {
@@ -189,6 +191,180 @@ build_fast_binary() {
   fi
   (cd "$SRC_DIR" && bun build src/index.ts --compile $autoload_flags --outfile "$out" >/dev/null)
 }
+
+# Compile every native/Rust helper from pinned source on this machine with a
+# release++ profile (fat LTO, one codegen unit, target-cpu=native, stripped).
+# Prebuilt downloads and system binaries are only fallbacks if the build cannot run.
+SOURCE_TOOL_BUILD_REV=1
+source_tools_cache=""
+source_tools_ready=0
+rust_host=""
+rustc_version=""
+fff_source_lib=""
+rg_source_path=""
+fd_source_path=""
+rtk_source_path=""
+
+version_at_least_1_96() {
+  local version="$1" major minor rest
+  [ -n "$version" ] || return 1
+  major="${version%%.*}"
+  rest="${version#*.}"
+  minor="${rest%%.*}"
+  case "$major" in ''|*[!0-9]*) return 1 ;; esac
+  case "$minor" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$major" -gt 1 ] || { [ "$major" -eq 1 ] && [ "$minor" -ge 96 ]; }
+}
+
+install_rustup() {
+  local tmp_init
+  tmp_init="$(mktemp -d)"
+  if curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$tmp_init/rustup-init.sh" 2>/dev/null; then
+    sh "$tmp_init/rustup-init.sh" -y --profile minimal --default-toolchain stable >/dev/null 2>&1 || true
+  fi
+  rm -rf "$tmp_init"
+  export PATH="$HOME/.cargo/bin:$PATH"
+}
+
+ensure_rust_toolchain() {
+  export PATH="$HOME/.cargo/bin:$PATH"
+  if command -v cargo >/dev/null 2>&1 && command -v rustc >/dev/null 2>&1 \
+    && version_at_least_1_96 "$(rustc --version 2>/dev/null | awk '{print $2}')"; then
+    # Stop repository rust-toolchain.toml files from forcing extra components.
+    if command -v rustup >/dev/null 2>&1; then
+      local active
+      active="$(rustup show active-toolchain 2>/dev/null | awk '{print $1}' || true)"
+      if [ -n "$active" ]; then export RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-$active}"; fi
+    fi
+    return 0
+  fi
+  if command -v rustup >/dev/null 2>&1; then
+    echo "Installing Rust stable toolchain (minimal)..."
+    rustup toolchain install stable --profile minimal --no-self-update >/dev/null 2>&1 || true
+    if ! version_at_least_1_96 "$(RUSTUP_TOOLCHAIN=stable rustc --version 2>/dev/null | awk '{print $2}')"; then
+      rustup update stable --no-self-update >/dev/null 2>&1 || true
+    fi
+    export RUSTUP_TOOLCHAIN=stable
+  else
+    echo "Installing Rust toolchain via rustup (stable, minimal)..."
+    install_rustup
+    export RUSTUP_TOOLCHAIN=stable
+  fi
+  command -v cargo >/dev/null 2>&1 && command -v rustc >/dev/null 2>&1 \
+    && version_at_least_1_96 "$(RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}" rustc --version 2>/dev/null | awk '{print $2}')"
+}
+
+configure_cargo_optimized() {
+  export CARGO_PROFILE_RELEASE_OPT_LEVEL=3
+  export CARGO_PROFILE_RELEASE_LTO=fat
+  export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+  export CARGO_PROFILE_RELEASE_STRIP=symbols
+  export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-cpu=native"
+}
+
+source_tool_cache_path() {
+  local name="$1" tag="$2" artifact="$3"
+  printf '%s/%s/%s-%s-rust%s-native-v%s/%s' \
+    "$source_tools_cache" "$name" "$tag" "$rust_host" "$rustc_version" "$SOURCE_TOOL_BUILD_REV" "$artifact"
+}
+
+build_source_artifact() {
+  local name="$1" repo="$2" tag="$3" commit_sha="$4" artifact="$5" kind="$6"
+  shift 6
+  local path src target log built actual_commit
+  path="$(source_tool_cache_path "$name" "$tag" "$artifact")"
+  if { [ "$kind" = "bin" ] && [ -x "$path" ]; } || { [ "$kind" = "lib" ] && [ -f "$path" ]; }; then
+    printf '%s' "$path"
+    return 0
+  fi
+  [ "$source_tools_ready" = "1" ] || return 1
+  src="$source_tmp/src-$name"
+  target="$source_tmp/target-$name"
+  log="$source_tmp/$name-build.log"
+  rm -rf "$src" "$target"
+  mkdir -p "$source_tmp" "$(dirname "$path")"
+  echo "Building $name $tag from source (release++: fat LTO, target-cpu=native)..." >&2
+  if ! git clone --quiet --depth 1 --branch "$tag" "$repo" "$src" >/dev/null 2>&1; then
+    echo "install.sh: could not clone $repo at $tag." >&2
+    return 1
+  fi
+  actual_commit="$(git -C "$src" rev-parse HEAD 2>/dev/null || true)"
+  if [ "$actual_commit" != "$commit_sha" ]; then
+    echo "install.sh: unexpected $name commit $actual_commit (expected $commit_sha)." >&2
+    rm -rf "$src"
+    return 1
+  fi
+  if ! (cd "$src" && CARGO_TARGET_DIR="$target" cargo build --release --locked "$@" >"$log" 2>&1); then
+    echo "install.sh: $name source build failed:" >&2
+    tail -20 "$log" >&2 || true
+    rm -rf "$src" "$target"
+    return 1
+  fi
+  built="$target/release/$artifact"
+  if [ ! -f "$built" ]; then
+    echo "install.sh: $name build did not produce $artifact." >&2
+    rm -rf "$src" "$target"
+    return 1
+  fi
+  if ! cp "$built" "$path.tmp" || ! chmod 755 "$path.tmp" || ! mv -f "$path.tmp" "$path"; then
+    rm -f "$path.tmp"
+    rm -rf "$src" "$target"
+    return 1
+  fi
+  rm -rf "$src" "$target"
+  printf '%s' "$path"
+}
+
+prepare_source_tools() {
+  local fff_lib_name
+  case "$os" in
+    Darwin) fff_lib_name="libfff_c.dylib" ;;
+    *) fff_lib_name="libfff_c.so" ;;
+  esac
+  if [ "${FREEPI_SOURCE_TOOLS:-1}" = "0" ]; then
+    echo "Skipping local tool compilation (FREEPI_SOURCE_TOOLS=0)."
+    return 0
+  fi
+  if ! ensure_rust_toolchain; then
+    echo "install.sh: Rust 1.96+ toolchain unavailable; using prebuilt tool binaries." >&2
+    return 0
+  fi
+  configure_cargo_optimized
+  rust_host="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p' || true)"
+  rustc_version="$(rustc --version 2>/dev/null | awk '{print $2}' || true)"
+  source_tools_cache="$cache_root/source-tools-v${SOURCE_TOOL_BUILD_REV}"
+  source_tmp="$cache_root/.tmp-source-tools-$$"
+  mkdir -p "$source_tmp"
+  source_tools_ready=1
+  if fff_source_lib="$(build_source_artifact fff https://github.com/dmtrKovalenko/fff.git v0.12.1 a0ad633f6a2657752dab89b4819249a3115faaf6 "$fff_lib_name" lib -p fff-c --lib)"; then
+    :
+  else
+    fff_source_lib=""
+    echo "install.sh: could not build fff from source; keeping the packaged native library." >&2
+  fi
+  if rg_source_path="$(build_source_artifact rg https://github.com/BurntSushi/ripgrep.git 16.0.0 669cb4c755db20b26c3af3d923c042ae224c7496 rg bin)"; then
+    :
+  else
+    rg_source_path=""
+    echo "install.sh: could not build rg from source; using fallback." >&2
+  fi
+  if fd_source_path="$(build_source_artifact fd https://github.com/sharkdp/fd.git v10.5.2 b2a287b3993768e0ec52f0852916917f23fb2a38 fd bin)"; then
+    :
+  else
+    fd_source_path=""
+    echo "install.sh: could not build fd from source; using fallback." >&2
+  fi
+  if rtk_source_path="$(build_source_artifact rtk https://github.com/rtk-ai/rtk.git v1.4.0 53db0fe8254ac6589b4c7f8ff8e4d00b880a3a56 rtk bin -p rtk --no-default-features)"; then
+    :
+  else
+    rtk_source_path=""
+    echo "install.sh: could not build rtk from source; using fallback." >&2
+  fi
+  rm -rf "$source_tmp"
+  source_tmp=""
+}
+
+prepare_source_tools
 
 if cache_ok; then
   echo "Using cached build ($commit, $build_kind)..."
@@ -230,6 +406,9 @@ else
     # Cache pi SDK runtime assets, lazy provider data, quickjs.wasm and the self-contained
     # codemode worker with the binary; photon wasm stays next to the executable.
     (cd "$SRC_DIR" && bun scripts/build-runtime.ts "$build_dir/runtime") || die "failed to prepare runtime assets"
+    if [ -n "$fff_source_lib" ]; then
+      cp "$fff_source_lib" "$build_dir/runtime/$(basename "$fff_source_lib")"
+    fi
     cp "$SRC_DIR/node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm" "$build_dir/photon_rs_bg.wasm"
     chmod 755 "$build_dir/free-pi-cli"
     rm -rf "$cache_dir"
@@ -245,6 +424,9 @@ runtime_tmp="${runtime}.tmp.$$"
 mkdir -p "$(dirname "$runtime")"
 rm -rf "$runtime_tmp"
 cp -a "$cache_dir/runtime" "$runtime_tmp"
+if [ -n "$fff_source_lib" ]; then
+  cp "$fff_source_lib" "$runtime_tmp/$(basename "$fff_source_lib")"
+fi
 cp "$cache_dir/photon_rs_bg.wasm" "$dir/photon_rs_bg.wasm"
 cp "$cache_dir/free-pi-cli" "$tmp"
 chmod 755 "$tmp"
@@ -253,7 +435,6 @@ chmod 755 "$tmp"
 rm -rf "$runtime"
 mv "$runtime_tmp" "$runtime"
 mv -f "$tmp" "$target"
-trap - EXIT
 prune_build_cache
 
 # Preinstall fd and rg into the agent's tool dir. The pi SDK checks this dir first,
@@ -310,11 +491,29 @@ link_system_tool() {
   return 1
 }
 
+install_tool_file() {
+  local tool="$1" source="$2" marker="$3" marker_value="$4"
+  local dest="$tools_bin/$tool" tmp="$tools_bin/.$tool.$$.tmp"
+  if [ -x "$dest" ] && [ "$(cat "$marker" 2>/dev/null || true)" = "$marker_value" ]; then return 0; fi
+  if ! cp "$source" "$tmp" 2>/dev/null || ! chmod 755 "$tmp" || ! mv -f "$tmp" "$dest"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  printf '%s\n' "$marker_value" > "$marker"
+  case "$marker_value" in
+    source:*) echo "Installed $tool (compiled locally) -> $dest" ;;
+    *) echo "Installed $tool -> $dest" ;;
+  esac
+}
+
 install_rust_tool() {
-  local tool="$1" repo="$2" candidates="$3" tag="$4" expected_sha="$5"
+  local tool="$1" repo="$2" candidates="$3" tag="$4" expected_sha="$5" source_path="$6"
   local asset="${repo##*/}"
   local dest="$tools_bin/$tool"
   local marker="$tools_bin/.$tool.installed"
+  if [ -n "$source_path" ] && [ -x "$source_path" ]; then
+    if install_tool_file "$tool" "$source_path" "$marker" "source:$source_path"; then return 0; fi
+  fi
   if [ -x "$dest" ]; then
     local installed
     installed="$(cat "$marker" 2>/dev/null || true)"
@@ -369,14 +568,14 @@ install_rust_tool() {
   echo "Installed $tool -> $dest"
 }
 
-install_rust_tool rg BurntSushi/ripgrep "rg" "16.0.0" "$(rust_tool_sha rg)" \
+install_rust_tool rg BurntSushi/ripgrep "rg" "16.0.0" "$(rust_tool_sha rg)" "$rg_source_path" \
   || echo "Note: could not preinstall rg; free-pi-cli will download it on first use."
-install_rust_tool fd sharkdp/fd "fd fdfind" "v10.5.2" "$(rust_tool_sha fd)" \
+install_rust_tool fd sharkdp/fd "fd fdfind" "v10.5.2" "$(rust_tool_sha fd)" "$fd_source_path" \
   || echo "Note: could not preinstall fd; free-pi-cli will download it on first use."
 
-# RTK (Rust Token Killer) compresses bash tool output. Pin the Apache-2.0
-# rtk-oss v1.4.0 binary and verify its SHA-256. A system rtk that passes
-# `rtk gain --help` (not the unrelated Rust Type Kit) is linked instead.
+# RTK (Rust Token Killer) compresses bash tool output. Build the Apache-2.0
+# rtk-oss v1.4.0 core from source locally; if that fails, fall back to the
+# pinned release asset (SHA-256 verified) or a valid system rtk.
 rtk_sha() {
   case "${arch_str}-${platform_suffix}" in
     aarch64-apple-darwin) printf '%s' 'a8914701b8b7406924b48f2427e819c79fc6e0a56c7f4ef871301cf4fe1b56cc' ;;
@@ -389,6 +588,9 @@ rtk_sha() {
 install_rtk_tool() {
   local dest="$tools_bin/rtk" url tmpdir found dest_tmp actual_sha expected_sha system marker installed
   marker="$tools_bin/.rtk.installed"
+  if [ -n "$rtk_source_path" ] && [ -x "$rtk_source_path" ]; then
+    if install_tool_file rtk "$rtk_source_path" "$marker" "source:$rtk_source_path"; then return 0; fi
+  fi
   if [ -x "$dest" ]; then
     installed="$(cat "$marker" 2>/dev/null || true)"
     if [ "$installed" = "asset:v1.4.0" ]; then return 0; fi
