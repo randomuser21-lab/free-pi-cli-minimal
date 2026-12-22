@@ -42,7 +42,8 @@ free-pi-cli --help
 ```
 
 On first run you accept the terms and sign in on freepi.ai. Settings and your
-sign-in live in `~/.free-pi/agent`.
+sign-in live in `~/.free-pi/agent`. Inside a session, `/usage` shows your
+remaining allowance and credits.
 
 ## Removed from the upstream CLI
 
@@ -51,7 +52,8 @@ sign-in live in `~/.free-pi/agent`.
 - Secret Shield
 - `/feedback` and `/bug` reports
 - `/import` and `--import`
-- `/redeem`, `/usage`, `/buy-credits`
+- `/share` session links
+- `/redeem` and `/buy-credits`
 - Theme selection: the CLI always uses the built-in `dark.json` theme (`Theme` is gone from `/settings`)
 - `/undo` checkpoints (shadow git refs)
 - `/todos` task list tool and widget

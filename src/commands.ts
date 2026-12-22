@@ -24,6 +24,7 @@ import {
   type SavedCreditsCheck,
   type SavedCreditsGuard,
 } from "./saved-credits";
+import { showUsage } from "./usage";
 
 export interface CreateCommandsOptions {
   baseUrl: string;
@@ -584,6 +585,10 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
       pi.registerCommand("btw", {
         description: BTW_DESCRIPTION,
         handler: (args, ctx) => handleBtwCommand(args, ctx, btwState),
+      });
+      pi.registerCommand("usage", {
+        description: "Show your allowance and credits.",
+        handler: (_args, ctx) => showUsage(opts, ctx),
       });
       if (opts.savedCredits) {
         const guard = opts.savedCredits;

@@ -77,7 +77,17 @@ describe("freeModelBase", () => {
 describe("/help lists every command", () => {
   test("lists the remaining core and account commands", () => {
     const text = helpLines().join("\n");
-    for (const c of ["/model", "/login", "/logout", "/tools", "/close-other-session", "/btw", "/help", "/jobs"]) {
+    for (const c of [
+      "/model",
+      "/login",
+      "/logout",
+      "/usage",
+      "/tools",
+      "/close-other-session",
+      "/btw",
+      "/help",
+      "/jobs",
+    ]) {
       expect(text).toContain(c);
     }
     for (const gone of ["/copy-code", "/redeem", "/dashboard", "/invite", "/referrals", "/tos", "/privacy-policy"]) {

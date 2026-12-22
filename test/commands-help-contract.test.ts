@@ -99,7 +99,7 @@ describe("slash-command registration & /help contract", () => {
     const names = cmds.map((c) => c.name);
 
     // Core free-pi commands + pi-mcp's /mcp present in every signed-in session
-    for (const expected of ["help", "exit", "close-other-session", "rename", "btw", "jobs", "tools", "mcp"]) {
+    for (const expected of ["help", "exit", "close-other-session", "rename", "btw", "usage", "jobs", "tools", "mcp"]) {
       expect(names).toContain(expected);
     }
 

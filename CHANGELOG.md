@@ -3,6 +3,13 @@
 Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 `free-pi-cli` 0.6.42.
 
+## Cleanup follow-up (0.6.44)
+
+- Removed the SDK's `/import`, `/share` and `/bug` commands, dispatch branches and `/bug` crash/report hints.
+- Replaced remaining `/buy-credits` and npx/npm install instructions with `freepi.ai/buy` and standalone binary wording.
+- Trimmed dead `@freepi/shared` / `@freepi/pi-ads` contracts and stale test references for removed features.
+- Restored the local `/usage` command (allowance, credits, premium balance, refill and optional token stats).
+
 ## Fork cleanup
 
 ### Removed
@@ -13,7 +20,7 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 - `/feedback` and `/bug` reporting.
 - `/import` and `--import` (Claude Code, Codex, OpenCode handoff).
 - Old experiments: resume on launch, switch-in, cost experiment.
-- Leftover `/redeem`, `/usage`, `/buy-credits` UI.
+- Leftover `/redeem` and `/buy-credits` UI.
 - Dead `fetchExactLatestVersion` helper and stale test references.
 - Theme choice and `light.json`: the CLI always uses `dark.json`, and `/settings` has no Theme row.
 - `/undo` checkpoints and `/todos` task list tool/widget.
@@ -22,7 +29,7 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 
 ### Kept
 
-- Sign-in, consent, credentials, provider, model picker, ads and credit allowance.
+- Sign-in, consent, credentials, provider, model picker, ads, credit allowance and the `/usage` command.
 - `ask_user` choice tools.
 - Background shell (`/jobs`).
 - Startup version check; a version below the server minimum prints a short

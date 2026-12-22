@@ -53,6 +53,7 @@ export function helpLines(registered: ReadonlyArray<{ name: string; description?
       rows: [
         { name: "/login", description: "sign in on freepi.ai for a free daily allowance" },
         { name: "/logout", description: "sign out" },
+        { name: "/usage", description: "show your allowance and credits" },
         { name: "/close-other-session", description: "free a stuck session on another machine" },
       ],
     },
