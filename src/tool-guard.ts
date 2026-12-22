@@ -10,7 +10,7 @@
 
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { posix, win32 } from "node:path";
+import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, InlineExtension, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 import { type DestructiveOsCommandMatch, destructiveOsCommandReason } from "./os-command-guard";
@@ -29,89 +29,65 @@ export interface CreateToolGuardOptions {
   agentDir?: string;
 }
 
-/** Where and how a tool call's paths are resolved. `platform` decides the path rules (Windows or POSIX). */
+/** Where and how a tool call's paths are resolved. */
 export interface GuardPlace {
   cwd: string;
   home: string;
-  platform: NodeJS.Platform;
+  platform?: NodeJS.Platform;
 }
-const pathsFor = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
 const hereNow = (cwd: string = process.cwd()): GuardPlace => ({ cwd, home: homedir(), platform: process.platform });
 
 /** The files that hold free-pi credentials: the free-pi JWT and pi's auth.json. */
-export function credentialFiles(agentDir: string, platform: NodeJS.Platform = process.platform): string[] {
-  const P = pathsFor(platform);
-  const dir = P.resolve(agentDir);
-  return [P.join(dir, "credentials.json"), P.join(dir, "auth.json")];
-}
-
-/** pi's normalizeWindowsShellPath (dist/utils/paths.js): Git Bash, MSYS, Cygwin and WSL drive paths become C:\... paths. */
-export function normalizeWindowsShellPath(filePath: string): string {
-  if (!filePath.startsWith("/") || filePath.startsWith("//") || filePath.includes("\\")) return filePath;
-  const match = filePath.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i);
-  if (!match) return filePath;
-  const suffix = match[2]?.replaceAll("/", "\\");
-  return `${match[1]!.toUpperCase()}:\\${suffix ?? ""}`;
+export function credentialFiles(agentDir: string): string[] {
+  const dir = posix.resolve(agentDir);
+  return [posix.join(dir, "credentials.json"), posix.join(dir, "auth.json")];
 }
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 /**
- * How pi's own tools turn a path argument into a file (pi-coding-agent dist/core/tools/path-utils.js resolveToCwd and
- * dist/utils/paths.js normalizePath/resolvePath): unicode spaces become spaces, a leading @ is dropped, on Windows Git Bash / MSYS /
- * Cygwin / WSL drive paths are converted, ~, ~/ (and ~\ on Windows) expand, file:// URLs are accepted, and a relative path is
- * relative to the SESSION's cwd (ctx.cwd), not the process's.
+ * How pi's own tools turn a path argument into a file: unicode spaces become spaces, a leading @ is dropped,
+ * ~ and ~/ expand, file:// URLs are accepted, and a relative path is relative to the SESSION's cwd (ctx.cwd).
  */
-export function resolveLikePi(
-  input: string,
-  cwd: string,
-  home: string = homedir(),
-  platform: NodeJS.Platform = process.platform,
-): string {
-  const P = pathsFor(platform);
+export function resolveLikePi(input: string, cwd: string, home: string = homedir()): string {
   let p = input.replace(UNICODE_SPACES, " ");
   if (p.startsWith("@")) p = p.slice(1);
-  if (platform === "win32") p = normalizeWindowsShellPath(p);
   if (p === "~") p = home;
-  else if (p.startsWith("~/") || (platform === "win32" && p.startsWith("~\\"))) p = P.join(home, p.slice(2));
-  else if (/^file:\/\//.test(p)) p = fileURLToPath(p, { windows: platform === "win32" });
-  return P.isAbsolute(p) ? P.resolve(p) : P.resolve(cwd, p);
+  else if (p.startsWith("~/")) p = posix.join(home, p.slice(2));
+  else if (/^file:\/\//.test(p)) p = fileURLToPath(p);
+  return posix.isAbsolute(p) ? posix.resolve(p) : posix.resolve(cwd, p);
 }
 
-/** realpath, following symlinks in the existing part of a path whose last parts may not exist yet. */
-/**
- * A network path (\\host\share on Windows, which is what file://host/x becomes there). Credential files are always local, and resolving
- * a network path can wait on the network for many seconds, so the guard never touches one.
- */
-export function isNetworkPath(p: string, platform: NodeJS.Platform): boolean {
-  return platform === "win32" ? /^[\\/]{2}/.test(p) : p.startsWith("//");
+/** A network path (//host/share). Credential files are always local, so the guard never touches one. */
+export function isNetworkPath(p: string): boolean {
+  return p.startsWith("//");
 }
 
-function realish(p: string, platform: NodeJS.Platform): string {
-  const P = pathsFor(platform);
-  if (platform !== process.platform || isNetworkPath(p, platform)) return p; // another OS's path (tests), or the network: no lookup
+function realish(p: string): string {
+  if (isNetworkPath(p)) return p;
   try {
     return realpathSync.native(p);
   } catch {
-    const parent = P.dirname(p);
-    return parent === p ? p : P.join(realish(parent, platform), P.basename(p));
+    const parent = posix.dirname(p);
+    return parent === p ? p : posix.join(realish(parent), posix.basename(p));
   }
 }
 
-// macOS and Windows file systems ignore case by default: ~/.FREE-PI/Auth.json is the same file.
-const foldFor = (platform: NodeJS.Platform) => (p: string) =>
-  platform === "darwin" || platform === "win32" ? p.toLowerCase() : p;
+// macOS file systems ignore case by default: ~/.FREE-PI/Auth.json is the same file.
+const foldFor =
+  (platform: NodeJS.Platform = process.platform) =>
+  (p: string) =>
+    platform === "darwin" ? p.toLowerCase() : p;
 /** `a` is `b` or a folder that contains `b`. */
 function covers(a: string, b: string, platform: NodeJS.Platform): boolean {
-  const P = pathsFor(platform);
   const fold = foldFor(platform);
-  const rel = P.relative(fold(a), fold(b));
-  return rel === "" || (!rel.startsWith("..") && !P.isAbsolute(rel));
+  const rel = posix.relative(fold(a), fold(b));
+  return rel === "" || (!rel.startsWith("..") && !posix.isAbsolute(rel));
 }
 
 /** Both spellings (as given, and with symlinks resolved) of every credential file. */
-function credentialTargets(agentDir: string, platform: NodeJS.Platform): string[] {
-  const all = credentialFiles(agentDir, platform);
-  return [...new Set(all.flatMap((f) => [f, realish(f, platform)]))];
+function credentialTargets(agentDir: string): string[] {
+  const all = credentialFiles(agentDir);
+  return [...new Set(all.flatMap((f) => [f, realish(f)]))];
 }
 
 /** `target` names a credential file, or (`asRoot`: a search, listing or archive root) a folder that contains one. */
@@ -122,7 +98,7 @@ function touchesCredential(
   platform: NodeJS.Platform,
 ): boolean {
   const fold = foldFor(platform);
-  return [...new Set([target, realish(target, platform)])].some((t) =>
+  return [...new Set([target, realish(target)])].some((t) =>
     creds.some((c) => (asRoot ? covers(t, c, platform) : fold(t) === fold(c))),
   );
 }
@@ -142,7 +118,7 @@ const WRITES_TO_LAST = /^\s*(?:(?:sudo|env|exec|command)\s+)*(?:cp|mv|rsync|scp|
 
 /** A shell glob as a regex over absolute paths (`*` also matches a leading dot, which is stricter than bash). */
 function globRegex(glob: string, platform: NodeJS.Platform): RegExp {
-  const sepClass = platform === "win32" ? "[^\\\\/]" : "[^/]";
+  const sepClass = "[^/]";
   let re = "";
   for (let i = 0; i < glob.length; i++) {
     const ch = glob[i]!;
@@ -175,22 +151,13 @@ function globRegex(glob: string, platform: NodeJS.Platform): RegExp {
       }
     } else re += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
-  return new RegExp(`^${re}$`, platform === "darwin" || platform === "win32" ? "i" : "");
+  return new RegExp(`^${re}$`, platform === "darwin" ? "i" : "");
 }
 
-function expandHomeAndAgentDir(raw: string, agentDir: string, platform: NodeJS.Platform): string {
+function expandHomeAndAgentDir(raw: string, agentDir: string): string {
   // Most command tokens are plain words: skip the regex chain unless the token can be an env path.
-  if (!raw.includes("$") && !(platform === "win32" && raw.includes("%"))) return raw;
-  let t = raw.replace(/^\$\{?HOME\}?(?=[\\/]|$)/, "~").replace(/^\$\{?PI_CODING_AGENT_DIR\}?(?=[\\/]|$)/, agentDir);
-  if (platform === "win32") {
-    // PowerShell ($env:USERPROFILE, $env:HOME, ${env:USERPROFILE}) and cmd (%USERPROFILE%, %HOME%), case-insensitive.
-    t = t
-      .replace(/^\$\{?env:(?:USERPROFILE|HOME)\}?(?=[\\/]|$)/i, "~")
-      .replace(/^%(?:USERPROFILE|HOME)%(?=[\\/]|$)/i, "~")
-      .replace(/^\$\{?env:PI_CODING_AGENT_DIR\}?(?=[\\/]|$)/i, agentDir)
-      .replace(/^%PI_CODING_AGENT_DIR%(?=[\\/]|$)/i, agentDir);
-  }
-  return t;
+  if (!raw.includes("$")) return raw;
+  return raw.replace(/^\$\{?HOME\}?(?=[\\/]|$)/, "~").replace(/^\$\{?PI_CODING_AGENT_DIR\}?(?=[\\/]|$)/, agentDir);
 }
 
 /** One word of a bash command names a credential file (directly, through a symlink, or as a glob that matches one). Never throws. */
@@ -202,16 +169,17 @@ function wordTargetsCredential(
   seen?: Map<string, boolean>,
 ): boolean {
   // Commands repeat the same tokens (echo, flags, variable values) across segments; resolve each once per cwd.
-  const key = seen ? `${place.cwd}\0${place.home}\0${place.platform}\0${raw}` : "";
+  const key = seen ? `${place.cwd}\0${place.home}\0${raw}` : "";
   if (seen) {
     const hit = seen.get(key);
     if (hit !== undefined) return hit;
   }
   let result: boolean;
   try {
-    const { cwd, home, platform } = place;
-    const t = expandHomeAndAgentDir(raw, agentDir, platform);
-    const abs = resolveLikePi(t, cwd, home, platform);
+    const { cwd, home } = place;
+    const platform = place.platform ?? process.platform;
+    const t = expandHomeAndAgentDir(raw, agentDir);
+    const abs = resolveLikePi(t, cwd, home);
     if (/[*?[{]/.test(t)) {
       const re = globRegex(abs, platform);
       result = creds.some((c) => re.test(c));
@@ -219,13 +187,12 @@ function wordTargetsCredential(
       // Fast path (a 1500-line heredoc is thousands of words): a word can only reach a credential file if its last part has a credential
       // file's name (a symlinked folder on the way is then caught by the full check) or is itself a symlink. Anything else is skipped
       // without walking its folders.
-      const P = pathsFor(platform);
       const fold = foldFor(platform);
       result = false;
-      if (!isNetworkPath(abs, platform)) {
-        if (creds.some((c) => fold(P.basename(c)) === fold(P.basename(abs)))) {
+      if (!isNetworkPath(abs)) {
+        if (creds.some((c) => fold(posix.basename(c)) === fold(posix.basename(abs)))) {
           result = touchesCredential(abs, creds, false, platform);
-        } else if (platform === process.platform) {
+        } else {
           // `throwIfNoEntry: false` avoids building an exception for every ordinary word token a long
           // bash command contains; it was the dominant cost of credentialAccessReason on heredocs/scripts.
           const st = lstatSync(abs, { throwIfNoEntry: false });
@@ -293,8 +260,8 @@ function bashReason(cmd: string, agentDir: string, place: GuardPlace, creds: rea
     // `cd ~ && rg x`: later segments run in the new folder.
     const cd = segment.match(/^\s*cd\s+(\S+)\s*$/);
     if (cd) {
-      const dir = expandHomeAndAgentDir(cd[1]!.replace(/^['"]|['"]$/g, ""), agentDir, at.platform);
-      at = { ...at, cwd: resolveLikePi(dir, at.cwd, at.home, at.platform) };
+      const dir = expandHomeAndAgentDir(cd[1]!.replace(/^['"]|['"]$/g, ""), agentDir);
+      at = { ...at, cwd: resolveLikePi(dir, at.cwd, at.home) };
       continue;
     }
     if (segmentReason(segment, agentDir, at, creds, seen)) return true;
@@ -304,7 +271,7 @@ function bashReason(cmd: string, agentDir: string, place: GuardPlace, creds: rea
 
 /**
  * Why a tool call may not touch free-pi's stored credentials, or undefined. DEFENCE IN DEPTH, not the protection. A call is refused only when it explicitly targets a credential file: a path argument that pi's
- * tools would resolve to one (session cwd, @, ~, file://, Windows shell drive paths, symlinks, case), or a bash word or glob that does
+ * tools would resolve to one (session cwd, @, ~, file://, symlinks, case), or a bash word or glob that does
  * (see bashReason). Searches of folders that contain the credentials run, and their output is filtered (credentialOutputFilter). Never
  * throws: an input this guard cannot parse is not a credential path. Accepted limit: a same-user shell command built to hide what it
  * reads (variables, base64, `security` reached through another program) is not caught; nothing in-process can stop a same-user program.
@@ -319,7 +286,7 @@ export function credentialAccessReason(
     const at: GuardPlace = { ...hereNow(), ...place };
     const args = (input ?? {}) as Record<string, unknown>;
     const reason = "Freepi's stored credentials are off limits to tools";
-    const creds = credentialTargets(agentDir, at.platform);
+    const creds = credentialTargets(agentDir);
     if (toolName === "bash") {
       const cmd = typeof args.command === "string" ? args.command : "";
       return bashReason(cmd, agentDir, at, creds) ? reason : undefined;
@@ -331,11 +298,11 @@ export function credentialAccessReason(
     for (const v of paths) {
       let abs: string;
       try {
-        abs = resolveLikePi(v, at.cwd, at.home, at.platform);
+        abs = resolveLikePi(v, at.cwd, at.home);
       } catch {
         continue; // file://host/x and the like: pi cannot open it either, and it is not a credential path
       }
-      if (touchesCredential(abs, checked, false, at.platform)) return why;
+      if (touchesCredential(abs, checked, false, at.platform ?? process.platform)) return why;
     }
     return undefined;
   } catch {
@@ -400,11 +367,11 @@ function secretValues(agentDir: string): string[] {
  */
 export function credentialOutputFilter(agentDir: string): (text: string, values?: readonly string[]) => string {
   const tails = credentialFiles(agentDir).map((f) => {
-    const parts = f.split(/[\\/]/).filter(Boolean);
+    const parts = f.split("/").filter(Boolean);
     return parts.slice(-2).join("/");
   });
   const tailRe = new RegExp(
-    `(?:^|[\\s/\\\\"'])(?:${tails.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("/", "[\\\\/]")).join("|")})(?=$|[\\s:"',])`,
+    `(?:^|[\\s/"'])(?:${tails.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?=$|[\\s:"',])`,
     "i",
   );
   return (text: string, values: readonly string[] = secretValues(agentDir)) => {

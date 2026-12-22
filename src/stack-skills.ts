@@ -1,9 +1,9 @@
 // Only stack labels may leave the project during skill lookup.
 // Never walks subdirectories recursively; adds zero tokens to non-matching repos.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-export type StackSkillName = "flutter-mobile" | "windows-desktop-erp" | "godot-game-ui" | "browser-extension";
+export type StackSkillName = "flutter-mobile" | "godot-game-ui" | "browser-extension";
 
 const MAX_SNIFF_BYTES = 32 * 1024;
 
@@ -15,19 +15,6 @@ function readSnippet(filePath: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-function hasWindowsDesktopMarker(cwd: string): boolean {
-  try {
-    const entries = readdirSync(cwd);
-    if (entries.some((e) => /\.(?:csproj|sln)$/i.test(e))) return true;
-  } catch {
-    return false;
-  }
-  if (existsSync(join(cwd, "src-tauri", "tauri.conf.json"))) return true;
-  const pkg = readSnippet(join(cwd, "package.json"));
-  if (pkg && /"electron"\s*:/.test(pkg)) return true;
-  return false;
 }
 
 function hasBrowserExtensionMarker(cwd: string): boolean {
@@ -42,7 +29,7 @@ function hasBrowserExtensionMarker(cwd: string): boolean {
  * Detects which stack-specific instructions apply to `cwd`.
  * Fast, synchronous, and strictly top-level (no recursive directory traversal).
  */
-export function detectStackSkills(cwd: string, platform: NodeJS.Platform = process.platform): StackSkillName[] {
+export function detectStackSkills(cwd: string): StackSkillName[] {
   const found: StackSkillName[] = [];
 
   const pubspec = readSnippet(join(cwd, "pubspec.yaml"));
@@ -56,10 +43,6 @@ export function detectStackSkills(cwd: string, platform: NodeJS.Platform = proce
 
   if (hasBrowserExtensionMarker(cwd)) {
     found.push("browser-extension");
-  }
-
-  if (platform === "win32" && hasWindowsDesktopMarker(cwd)) {
-    found.push("windows-desktop-erp");
   }
 
   return found;

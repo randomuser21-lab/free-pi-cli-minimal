@@ -135,7 +135,7 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   `rtk rewrite` fail-open, with the binary preinstalled/linked in the managed tool bin;
   `RTK_DISABLED=1` or `FREEPI_RTK=0` opt out.
 - Context/TUI/session follow-ups: compaction now targets ~250k tokens for large-window models
-  (proportional for smaller windows, via per-model `reserveTokens` overrides) instead of
+  (proportional for smaller contexts, via per-model `reserveTokens` overrides) instead of
   compaction near >800k tokens. The working spinner defaults to 240 ms; completed chat rows
   are cached during the running turn while streaming rows still redraw. Session loading
   (M2b) creates lazy stubs for pre-compaction message content/details and hydrates on demand,

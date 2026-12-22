@@ -4,20 +4,9 @@ import { createToolGuardExtension, destructiveOsCommandReason } from "../src/too
 
 describe("destructiveOsCommandReason — positive high-impact OS commands", () => {
   test.each([
-    ["reg delete HKCU\\Software\\Test /f", "Registry"],
-    ["reg.exe add HKLM\\Software\\Foo /v Bar /d 1", "Registry"],
-    ["reg import backup.reg", "Registry"],
-    ["regedit /s malicious.reg", "Registry"],
-    ["Remove-ItemProperty -Path HKLM:\\Software\\Foo -Name Bar", "Registry"],
-    ["bcdedit /set {default} safeboot minimal", "boot configuration"],
-    ["bcdedit", "boot configuration"],
-    ["bootrec /fixmbr", "boot"],
-    ["diskpart /s wipe.txt", "diskpart"],
-    ["echo list disk | diskpart", "diskpart"],
     ["fdisk /dev/sda", "disk partitions"],
     ["wipefs -a /dev/sdb", "disk partitions"],
     ["diskutil eraseDisk APFS Data /dev/disk2", "disk or volume"],
-    ["Format-Volume -DriveLetter D -FileSystem NTFS", "disk or volume"],
     ["adb uninstall com.example.app", "adb"],
     ["adb -s emulator-5554 uninstall com.example.app", "adb"],
     ["adb shell pm disable-user --user 0 com.android.phone", "adb shell pm"],
@@ -41,34 +30,21 @@ describe("destructiveOsCommandReason — positive high-impact OS commands", () =
     ["nft flush ruleset", "firewall"],
     ["ufw reset", "firewall"],
     ["pfctl -F all", "firewall"],
-    ["netsh advfirewall set allprofiles state off", "firewall"],
     ["shutdown -h now", "shuts down or reboots"],
-    ["shutdown /s /t 0", "shuts down or reboots"],
     ["reboot", "shuts down or reboots"],
     ["poweroff", "shuts down or reboots"],
     ["systemctl reboot", "shuts down or reboots"],
-    ["Stop-Computer -Force", "shuts down or reboots"],
-    ["format C:", "formats a disk"],
-    ["format D: /FS:NTFS /Q", "formats a disk"],
     ["format /dev/sdb1", "formats a disk"],
     ["rm -rf /", "recursively deletes"],
     ["rm -rf ~", "recursively deletes"],
     ["rm -rf $HOME", "recursively deletes"],
-    ["rm -rf C:\\", "recursively deletes"],
     ["rm -rf /Users", "recursively deletes"],
     ["rm -rf /home", "recursively deletes"],
     ["rm -rf /Applications", "recursively deletes"],
     ["rm -rf /Library", "recursively deletes"],
     ["rm -rf /opt", "recursively deletes"],
-    ["Remove-Item -Recurse -Force C:\\", "recursively deletes"],
-    ["ri -r -fo /Users", "recursively deletes"],
-    ["rd /s /q C:\\Windows", "recursively deletes"],
-    ["rmdir /s /q C:\\", "recursively deletes"],
-    ["del /s /q C:\\", "recursively deletes"],
     ["parted -s /dev/sda mklabel gpt", "disk partitions"],
     ["sudo env FOO=1 bash -c 'echo ok && iptables -F'", "firewall"],
-    ['cmd /c "reg delete HKCU\\Test /f"', "Registry"],
-    ['powershell.exe -NoProfile -Command "Restart-Computer -Force"', "shuts down or reboots"],
     ["ls -la && reboot", "shuts down or reboots"],
     ["echo it\\'s && reboot", "shuts down or reboots"],
   ])("flags %s", (command, expectedNeedle) => {
@@ -81,7 +57,6 @@ describe("destructiveOsCommandReason — positive high-impact OS commands", () =
 describe("destructiveOsCommandReason — friction-free normal dev commands", () => {
   test.each([
     "git status",
-    'git commit -m "fix shutdown, format, and reg delete handling"',
     "git push origin feat/p22-local-agent-polish",
     "git log -n 10 --oneline",
     "npm install",
@@ -104,30 +79,26 @@ describe("destructiveOsCommandReason — friction-free normal dev commands", () 
     "docker exec -it web sh",
     "docker compose up -d",
     'rg "iptables -F" src/',
-    'grep -rn "bcdedit" docs/',
     'echo "never run dd if=/dev/zero or mkfs"',
     "rm -rf dist",
     "rm -rf node_modules/.cache",
     "rm -rf /tmp/freepi-test-scratch",
-    "Remove-Item -Recurse -Force ./dist",
-    "rd /s /q dist",
     "dd if=/dev/urandom of=./x.bin bs=1024 count=1",
     "dd if=/dev/zero of=/dev/null bs=1M count=10",
     "parted /dev/sda print",
-    "reg query HKLM\\Software\\Microsoft\\Windows",
     "iptables -L -n",
     "fdisk -l",
-    "bcdedit /enum",
     "adb devices",
     "adb logcat -d",
     "adb install app-debug.apk",
-    "shutdown /a",
     "./format.sh --check",
     "prettier --write src/",
   ])("allows %s without confirmation", (command) => {
     expect(destructiveOsCommandReason(command)).toBeUndefined();
   });
 });
+
+const cmd = "docker system prune -a";
 
 describe("createToolGuardExtension — destructive OS command confirmation", () => {
   type Handler = (
@@ -162,7 +133,6 @@ describe("createToolGuardExtension — destructive OS command confirmation", () 
   test("interactive mode: prompts with exact command and brief risk reason, allows when confirmed", async () => {
     const handler = setup();
     const prompts: Array<{ title: string; message: string }> = [];
-    const cmd = "docker system prune -a";
     const result = await handler(bashEvent(cmd), {
       cwd: process.cwd(),
       hasUI: true,
@@ -182,7 +152,6 @@ describe("createToolGuardExtension — destructive OS command confirmation", () 
 
   test("interactive mode: blocks when user declines confirmation", async () => {
     const handler = setup();
-    const cmd = "reg delete HKCU\\Software\\Test /f";
     const result = await handler(bashEvent(cmd), {
       cwd: process.cwd(),
       hasUI: true,

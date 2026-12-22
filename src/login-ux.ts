@@ -524,7 +524,7 @@ function startSigninNudge(input: {
       try {
         stdin.setRawMode(wasRaw);
       } catch {
-        // Git Bash / mintty / closed ConPTY handles can throw on setRawMode restore.
+        // Some terminals can throw on setRawMode restore.
       }
       // Put stdin back as we found it: in-TUI /login shares it with pi, which needs it flowing.
       if (!wasFlowing) stdin.pause();

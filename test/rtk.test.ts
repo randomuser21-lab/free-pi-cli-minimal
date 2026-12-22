@@ -20,8 +20,6 @@ afterAll(() => {
   }
 });
 
-const posixTest = process.platform === "win32" ? test.skip : test;
-
 function fakeRtk(): { path: string; calls: string } {
   const dir = tempDir("freepi-rtk-");
   const calls = join(dir, "calls.log");
@@ -57,7 +55,7 @@ describe("RTK command rewriting", () => {
     expect(rtkEnabled({ FREEPI_RTK: "1" })).toBe(true);
   });
 
-  posixTest("rewrites supported commands, accepts advisory exit 3, fails open and caches", async () => {
+  test("rewrites supported commands, accepts advisory exit 3, fails open and caches", async () => {
     const { path, calls } = fakeRtk();
     clearRtkRewriteCache();
     expect(await rewriteBashCommand("git status", { rtkPath: path })).toBe("rtk git status");
@@ -69,7 +67,7 @@ describe("RTK command rewriting", () => {
     expect(await rewriteBashCommand("cat <<EOF\nhi\nEOF", { rtkPath: path })).toBeUndefined();
   });
 
-  posixTest("times out a hung rtk and returns undefined", async () => {
+  test("times out a hung rtk and returns undefined", async () => {
     const { path } = fakeRtk();
     clearRtkRewriteCache();
     const started = performance.now();
@@ -77,7 +75,7 @@ describe("RTK command rewriting", () => {
     expect(performance.now() - started).toBeLessThan(1500);
   });
 
-  posixTest("tool_call handler mutates bash input in place and ignores other tools", async () => {
+  test("tool_call handler mutates bash input in place and ignores other tools", async () => {
     const { path } = fakeRtk();
     let handler: ((event: unknown, ctx: unknown) => Promise<unknown>) | undefined;
     const pi = {
@@ -102,7 +100,7 @@ describe("RTK command rewriting", () => {
     try {
       const env = buildShellEnv();
       const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
-      const first = (env[pathKey] ?? "").split(process.platform === "win32" ? ";" : ":")[0];
+      const first = (env[pathKey] ?? "").split(":")[0];
       expect(first).toBe(join(agentDir, "bin"));
     } finally {
       if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;

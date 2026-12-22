@@ -107,7 +107,7 @@ describe("npm-shrinkwrap.json", () => {
     // the tarball contents — compute the pack list exactly the way the
     // publish does. --dry-run writes nothing, --ignore-scripts keeps
     // prepublish hooks out, and pack never touches the registry.
-    const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+    const npm = "npm";
     const run = Bun.spawnSync([npm, "pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: PKG_DIR });
     expect(run.exitCode).toBe(0);
     const text = run.stdout.toString();
@@ -116,7 +116,6 @@ describe("npm-shrinkwrap.json", () => {
     }>;
     const files = packed[0]?.files ?? [];
     expect(files.some((f) => f.path === "npm-shrinkwrap.json")).toBe(true);
-    // npm on the Windows runner needs more than the default 5 s; "exit code null" there was the test timeout killing npm pack.
   }, 60_000);
 
   test("generator refuses a dangling shrinkwrap output symlink before generating", () => {
@@ -180,7 +179,7 @@ describe("npm-shrinkwrap.json", () => {
       expect(unsatisfied).toEqual([]);
       writeFileSync(join(stage, "package.json"), JSON.stringify(publicPkg));
       writeFileSync(join(stage, "npm-shrinkwrap.json"), JSON.stringify(sw));
-      const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+      const npm = "npm";
       const run = Bun.spawnSync(
         [
           npm,

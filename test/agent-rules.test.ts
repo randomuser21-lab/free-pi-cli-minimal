@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { activeShellPromptLine } from "../src/active-shell";
 import { AGENT_RULES } from "../src/agent-rules";
 import { buildRuntimeOptions } from "../src/pi-launch";
-import { activeShellPromptLine, shellPromptLine } from "../src/windows-shell";
 
 describe("always-on agent rules", () => {
   test("the append override keeps base entries and adds AGENT_RULES last", () => {
@@ -66,29 +66,11 @@ describe("always-on agent rules", () => {
     expect(AGENT_RULES).not.toMatch(/deepseek|qwen|gpt|claude|sonnet|llama/i);
   });
 
-  test("on Windows the shell line follows AGENT_RULES", () => {
-    const opts = buildRuntimeOptions(
-      {
-        baseUrl: "http://example.test",
-        jwt: "t",
-        agentDir: mkdtempSync(join(tmpdir(), "free-pi-rules-")),
-        shell: "powershell",
-      },
-      "s",
-    );
-    expect(opts.resourceLoaderOptions.appendSystemPromptOverride(["a"])).toEqual([
-      "a",
-      AGENT_RULES,
-      shellPromptLine("powershell")!,
-    ]);
-  });
-
-  test("activeShell overrides inject exact shell-specific rules after AGENT_RULES", () => {
+  test("activeShell overrides inject exact POSIX shell rules after AGENT_RULES", () => {
     const cases = [
-      { kind: "powershell", variant: "powershell-5.1", executable: "powershell.exe" },
-      { kind: "powershell", variant: "pwsh-7", executable: "pwsh.exe" },
-      { kind: "posix", variant: "wsl", executable: "/bin/bash" },
+      { kind: "posix", variant: "bash", executable: "/bin/bash" },
       { kind: "posix", variant: "zsh", executable: "/bin/zsh" },
+      { kind: "posix", variant: "posix", executable: "/bin/sh" },
     ] as const;
     for (const activeShell of cases) {
       const opts = buildRuntimeOptions(

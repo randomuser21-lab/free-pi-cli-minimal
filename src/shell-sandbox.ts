@@ -765,7 +765,6 @@ export function createShellSandbox(deps: ShellSandboxDeps = {}): ShellSandbox {
 
   let cached: Capability | undefined;
   function probe(): Capability {
-    if (platform === "win32") return { supported: false, reason: "Windows has no sandbox" };
     if (platform !== "darwin" && platform !== "linux")
       return { supported: false, reason: `No shell sandbox for ${platform}` };
     const mac = platform === "darwin";

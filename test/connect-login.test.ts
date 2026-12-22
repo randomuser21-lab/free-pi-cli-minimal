@@ -313,7 +313,6 @@ describe("device-code fallback", () => {
 describe("helpers", () => {
   test("browserLikelyAvailable", () => {
     expect(browserLikelyAvailable({}, "darwin")).toBe(true);
-    expect(browserLikelyAvailable({}, "win32")).toBe(true);
     expect(browserLikelyAvailable({ DISPLAY: ":0" }, "linux")).toBe(true);
     expect(browserLikelyAvailable({ WAYLAND_DISPLAY: "wayland-0" }, "linux")).toBe(true);
     expect(browserLikelyAvailable({}, "linux")).toBe(false);

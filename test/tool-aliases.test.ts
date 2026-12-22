@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ShellSandbox, TakenRun } from "../src/shell-sandbox";
 import { aliasArgs, createToolAliasesExtension, normalizeShellPath } from "../src/tool-aliases";
-import type { ShellKind } from "../src/windows-shell";
 
 describe("tool argument aliases", () => {
   const bash = (a: unknown) => aliasArgs(a, "command", ["cmd"]);
@@ -65,32 +64,14 @@ describe("session settings reach the re-registered tools", () => {
 
 describe("normalizeShellPath (mirrors pi's normalizePath for shellPath)", () => {
   test("expands ~ and ~/x", () => {
-    expect(normalizeShellPath("~", "linux", "/home/u")).toBe("/home/u");
-    expect(normalizeShellPath("~/x", "linux", "/home/u")).toBe(join("/home/u", "x"));
+    expect(normalizeShellPath("~", "/home/u")).toBe("/home/u");
+    expect(normalizeShellPath("~/x", "/home/u")).toBe(join("/home/u", "x"));
   });
   test("file:// URLs become paths", () => {
-    // A URL built from a real absolute path, so the case also holds on Windows.
     const abs = join(tmpdir(), "bash");
-    expect(normalizeShellPath(pathToFileURL(abs).href, process.platform, "/h")).toBe(abs);
-  });
-  test("win32 converts Git Bash, WSL and Cygwin drive paths", () => {
-    expect(normalizeShellPath("/c/Program Files/Git/bin/bash.exe", "win32", "C:\\h")).toBe(
-      "C:\\Program Files\\Git\\bin\\bash.exe",
-    );
-    expect(normalizeShellPath("/mnt/d/x", "win32", "C:\\h")).toBe("D:\\x");
-    expect(normalizeShellPath("/cygdrive/e", "win32", "C:\\h")).toBe("E:\\");
-  });
-  test("win32 leaves UNC and backslash paths alone; other platforms keep drive-looking paths", () => {
-    expect(normalizeShellPath("//server/share", "win32", "C:\\h")).toBe("//server/share");
-    expect(normalizeShellPath("/c/x", "linux", "/h")).toBe("/c/x");
-  });
-  test("win32 expands ~\\", () => {
-    expect(normalizeShellPath("~\\x", "win32", "C:\\h")).toBe(join("C:\\h", "x"));
+    expect(normalizeShellPath(pathToFileURL(abs).href, "/h")).toBe(abs);
   });
 });
-
-// These run /bin/bash and a #! script, so they are POSIX-only; the refusal test below needs no shell and runs everywhere.
-const posixTest = process.platform === "win32" ? test.skip : test;
 
 describe("bash and the hive shell sandbox", () => {
   const dir = mkdtempSync(join(tmpdir(), "tool-aliases-sbx-"));
@@ -128,30 +109,27 @@ describe("bash and the hive shell sandbox", () => {
   }
   const run = (b: any, command: string) => b.execute("call-1", { command }, undefined, undefined, ctx);
 
-  posixTest(
-    "sandboxed: the sandbox's shell and spawn hook run the command, and finish() is called afterwards",
-    async () => {
-      let finished = 0;
-      const hook = (c: { command: string; cwd: string; env: NodeJS.ProcessEnv }) => ({
-        ...c,
-        command: `echo VIA-HOOK; ${c.command}`,
-      });
-      const { bash, takes } = bashWith(true, {
-        mode: "sandboxed",
-        shell: "/bin/bash",
-        hook,
-        finish: () => void finished++,
-      });
-      const text = JSON.stringify((await run(bash, "echo BODY")).content);
-      expect(takes).toEqual(["call-1"]);
-      expect(text).toContain("VIA-HOOK");
-      expect(text).toContain("BODY");
-      expect(text).not.toContain("SETTINGS-SHELL"); // the settings shellPath is not used for a sandboxed call
-      expect(finished).toBe(1);
-    },
-  );
+  test("sandboxed: the sandbox's shell and spawn hook run the command, and finish() is called afterwards", async () => {
+    let finished = 0;
+    const hook = (c: { command: string; cwd: string; env: NodeJS.ProcessEnv }) => ({
+      ...c,
+      command: `echo VIA-HOOK; ${c.command}`,
+    });
+    const { bash, takes } = bashWith(true, {
+      mode: "sandboxed",
+      shell: "/bin/bash",
+      hook,
+      finish: () => void finished++,
+    });
+    const text = JSON.stringify((await run(bash, "echo BODY")).content);
+    expect(takes).toEqual(["call-1"]);
+    expect(text).toContain("VIA-HOOK");
+    expect(text).toContain("BODY");
+    expect(text).not.toContain("SETTINGS-SHELL"); // the settings shellPath is not used for a sandboxed call
+    expect(finished).toBe(1);
+  });
 
-  posixTest("sandboxed: finish() still runs when the command fails to start", async () => {
+  test("sandboxed: finish() still runs when the command fails to start", async () => {
     let finished = 0;
     const hook = () => {
       throw new Error("spawn refused");
@@ -161,7 +139,7 @@ describe("bash and the hive shell sandbox", () => {
     expect(finished).toBe(1);
   });
 
-  posixTest("unsandboxed: runs plainly with the settings shellPath", async () => {
+  test("unsandboxed: runs plainly with the settings shellPath", async () => {
     const { bash } = bashWith(true, { mode: "unsandboxed" });
     const text = JSON.stringify((await run(bash, "echo BODY")).content);
     expect(text).toContain("SETTINGS-SHELL");
@@ -175,43 +153,11 @@ describe("bash and the hive shell sandbox", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
-  posixTest("not enabled (an untainted session): runs plainly and never consults the sandbox", async () => {
+  test("not enabled (an untainted session): runs plainly and never consults the sandbox", async () => {
     const { bash, takes } = bashWith(false, { mode: "none" });
     const text = JSON.stringify((await run(bash, "echo BODY")).content);
     expect(text).toContain("BODY");
     expect(text).toContain("SETTINGS-SHELL");
     expect(takes).toEqual([]);
-  });
-});
-
-// pi's `!command` prompt input goes through session.executeBash, not the bash tool, so it never
-// saw the PowerShell routing the tool has on a Windows box without bash. The extension answers
-// pi's user_bash event with the same operations there.
-describe("the ! prompt command (user_bash)", () => {
-  function handler(shell: ShellKind, settings: Record<string, unknown> = {}) {
-    const handlers = new Map<string, (e: unknown) => unknown>();
-    const pi = {
-      registerTool: () => {},
-      getSettings: () => settings,
-      on: (name: string, h: (e: unknown) => unknown) => handlers.set(name, h),
-    };
-    (createToolAliasesExtension({ shell }) as { factory: (p: never) => void }).factory(pi as never);
-    return handlers.get("user_bash")!;
-  }
-  const event = { type: "user_bash", command: "dir", excludeFromContext: false, cwd: "C:\\" };
-
-  test("Windows without bash: ! runs through the same PowerShell operations as the bash tool", () => {
-    const res = handler("powershell")(event) as { operations?: { exec?: unknown } } | undefined;
-    expect(res?.operations?.exec).toBeTypeOf("function");
-  });
-
-  test("a settings shellPath still wins", () => {
-    expect(handler("powershell", { shellPath: "C:\\bash\\bash.exe" })(event)).toBeUndefined();
-  });
-
-  test("everywhere else ! keeps pi's own bash routing", () => {
-    expect(handler("posix")(event)).toBeUndefined();
-    expect(handler("bash")(event)).toBeUndefined();
-    expect(handler("none")(event)).toBeUndefined();
   });
 });

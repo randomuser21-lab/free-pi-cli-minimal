@@ -181,13 +181,8 @@ export function gitBranch(cwd: string): string | undefined {
 }
 
 /** "~/develop/app (main)": the folder, home shortened to ~, then the branch when there is one. */
-export function placeLine(
-  cwd: string,
-  branch: string | undefined,
-  home: string = homedir(),
-  platform: NodeJS.Platform = process.platform,
-): string {
-  const folder = shortPath(cwd, home, platform);
+export function placeLine(cwd: string, branch: string | undefined, home: string = homedir()): string {
+  const folder = shortPath(cwd, home);
   return branch ? `${folder} (${branch})` : folder;
 }
 

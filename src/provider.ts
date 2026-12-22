@@ -13,18 +13,18 @@ export const PROVIDER_NAME = "free-pi";
  * Picker order comes from pickerScopeFor (pi-launch.ts), not from this name. */
 export const DEFENSE_PROVIDER_NAME = "free-pi-defense";
 /**
- * Context window reported to pi, which compacts above window - reserve (default 16,384). The server refuses prompts over 1,000,000
- * estimated tokens (JSON chars / 4, spend rule prompt-size-cap) and its refusal does not trigger pi auto-compaction, so each window
+ * Context size reported to pi, which compacts above context - reserve (default 16,384). The server refuses prompts over 1,000,000
+ * estimated tokens (JSON chars / 4, spend rule prompt-size-cap) and its refusal does not trigger pi auto-compaction, so each context
  * keeps a ~15% margin under the server cap (850k for 1M models, 185k/195k for the 217k/231k caps). A model not listed here gets 262,144, the smallest
- * upstream window seeded in the catalog (union-alpha, Ling, Darkbloom), because its real window is unknown.
+ * upstream context seeded in the catalog (union-alpha, Ling, Darkbloom), because its real context is unknown.
  */
 export const CONTEXT_WINDOW = 850_000;
-const UNKNOWN_MODEL_WINDOW = 262_144;
+const UNKNOWN_MODEL_CONTEXT = 262_144;
 /**
- * Known windows. 850k (85% of the server 1M cap / 1M upstream window): models whose upstream window is 1M or more (OpenRouter, 2026-11-23). Smaller: upstream windows (catalog
+ * Known limits. 850k (85% of the server 1M cap / 1M upstream context): models whose upstream window is 1M or more (OpenRouter, 2026-11-23). Smaller: upstream contexts (catalog
  * migrations 0201, 0035) and the server's per-model prompt caps (MODEL_PROMPT_TOKENS_MAX in spend-rules.ts).
  */
-const CONTEXT_WINDOWS: Record<string, number> = {
+const CONTEXT_LIMITS: Record<string, number> = {
   particle: 850_000,
   "deepseek-v4-flash": 850_000,
   "deepseek-v4-pro": 850_000,
@@ -45,9 +45,9 @@ const CONTEXT_WINDOWS: Record<string, number> = {
   "qwen3.7-flash": 185_000,
   "gpt-6.2-astra": 195_000,
   "gpt-6.3-astra": 195_000,
-  // Savant 1.4: 4M-token window; the server caps it at 4,000,000 estimated tokens (prompt-size-cap-savant-1-4), 85% of that here.
+  // Savant 1.4: 4M-token context; the server caps it at 4,000,000 estimated tokens (prompt-size-cap-savant-1-4), 85% of that here.
   "savant-1.4": 3_400_000,
-  // Real windows unverified; pinned low until confirmed.
+  // Real limits unverified; pinned low until confirmed.
   "deepseek-v4.1-flash-1017-ultrafast": 200_000,
   "deepseek-v4.1-flash-600tps": 200_000,
   "abliterated-large-v2": 200_000,
@@ -57,17 +57,17 @@ export const contextWindowFor = (modelId: string): number => {
   const id = modelId.slice(modelId.lastIndexOf("/") + 1); // MODEL_ID is "deepseek/deepseek-v4-flash"
   const lower = id.toLowerCase();
   return (
-    CONTEXT_WINDOWS[id] ??
-    CONTEXT_WINDOWS[lower] ??
+    CONTEXT_LIMITS[id] ??
+    CONTEXT_LIMITS[lower] ??
     (lower.startsWith("deepseek-v4.1-flash") || lower.startsWith("deepseek-v4-flash")
       ? CONTEXT_WINDOW
-      : UNKNOWN_MODEL_WINDOW)
+      : UNKNOWN_MODEL_CONTEXT)
   );
 };
 export const MODEL_ID = "deepseek/deepseek-v4-flash";
 /**
  * Compact earlier than pi's default (window - 16k tokens): keep requests around
- * 250k tokens for big-window models, and at most half of smaller windows. This
+ * 250k tokens for large-context models, and at most half of smaller contexts. This
  * trims request size/cost while leaving enough room to preserve recent work.
  */
 export const COMPACTION_TARGET_TOKENS = 250_000;
@@ -77,7 +77,7 @@ export function compactionTargetTokens(contextWindow: number): number {
 export function compactionReserveTokens(contextWindow: number): number {
   return Math.max(16_384, contextWindow - compactionTargetTokens(contextWindow));
 }
-/** Savant 1.4, the long-context model (4M-token window). */
+/** Savant 1.4, the long-context model (4M-token context). */
 export const LONG_CONTEXT_MODEL_ID = "savant-1.4";
 /**
  * pi's HTTP idle timeout (header or body), in place of its 300 s default. Savant 1.4 sends nothing until its first token, which on a
@@ -86,7 +86,7 @@ export const LONG_CONTEXT_MODEL_ID = "savant-1.4";
 export const HTTP_IDLE_TIMEOUT_MS = 900_000;
 
 // Built-in tool names we enable (pi-coding-agent 1.2.0, docs/settings.md lists
-// read, bash, powershell, edit, write, grep, find, ls; codemode and tool_search
+// read, bash, edit, write, grep, find, ls; codemode and tool_search
 // are opt-in via defaultTools). Since 2026-10-13 pi-launch.ts loads pi's
 // mcp/codemode/tool_search extensions for user-added MCP servers; those are
 // not part of SAFE_TOOLS (see ALLOWED_TOOL_NAMES in pi-launch.ts and

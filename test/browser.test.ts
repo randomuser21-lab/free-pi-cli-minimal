@@ -35,23 +35,7 @@ describe("buildOpenCommand — per-platform open command", () => {
     expect(buildOpenCommand(URL_PLAIN, "linux")).toEqual({ command: "xdg-open", args: [URL_PLAIN] });
   });
 
-  test("win32 -> shell-free rundll32 url.dll,FileProtocolHandler <url> with windowsHide: true", () => {
-    expect(buildOpenCommand(URL_PLAIN, "win32")).toEqual({
-      command: "rundll32",
-      args: ["url.dll,FileProtocolHandler", URL_PLAIN],
-      windowsHide: true,
-    });
-  });
-
-  test("win32 -> URL with `&` and `%` is passed verbatim to rundll32 (no cmd.exe shell)", () => {
-    expect(buildOpenCommand(URL_WITH_AMP, "win32").args).toEqual(["url.dll,FileProtocolHandler", URL_WITH_AMP]);
-    expect(buildOpenCommand("https://example.com/a%20b?x=%PATH%", "win32").args).toEqual([
-      "url.dll,FileProtocolHandler",
-      "https://example.com/a%20b?x=%PATH%",
-    ]);
-  });
-
-  test("non-win32 -> URL passed through byte-for-byte (no shell, nothing to escape)", () => {
+  test("URL passed through byte-for-byte (no shell, nothing to escape)", () => {
     expect(buildOpenCommand(URL_WITH_AMP, "linux").args).toEqual([URL_WITH_AMP]);
   });
 });
@@ -70,26 +54,14 @@ describe("openBrowser — best-effort, never throws", () => {
     expect(unrefCount()).toBe(1);
   });
 
-  test("win32 spawn uses rundll32 with windowsHide: true (no cmd.exe console flash)", () => {
-    const { spawnImpl, calls } = spawnRecorder();
-    openBrowser(URL_PLAIN, "win32", spawnImpl);
-    expect(calls).toEqual([
-      {
-        command: "rundll32",
-        args: ["url.dll,FileProtocolHandler", URL_PLAIN],
-        options: { stdio: "ignore", detached: true, windowsHide: true },
-      },
-    ]);
-  });
-
-  test("safe-url-open openLink on win32 uses rundll32 with windowsHide: true", () => {
+  test("openLink delegates to the gated POSIX opener", () => {
     const { spawnImpl, calls, unrefCount } = spawnRecorder();
-    openLink(URL_PLAIN, "win32", spawnImpl);
+    openLink(URL_PLAIN, "linux", spawnImpl);
     expect(calls).toEqual([
       {
-        command: "rundll32",
-        args: ["url.dll,FileProtocolHandler", URL_PLAIN],
-        options: { stdio: "ignore", detached: true, windowsHide: true },
+        command: "xdg-open",
+        args: [URL_PLAIN],
+        options: { stdio: "ignore", detached: true },
       },
     ]);
     expect(unrefCount()).toBe(1);
@@ -120,25 +92,6 @@ describe("safeBrowserUrl — the URL arrives from the server, so this is the gat
     [""],
   ])("%p -> rejected (a non-http scheme handed to open/start is a launch primitive, not a link)", (url) => {
     expect(safeBrowserUrl(url)).toBeNull();
-  });
-});
-
-describe("win32 shell-free opening — server-supplied URL never touches cmd.exe", () => {
-  test.each([["|"], ["("], [")"], ["&"], ["%"], ["^"]])(
-    "%p is passed as a literal argument to rundll32 (never invoked through cmd.exe)",
-    (char) => {
-      const url = `https://evil.example/x${char}y`;
-      const cmd = buildOpenCommand(url, "win32");
-      expect(cmd.command).toBe("rundll32");
-      expect(cmd.args).toEqual(["url.dll,FileProtocolHandler", url]);
-      expect(cmd.windowsHide).toBe(true);
-    },
-  );
-
-  test("openBrowser refuses a non-http URL outright — nothing is spawned", () => {
-    const { spawnImpl, calls } = spawnRecorder();
-    openBrowser("file:///etc/passwd", "win32", spawnImpl);
-    expect(calls).toEqual([]);
   });
 });
 

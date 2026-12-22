@@ -19,6 +19,7 @@ import {
 import { Spacer, visibleWidth } from "@earendil-works/pi-tui";
 import { createAdsExtension, isFreePiRequest } from "@freepi/pi-ads";
 import type { ExperimentVariant, MeResponse } from "@freepi/shared";
+import { type ActiveShell, activeShellPromptLine, detectActiveShell, type ShellKind } from "./active-shell";
 import { agentRulesFor } from "./agent-rules";
 import {
   allowanceLine,
@@ -124,14 +125,6 @@ import {
 import { createUpgradeNoticeExtension } from "./upgrade-notice";
 import { CLI_VERSION } from "./version";
 import { createWebToolsExtension, DOCS_LOOKUP_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from "./web-tools";
-import {
-  type ActiveShell,
-  activeShellPromptLine,
-  detectActiveShell,
-  detectShell,
-  type ShellKind,
-  shellPromptLine,
-} from "./windows-shell";
 
 export interface LaunchOptions {
   baseUrl: string;
@@ -166,9 +159,9 @@ export interface LaunchOptions {
   projectTrusted?: boolean;
   /** Test seam: the OS sandbox used by the bash tool. Default: the real one for this machine. */
   shellSandbox?: ShellSandbox;
-  /** Test seam: which shell the bash tool runs. Default: detected from this machine. */
+  /** Test seam: which shell the bash tool runs. */
   shell?: ShellKind;
-  /** Test seam: detailed active shell variant (e.g. powershell-5.1 vs pwsh-7 vs wsl/zsh/bash). */
+  /** Test seam: detailed active shell variant (zsh/bash/posix). */
   activeShell?: ActiveShell;
   /** First-session refill/return-bonus card. Absent = no card (guests, day 2+). */
   refillCard?: RefillCardSession;
@@ -697,11 +690,9 @@ export function buildRuntimeOptions(
   // One sandbox object shared by the bash tool and its background jobs.
   const shellSandbox = opts.shellSandbox ?? createShellSandbox();
   const activeShell = opts.activeShell ?? (opts.shell ? undefined : detectActiveShell());
-  const shell = opts.shell ?? activeShell?.kind ?? detectShell();
-  const shellLine = activeShell ? activeShellPromptLine(activeShell) : shellPromptLine(shell);
+  const shellLine = activeShell ? activeShellPromptLine(activeShell) : undefined;
   const toolAliasesExtension: InlineExtension = createToolAliasesExtension({
     sandbox: shellSandbox,
-    shell,
     background: true,
   });
   const mcpExtension: InlineExtension = { name: "pi-mcp", factory: createMcpExtension() };

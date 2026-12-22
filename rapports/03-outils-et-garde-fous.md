@@ -159,11 +159,6 @@ if (e.toolName === "bash" && e.structuredContent !== undefined && !event.parentT
 - **Preuve (MESURÉ)** : `bg_list` avec 32 jobs, 4,3 → 0,08 ms sous Bun, en lisant les secrets une fois par résultat.
 - **Effort** S. **Détection inchangée** : mêmes valeurs, même expression, relecture à chaque résultat ; le test de rotation des jetons (`tool-guard.test.ts:134`) passe. Placer la lecture après le test `searchOrShell` (le prototype la place avant).
 
-### O11 — Windows : `where` relancé à chaque commande
-- **Où** : `utils/shell.js`, `getPowerShellConfig` et `getShellConfig`, appelés à chaque exécution.
-- **Problème (LU, non mesurable ici)** : 1 à 2 `spawnSync("where")` bloquants par commande avec PowerShell ; 1 si bash n'est trouvé que par le PATH.
-- **Correction** : mémoriser le chemin trouvé au démarrage par `detectShell`. **Effort** S.
-
 ### O12 — Sandbox : coût à prévoir si elle est activée un jour
 - **MESURÉ** (Linux, bwrap présent), par commande :
 
@@ -193,7 +188,7 @@ if (e.toolName === "bash" && e.structuredContent !== undefined && !event.parentT
 - **rg et fd absents** : un faux rg en Python (`fake/bin/rg`) émet le format attendu. Les temps de O5 incluent son démarrage ; `find` n'a pas été mesuré.
 - Mémoire : une exécution par cas, RSS sensible au ramasse-miettes ; retenir les ordres de grandeur.
 - O1 et O2 sont mesurés avec le SDK JS sous Bun et Node, pas dans le binaire compilé. Aucune session réelle : la fréquence des gros `edit` et des sorties massives reste inconnue.
-- macOS et Windows non mesurés.
+- macOS non mesuré.
 - 258 fichiers `/tmp/pi-bash-*` (230 Mo, datés de 00:22) sont présents. Mes scripts suppriment les leurs, l'origine n'est donc pas établie ; je n'y ai pas touché.
 
 ## Ordre conseillé

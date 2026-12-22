@@ -158,7 +158,7 @@ async function localHelpers(content: string): Promise<string> {
     } else {
       path = join(dirname(fileURLToPath(import.meta.url)), "skill-helpers", name);
     }
-    return process.platform === "win32" ? `"${path}"` : `'${path.replaceAll("'", "'\\''")}'`;
+    return `'${path.replaceAll("'", "'\\''")}'`;
   });
 }
 

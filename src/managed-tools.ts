@@ -28,35 +28,22 @@ export type ManagedToolName = (typeof MANAGED_TOOLS)[number]["name"];
 
 export interface ManagedToolsOptions {
   envPath?: string;
-  platform?: NodeJS.Platform;
-}
-
-function executableExtensions(platform: NodeJS.Platform): string[] {
-  return platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
 }
 
 /** First executable file matching one of `candidates` on PATH, without spawning a process. */
-export function findExecutableOnPath(
-  candidates: readonly string[],
-  envPath: string | undefined,
-  platform: NodeJS.Platform = process.platform,
-): string | undefined {
+export function findExecutableOnPath(candidates: readonly string[], envPath: string | undefined): string | undefined {
   if (!envPath) return undefined;
-  const separator = platform === "win32" ? ";" : delimiter;
-  const ext = executableExtensions(platform);
-  for (const rawDir of envPath.split(separator)) {
+  for (const rawDir of envPath.split(delimiter)) {
     const dir = rawDir.trim().replace(/^"|"$/g, "");
     if (!dir) continue;
     for (const candidate of candidates) {
-      for (const suffix of ext) {
-        const full = resolve(dir, candidate + suffix);
-        try {
-          accessSync(full, constants.X_OK);
-          if (!statSync(full).isFile()) continue;
-          return full;
-        } catch {
-          // not here / not executable
-        }
+      const full = resolve(dir, candidate);
+      try {
+        accessSync(full, constants.X_OK);
+        if (!statSync(full).isFile()) continue;
+        return full;
+      } catch {
+        // not here / not executable
       }
     }
   }
@@ -66,12 +53,10 @@ export function findExecutableOnPath(
 /** Resolve the managed binary (agent bin first, then system PATH) without spawning anything. */
 export function resolveManagedToolPath(
   name: ManagedToolName,
-  opts: { agentDir?: string; envPath?: string; platform?: NodeJS.Platform } = {},
+  opts: { agentDir?: string; envPath?: string } = {},
 ): string | undefined {
-  const platform = opts.platform ?? process.platform;
   const agentDir = opts.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? getFreePiAgentDir();
-  const binaryName = name + (platform === "win32" ? ".exe" : "");
-  const local = join(agentDir, "bin", binaryName);
+  const local = join(agentDir, "bin", name);
   try {
     accessSync(local, constants.X_OK);
     if (statSync(local).isFile()) return local;
@@ -79,7 +64,7 @@ export function resolveManagedToolPath(
     // fall through to PATH
   }
   const tool = MANAGED_TOOLS.find((t) => t.name === name)!;
-  return findExecutableOnPath(tool.candidates, opts.envPath ?? process.env.PATH, platform);
+  return findExecutableOnPath(tool.candidates, opts.envPath ?? process.env.PATH);
 }
 
 /**
@@ -88,7 +73,6 @@ export function resolveManagedToolPath(
  * Returns the tool names that were linked/copied.
  */
 export function ensureManagedToolsBinaries(agentDir: string, opts: ManagedToolsOptions = {}): string[] {
-  const platform = opts.platform ?? process.platform;
   const envPath = opts.envPath ?? process.env.PATH;
   const binDir = join(agentDir, "bin");
   const linked: string[] = [];
@@ -98,8 +82,7 @@ export function ensureManagedToolsBinaries(agentDir: string, opts: ManagedToolsO
     return linked;
   }
   for (const tool of MANAGED_TOOLS) {
-    const binaryName = tool.name + (platform === "win32" ? ".exe" : "");
-    const dest = join(binDir, binaryName);
+    const dest = join(binDir, tool.name);
     try {
       // existsSync also follows symlinks: a broken link is replaced below.
       if (existsSync(dest)) continue;
@@ -110,14 +93,13 @@ export function ensureManagedToolsBinaries(agentDir: string, opts: ManagedToolsO
       } catch {
         // no existing entry
       }
-      const system = findExecutableOnPath(tool.candidates, envPath, platform);
+      const system = findExecutableOnPath(tool.candidates, envPath);
       if (!system) continue;
       try {
-        symlinkSync(system, dest, platform === "win32" ? "file" : undefined);
+        symlinkSync(system, dest);
       } catch {
-        // Windows without symlink privilege (or a filesystem without links): copy instead.
         copyFileSync(system, dest);
-        if (platform !== "win32") chmodSync(dest, 0o755);
+        chmodSync(dest, 0o755);
       }
       linked.push(tool.name);
     } catch {

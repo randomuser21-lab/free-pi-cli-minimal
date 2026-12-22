@@ -8,7 +8,7 @@ export type InstallMethod = "npx" | "global" | "unknown";
 // A project-local node_modules/free-pi-cli is ambiguous (npm-script or local-bin
 // launch), so only known global roots count.
 const PACKAGE_DIR_PATH =
-  /([\\/]lib[\\/]node_modules|[\\/]npm[\\/]node_modules|[\\/]nodejs[\\/]node_modules|[\\/]nvm[\\/]v[^\\/]+[\\/]node_modules|[\\/]\.bun[\\/]install[\\/]global[\\/]node_modules)[\\/]free-pi-cli([\\/]|$)/i;
+  /(\/lib\/node_modules|\/npm\/node_modules|\/nodejs\/node_modules|\/nvm\/v[^/]+\/node_modules|\/\.bun\/install\/global\/node_modules)\/free-pi-cli(\/|$)/i;
 
 /**
  * The launch path, from npm's environment markers and the resolved script path.
@@ -24,21 +24,13 @@ export function detectInstallMethod(env: Record<string, string | undefined>, cli
 
 /**
  * Copy-pasteable cache-clearing recovery commands when `npx` serves a stale
- * or partially extracted cache (especially on Windows) or a global npm install
- * fails to overwrite in place.
+ * or partially extracted cache or a global npm install fails to overwrite in place.
  */
-export function cacheClearUpdateLines(method: InstallMethod, platform: NodeJS.Platform = process.platform): string[] {
+export function cacheClearUpdateLines(method: InstallMethod): string[] {
   if (method === "global") {
     return [
       "If it still fails, clear the npm cache and reinstall:",
       "  npm cache clean --force && npm i -g free-pi-cli@latest",
-    ];
-  }
-  if (platform === "win32") {
-    return [
-      "If it still starts an old version, clear the npx cache and run it again:",
-      '  cmd:        npm cache clean --force && rmdir /s /q "%LocalAppData%\\npm-cache\\_npx" 2>nul && npx --yes free-pi-cli@latest',
-      '  PowerShell: npm cache clean --force; Remove-Item -Recurse -Force "$env:LOCALAPPDATA\\npm-cache\\_npx" -ErrorAction SilentlyContinue; npx --yes free-pi-cli@latest',
     ];
   }
   return [
@@ -48,27 +40,22 @@ export function cacheClearUpdateLines(method: InstallMethod, platform: NodeJS.Pl
 }
 
 /** Actionable recovery text when an externalized SDK or openai module is missing/corrupted. */
-export function brokenInstallMessage(
-  detail: string,
-  method: InstallMethod,
-  platform: NodeJS.Platform = process.platform,
-): string {
-  const cdHint = platform === "win32" ? "cd %USERPROFILE%" : "cd ~";
+export function brokenInstallMessage(detail: string, method: InstallMethod): string {
   const head =
     `Freepi's installation looks incomplete (${detail}). ` +
     `This usually happens when an npx or npm install was interrupted or partially cached.`;
   if (method === "global") {
     return [
       head,
-      `From a trusted folder (for example: ${cdHint}), reinstall:`,
+      "From a trusted folder (for example: cd ~), reinstall:",
       "  npm i -g free-pi-cli@latest",
-      ...cacheClearUpdateLines("global", platform),
+      ...cacheClearUpdateLines("global"),
     ].join("\n");
   }
   const lines = [
     head,
-    `From a trusted folder (for example: ${cdHint}), clear the cache and re-run:`,
-    ...cacheClearUpdateLines("npx", platform).slice(1),
+    "From a trusted folder (for example: cd ~), clear the cache and re-run:",
+    ...cacheClearUpdateLines("npx").slice(1),
   ];
   if (method === "unknown") {
     lines.push("or, for a global install: npm cache clean --force && npm i -g free-pi-cli@latest");

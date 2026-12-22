@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { readOneKeypress } from "../src/keypress";
 
-test("readOneKeypress does not crash when stdin.setRawMode throws (Git Bash / mintty / ConPTY)", async () => {
+test("readOneKeypress does not crash when stdin.setRawMode throws", async () => {
   const fakeStdin = Object.assign(new EventEmitter(), {
     isRaw: false,
     setRawMode() {

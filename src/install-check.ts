@@ -2,7 +2,7 @@
 // Runs in index.ts AFTER --version / --help fast path and BEFORE loading ./main,
 // using only node:fs / node:path / node:url so it never pulls undici or the SDK
 // into memory during the check itself. Catches partial/corrupted npx or npm
-// installs on Windows (e.g. missing openai/index.mjs or openai/internal/auth/*)
+// installs (e.g. missing openai/index.mjs or openai/internal/auth/*)
 // before the user hits an opaque ERR_MODULE_NOT_FOUND stack trace.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -16,7 +16,6 @@ export interface InstallCheckDeps {
   realpath?: (path: string) => string;
   env?: Record<string, string | undefined>;
   argv1?: string;
-  platform?: NodeJS.Platform;
 }
 
 function findPackageDir(
@@ -144,7 +143,7 @@ export function formatBrokenInstallError(detail: string, deps: InstallCheckDeps 
   const env = deps.env ?? process.env;
   const realpath = deps.realpath ?? ((p: string) => realpathSync(p));
   const method = detectInstallMethod(env, cliRealpathOf(deps.argv1 ?? process.argv[1] ?? "", realpath));
-  return brokenInstallMessage(detail, method, deps.platform ?? process.platform);
+  return brokenInstallMessage(detail, method);
 }
 
 /**
@@ -171,7 +170,7 @@ export function missingModuleDetail(err: unknown): string | null {
   if (!isModuleMissing) return null;
   const match = /Cannot find (?:module|package) ['"]([^'"]+)['"]/.exec(msg);
   if (!match?.[1]) return "missing dependency";
-  const raw = match[1].replace(/\\/g, "/");
+  const raw = match[1];
   const nm = raw.lastIndexOf("/node_modules/");
   const short = nm >= 0 ? raw.slice(nm + "/node_modules/".length) : raw;
   return `missing ${short}`;

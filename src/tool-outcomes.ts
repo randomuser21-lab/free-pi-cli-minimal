@@ -42,7 +42,7 @@ export function createToolOutcomesExtension(): InlineExtension {
         };
         if (!e.toolCallId || !/^[\w.:-]{1,100}$/.test(e.toolCallId) || typeof e.durationMs !== "number") return;
         let exit = "-";
-        if (e.toolName === "bash" || e.toolName === "powershell") {
+        if (e.toolName === "bash") {
           // Only the status line pi appends at the very end counts; output printed earlier can say anything.
           const m = e.isError
             ? /Command exited with code (\d{1,3})\s*$/.exec(e.result?.content?.map((b) => b.text ?? "").join("") ?? "")

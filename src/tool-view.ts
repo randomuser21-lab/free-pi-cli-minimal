@@ -65,18 +65,8 @@ function oneLine(text: string, max = MAX_ARG): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : multi ? `${flat} …` : flat;
 }
 
-export function shortPath(p: string, home: string = homedir(), platform: NodeJS.Platform = process.platform): string {
+export function shortPath(p: string, home: string = homedir()): string {
   if (!home) return p;
-  const win = platform === "win32" || /^[A-Za-z]:[\\/]/.test(home);
-  if (win) {
-    const normHome = home.replace(/[\\/]+$/, "");
-    if (!normHome) return p;
-    const hLow = normHome.replace(/\\/g, "/").toLowerCase();
-    const pLow = p.replace(/\\/g, "/").toLowerCase();
-    if (pLow === hLow) return "~";
-    if (pLow.startsWith(`${hLow}/`)) return `~${p.slice(normHome.length)}`;
-    return p;
-  }
   const normHome = home.length > 1 ? home.replace(/\/+$/, "") : home;
   return p === normHome ? "~" : p.startsWith(`${normHome}/`) ? `~${p.slice(normHome.length)}` : p;
 }

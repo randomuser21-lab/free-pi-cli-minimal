@@ -81,11 +81,8 @@ const PRIOR_STATUSES = new Set([
 ]);
 const FINGERPRINT_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
 const AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-const WINDOWS_RESERVED_AGENT_ID = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 const VISIBLE_CONTENT = /[^\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 const PATH_FORBIDDEN_CHARACTER = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
-const WINDOWS_RESERVED_COMPONENT =
-  /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])(?:\.|$)/iu;
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const UNSAFE_DIAGNOSTIC_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 const MAX_DIAGNOSTIC_STRING_LENGTH = 256;
@@ -392,27 +389,15 @@ function isSafeRelativePath(value) {
     value.length === 0 ||
     !hasValidUnicodeScalarValues(value) ||
     value.trim() !== value ||
-    PATH_FORBIDDEN_CHARACTER.test(value) ||
-    value.includes("\\") ||
-    value.includes(":")
+    PATH_FORBIDDEN_CHARACTER.test(value)
   )
     return false;
-  if (path.posix.isAbsolute(value) || path.win32.isAbsolute(value) || /^[A-Za-z]:/.test(value) || value.startsWith("~"))
-    return false;
-  return value
-    .split("/")
-    .every(
-      (segment) =>
-        segment !== "" &&
-        segment !== "." &&
-        segment !== ".." &&
-        !/[ .]$/u.test(segment) &&
-        !WINDOWS_RESERVED_COMPONENT.test(segment),
-    );
+  if (path.posix.isAbsolute(value) || value.startsWith("~")) return false;
+  return value.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
 }
 
 function isSafeAgentId(value) {
-  return typeof value === "string" && AGENT_ID_PATTERN.test(value) && !WINDOWS_RESERVED_AGENT_ID.test(value);
+  return typeof value === "string" && AGENT_ID_PATTERN.test(value);
 }
 
 function isOwnedArtifactPath(value, agentId) {
@@ -914,7 +899,6 @@ module.exports = {
   PATH_FORBIDDEN_CHARACTER,
   UNSAFE_DIAGNOSTIC_CHARACTER,
   VISIBLE_CONTENT,
-  WINDOWS_RESERVED_COMPONENT,
   canonicalCoverageId,
   encodeCanonicalRef,
   hasVisibleProse,

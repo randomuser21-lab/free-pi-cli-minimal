@@ -37,7 +37,7 @@ function tempDir(prefix: string): string {
 beforeAll(async () => {
   patchSdk(PKG_DIR);
   await buildNodeDist(PKG_DIR, BUILD_DIR);
-  if (process.platform !== "win32") chmodSync(DIST_ENTRY, 0o755);
+  chmodSync(DIST_ENTRY, 0o755);
 });
 
 afterAll(() => {
@@ -57,9 +57,8 @@ function cleanEnv(overrides: Record<string, string | undefined> = {}): Record<st
   return { ...base, ...overrides };
 }
 
-/** Sets both HOME (POSIX) and USERPROFILE (Windows) so os.homedir() stays isolated on all platforms. */
 function homeEnv(home: string, extra: Record<string, string | undefined> = {}): Record<string, string | undefined> {
-  return cleanEnv({ HOME: home, USERPROFILE: home, ...extra });
+  return cleanEnv({ HOME: home, ...extra });
 }
 
 async function runNode(
@@ -98,9 +97,7 @@ describe("built dist/index.js artifact under Node", () => {
   test("has node shebang, executable mode on POSIX, and passes check-cli-bundle.ts", () => {
     const head = readFileSync(DIST_ENTRY, "utf8").split("\n", 1)[0];
     expect(head).toBe("#!/usr/bin/env node");
-    if (process.platform !== "win32") {
-      expect(statSync(DIST_ENTRY).mode & 0o111).toBeGreaterThan(0);
-    }
+    expect(statSync(DIST_ENTRY).mode & 0o111).toBeGreaterThan(0);
     const checkScript = join(REPO_ROOT, "scripts/check-cli-bundle.ts");
     // Only present in the private monorepo; the standalone public free-pi-cli mirror does not carry it.
     if (existsSync(checkScript)) {

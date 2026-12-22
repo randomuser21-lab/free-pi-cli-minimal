@@ -13,7 +13,7 @@ export function runCliChild(
   try {
     const child = Bun.spawnSync([process.execPath, "--no-env-file", join(import.meta.dir, file), scenario, dir], {
       cwd: dir,
-      env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, SystemRoot: process.env.SystemRoot },
+      env: { PATH: process.env.PATH, HOME: dir },
       timeout: 10_000,
       killSignal: "SIGKILL",
     });

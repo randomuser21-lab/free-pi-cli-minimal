@@ -420,11 +420,9 @@ describe("working line", () => {
 });
 
 describe("shortPath", () => {
-  test("shortens Windows home paths with backslashes and case-insensitive drive/prefix matching", () => {
-    expect(shortPath("C:\\Users\\Dev", "C:\\Users\\Dev", "win32")).toBe("~");
-    expect(shortPath("c:\\users\\dev\\proj\\a.ts", "C:\\Users\\Dev", "win32")).toBe("~\\proj\\a.ts");
-    expect(shortPath("C:/Users/Dev/proj/a.ts", "C:\\Users\\Dev\\", "win32")).toBe("~/proj/a.ts");
-    expect(shortPath("C:\\Users\\Dev2\\proj", "C:\\Users\\Dev", "win32")).toBe("C:\\Users\\Dev2\\proj");
-    expect(shortPath("/home/dev/proj", "/home/dev", "linux")).toBe("~/proj");
+  test("shortens POSIX home paths", () => {
+    expect(shortPath("/home/dev/proj", "/home/dev")).toBe("~/proj");
+    expect(shortPath("/home/dev", "/home/dev")).toBe("~");
+    expect(shortPath("/home/dev2/proj", "/home/dev")).toBe("/home/dev2/proj");
   });
 });

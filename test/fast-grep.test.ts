@@ -13,9 +13,9 @@ function withFakeRg(run: (agentDir: string, cwd: string) => Promise<void>, scrip
   const cwd = join(root, "project");
   mkdirSync(join(agentDir, "bin"), { recursive: true });
   mkdirSync(cwd, { recursive: true });
-  const bin = join(agentDir, "bin", process.platform === "win32" ? "rg.exe" : "rg");
+  const bin = join(agentDir, "bin", "rg");
   writeFileSync(bin, script);
-  if (process.platform !== "win32") chmodSync(bin, 0o755);
+  chmodSync(bin, 0o755);
   process.env.PI_CODING_AGENT_DIR = agentDir;
   return run(agentDir, cwd).finally(() => {
     if (origAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -178,11 +178,11 @@ describe("fast grep execution", () => {
     try {
       const bin = join(root, "bin");
       mkdirSync(bin, { recursive: true });
-      const file = join(bin, process.platform === "win32" ? "rg.exe" : "rg");
+      const file = join(bin, "rg");
       writeFileSync(file, "x");
-      if (process.platform !== "win32") chmodSync(file, 0o755);
-      expect(resolveManagedToolPath("rg", { agentDir: root, envPath: "", platform: process.platform })).toBe(file);
-      expect(resolveManagedToolPath("fd", { agentDir: root, envPath: "", platform: process.platform })).toBeUndefined();
+      chmodSync(file, 0o755);
+      expect(resolveManagedToolPath("rg", { agentDir: root, envPath: "" })).toBe(file);
+      expect(resolveManagedToolPath("fd", { agentDir: root, envPath: "" })).toBeUndefined();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

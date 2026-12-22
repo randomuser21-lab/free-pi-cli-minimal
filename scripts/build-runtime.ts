@@ -108,7 +108,7 @@ export async function buildNodeDist(root: string, outdir: string): Promise<void>
   }
 
   await copyRuntimeAssets(root, join(outdir, "sdk-runtime"));
-  if (process.platform !== "win32") chmodSync(join(outdir, "index.js"), 0o755);
+  chmodSync(join(outdir, "index.js"), 0o755);
 }
 
 if (import.meta.main) {

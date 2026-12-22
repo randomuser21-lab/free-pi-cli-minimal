@@ -34,10 +34,6 @@ import {
   toolchainRoots,
 } from "../src/shell-sandbox";
 
-// The sandbox is unsupported on Windows, and these tests assert posix paths and use posix tools;
-// only the "Windows reports unsupported" tests below run there.
-const posixDescribe = process.platform === "win32" ? describe.skip : describe;
-
 let root: string;
 let previousTmpdir: string | undefined;
 beforeAll(() => {
@@ -69,24 +65,19 @@ function trustedBinary(): string {
 }
 
 describe("on platforms without a sandbox", () => {
-  test("windows has no sandbox", () => {
-    const sb = createShellSandbox({ platform: "win32" });
-    expect(sb.capability()).toEqual({ supported: false, reason: "Windows has no sandbox" });
-  });
-
   test("an unknown platform has no sandbox", () => {
     expect(createShellSandbox({ platform: "freebsd" }).capability().supported).toBe(false);
   });
 
   test("prepare is not ready, with the capability reason, and mark('sandboxed') then throws", () => {
-    const sb = createShellSandbox({ platform: "win32" });
-    expect(sb.prepare("c1", tmpdir())).toEqual({ ready: false, reason: "Windows has no sandbox" });
+    const sb = createShellSandbox({ platform: "freebsd" });
+    expect(sb.prepare("c1", tmpdir())).toEqual({ ready: false, reason: "No shell sandbox for freebsd" });
     expect(() => sb.mark("c1", "sandboxed")).toThrow();
     expect(sb.take("c1")).toEqual({ mode: "none" });
   });
 });
 
-posixDescribe("secret-name patterns", () => {
+describe("secret-name patterns", () => {
   test("every pattern matches its own fixture name and no neighbour", () => {
     const fixtures: Record<string, string[]> = {
       "\\.env(\\..*)?": [".env", ".env.local", ".env.production"],
@@ -134,7 +125,7 @@ posixDescribe("secret-name patterns", () => {
   });
 });
 
-posixDescribe("toolchainRoots", () => {
+describe("toolchainRoots", () => {
   test("returns only roots that exist and never expands to a parent", () => {
     const home = dir("home");
     mkdirSync(join(home, ".nvm", "versions", "node", "v1", "bin"), { recursive: true });
@@ -154,7 +145,7 @@ posixDescribe("toolchainRoots", () => {
   });
 });
 
-posixDescribe("sandboxEnv", () => {
+describe("sandboxEnv", () => {
   const scratch = "/scratch/freepi-hive-x";
   const project = "/work/project";
   const base: NodeJS.ProcessEnv = {
@@ -242,7 +233,7 @@ posixDescribe("sandboxEnv", () => {
   });
 });
 
-posixDescribe("checkLauncher", () => {
+describe("checkLauncher", () => {
   const ok = { isFile: () => true, uid: 0, nlink: 1, mode: 0o100755 };
   const pass = (over: Partial<typeof ok> = {}) => checkLauncher("/bin/sh", undefined, () => ({ ...ok, ...over }));
 
@@ -285,7 +276,7 @@ posixDescribe("checkLauncher", () => {
   });
 });
 
-posixDescribe("scanProject", () => {
+describe("scanProject", () => {
   test("finds sockets (also inside .git), multiply linked files, node_modules and secret names", async () => {
     const p = dir("scan");
     mkdirSync(join(p, ".git", "hooks"), { recursive: true });
@@ -337,7 +328,7 @@ posixDescribe("scanProject", () => {
   });
 });
 
-posixDescribe("developerDir", () => {
+describe("developerDir", () => {
   const git = (p: string) => p.endsWith("/usr/bin/git");
   const noExec = () => ({ status: 1, stdout: "", stderr: "" });
   const xcode = "/Applications/Xcode_16.4.app/Contents/Developer";
@@ -389,7 +380,7 @@ posixDescribe("developerDir", () => {
   });
 });
 
-posixDescribe("opensslFiles", () => {
+describe("opensslFiles", () => {
   test("finds only the public OpenSSL config and CA files of installed openssl formulae, under each Homebrew prefix", () => {
     const tree: Record<string, string[]> = {
       "/opt/homebrew/etc": ["openssl@3", "openssl@4", "ca-certificates", "gnupg", "openssl.bak", "wireguard"],
@@ -422,7 +413,7 @@ posixDescribe("opensslFiles", () => {
   });
 });
 
-posixDescribe("macOS profile", () => {
+describe("macOS profile", () => {
   const input = {
     project: "/work/my.proj+x",
     scratch: "/scratch/freepi-hive-abc",
@@ -588,7 +579,7 @@ posixDescribe("macOS profile", () => {
   });
 });
 
-posixDescribe("bubblewrap arguments", () => {
+describe("bubblewrap arguments", () => {
   const present = new Set([
     "/usr/bin",
     "/usr/lib",
@@ -735,7 +726,7 @@ posixDescribe("bubblewrap arguments", () => {
   });
 });
 
-posixDescribe("createShellSandbox capability", () => {
+describe("createShellSandbox capability", () => {
   const ok = { status: 0, stdout: "", stderr: "" };
 
   test("darwin: supported when the probe runs, cached after the first call", () => {
@@ -824,7 +815,7 @@ posixDescribe("createShellSandbox capability", () => {
   });
 });
 
-posixDescribe("createShellSandbox prepare, mark, take, finish", () => {
+describe("createShellSandbox prepare, mark, take, finish", () => {
   const ok = { status: 0, stdout: "", stderr: "" };
   function make(over: Record<string, unknown> = {}) {
     const home = dir("home");
@@ -1211,7 +1202,7 @@ posixDescribe("createShellSandbox prepare, mark, take, finish", () => {
   });
 });
 
-posixDescribe("macOS call-end cleanup (finish), with ps and lsof injected", () => {
+describe("macOS call-end cleanup (finish), with ps and lsof injected", () => {
   // Real children of this test stand in for survivors, so the kill is observable.
   const kids: ReturnType<typeof spawn>[] = [];
   afterAll(() => {

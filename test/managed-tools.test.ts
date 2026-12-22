@@ -23,8 +23,8 @@ describe("managed rg/fd binaries", () => {
       writeFileSync(join(tools, "fd"), "not executable");
       writeFileSync(join(tools, "fdfind"), "#!/bin/sh\nexit 0\n");
       chmodSync(join(tools, "fdfind"), 0o755);
-      expect(findExecutableOnPath(["rg"], tools, "linux")).toBeUndefined();
-      expect(findExecutableOnPath(["fd", "fdfind"], tools, "linux")).toBe(join(tools, "fdfind"));
+      expect(findExecutableOnPath(["rg"], tools)).toBeUndefined();
+      expect(findExecutableOnPath(["fd", "fdfind"], tools)).toBe(join(tools, "fdfind"));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -40,20 +40,20 @@ describe("managed rg/fd binaries", () => {
         chmodSync(join(system, name), 0o755);
       }
       const agentDir = join(dir, "agent");
-      expect(ensureManagedToolsBinaries(agentDir, { envPath: system, platform: "linux" }).sort()).toEqual(["fd", "rg"]);
+      expect(ensureManagedToolsBinaries(agentDir, { envPath: system }).sort()).toEqual(["fd", "rg"]);
       for (const name of ["rg", "fd"]) {
         expect(existsSync(join(agentDir, "bin", name))).toBe(true);
         expect(readFileSync(join(agentDir, "bin", name), "utf8")).toContain(`echo ${name}`);
       }
       // A second call is a no-op and keeps the user's replacement binary.
       writeFileSync(join(agentDir, "bin", "rg"), "custom");
-      expect(ensureManagedToolsBinaries(agentDir, { envPath: system, platform: "linux" })).toEqual([]);
+      expect(ensureManagedToolsBinaries(agentDir, { envPath: system })).toEqual([]);
       expect(readFileSync(join(agentDir, "bin", "rg"), "utf8")).toBe("custom");
 
       // A broken symlink is replaced instead of making the tool unusable.
       rmSync(join(agentDir, "bin", "fd"));
       symlinkSync(join(dir, "missing-fd"), join(agentDir, "bin", "fd"));
-      expect(() => ensureManagedToolsBinaries(agentDir, { envPath: system, platform: "linux" })).not.toThrow();
+      expect(() => ensureManagedToolsBinaries(agentDir, { envPath: system })).not.toThrow();
       expect(lstatSync(join(agentDir, "bin", "fd")).isSymbolicLink() || existsSync(join(agentDir, "bin", "fd"))).toBe(
         true,
       );
@@ -71,7 +71,7 @@ describe("managed rg/fd binaries", () => {
       writeFileSync(join(system, "rtk"), "#!/bin/sh\necho rtk\n");
       chmodSync(join(system, "rtk"), 0o755);
       const agentDir = join(dir, "agent");
-      expect(ensureManagedToolsBinaries(agentDir, { envPath: system, platform: "linux" })).toEqual(["rtk"]);
+      expect(ensureManagedToolsBinaries(agentDir, { envPath: system })).toEqual(["rtk"]);
       expect(existsSync(join(agentDir, "bin", "rtk"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -82,7 +82,7 @@ describe("managed rg/fd binaries", () => {
     const dir = mkdtempSync(join(tmpdir(), "managed-tools-empty-"));
     try {
       const agentDir = join(dir, "agent");
-      expect(ensureManagedToolsBinaries(agentDir, { envPath: join(dir, "missing"), platform: "linux" })).toEqual([]);
+      expect(ensureManagedToolsBinaries(agentDir, { envPath: join(dir, "missing") })).toEqual([]);
       expect(existsSync(join(agentDir, "bin", "rg"))).toBe(false);
       expect(existsSync(join(agentDir, "bin", "fd"))).toBe(false);
     } finally {

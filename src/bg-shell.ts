@@ -7,7 +7,7 @@
 // sandboxed, `taken.finish()` is held until the background process exits or is
 // stopped (never run prematurely while the child is alive).
 
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { AgentToolResult, BashSpawnHook, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -228,28 +228,8 @@ export class OutputRingBuffer {
   }
 }
 
-export function killProcessGroup(
-  pid: number,
-  signal: NodeJS.Signals = "SIGKILL",
-  platform: NodeJS.Platform = process.platform,
-  sync = false,
-): void {
+export function killProcessGroup(pid: number, signal: NodeJS.Signals = "SIGKILL"): void {
   if (!Number.isInteger(pid) || pid <= 0) return;
-  if (platform === "win32") {
-    const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
-    const args = ["/F", "/T", "/PID", String(pid)];
-    try {
-      if (sync) {
-        spawnSync(taskkill, args, { stdio: "ignore", windowsHide: true, timeout: 3000 });
-      } else {
-        const killer = spawn(taskkill, args, { stdio: "ignore", detached: true, windowsHide: true });
-        killer.once("error", () => {});
-      }
-    } catch {
-      // ignore if taskkill fails
-    }
-    return;
-  }
   try {
     process.kill(-pid, signal);
   } catch {
@@ -284,7 +264,7 @@ export interface StartBgJobSpec {
   executable: string;
   /** Arguments passed to `executable`. */
   args: string[];
-  /** Optional stdin payload (e.g. legacy WSL bash `-s`). */
+  /** Optional stdin payload (for shells using stdin command transport). */
   stdinText?: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
@@ -294,6 +274,7 @@ export interface StartBgJobSpec {
 }
 
 export interface BgShellManagerOptions {
+  // POSIX-only options; platform overrides removed.
   maxBufferBytes?: number;
   maxOutputReturnBytes?: number;
   maxConcurrentJobs?: number;
@@ -424,7 +405,7 @@ export class BgShellManager {
   private readonly maxConcurrentJobs: number;
   private readonly maxTotalJobs: number;
   private readonly stopGraceMs: number;
-  private readonly platform: NodeJS.Platform;
+
   private onChange?: (runningCount: number) => void;
 
   private readonly jobs = new Map<string, InternalJob>();
@@ -437,7 +418,7 @@ export class BgShellManager {
     this.maxConcurrentJobs = opts.maxConcurrentJobs ?? DEFAULT_BG_MAX_CONCURRENT_JOBS;
     this.maxTotalJobs = opts.maxTotalJobs ?? DEFAULT_BG_MAX_TOTAL_JOBS;
     this.stopGraceMs = opts.stopGraceMs ?? DEFAULT_BG_STOP_GRACE_MS;
-    this.platform = opts.platform ?? process.platform;
+
     this.onChange = opts.onChange;
 
     if (opts.registerExitHook !== false) {
@@ -526,9 +507,8 @@ export class BgShellManager {
       child = spawn(spec.executable, spec.args, {
         cwd: spec.cwd,
         env: spec.env,
-        detached: this.platform !== "win32",
+        detached: true,
         stdio: [spec.stdinText !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
-        windowsHide: true,
       });
     } catch (err) {
       try {
@@ -672,7 +652,7 @@ export class BgShellManager {
     job.stopping = true;
     const pid = job.pid ?? job.child.pid;
     if (pid) {
-      killProcessGroup(pid, "SIGTERM", this.platform, false);
+      killProcessGroup(pid, "SIGTERM");
       const exited = await Promise.race([
         job.exitPromise.then(() => true),
         new Promise<boolean>((r) => {
@@ -681,7 +661,7 @@ export class BgShellManager {
         }),
       ]);
       if (!exited && !job.settled) {
-        killProcessGroup(pid, "SIGKILL", this.platform, false);
+        killProcessGroup(pid, "SIGKILL");
         await Promise.race([
           job.exitPromise,
           new Promise<void>((r) => {
@@ -708,7 +688,7 @@ export class BgShellManager {
       if (job.status !== "running") continue;
       job.stopping = true;
       const pid = job.pid ?? job.child.pid;
-      if (pid) killProcessGroup(pid, "SIGKILL", this.platform, true);
+      if (pid) killProcessGroup(pid, "SIGKILL");
       this.invokeFinish(job);
     }
   }

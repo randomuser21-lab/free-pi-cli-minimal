@@ -3,21 +3,16 @@ import {
   formatPasteMarker,
   installPastePolish,
   isFallbackPasteKey,
-  isWindowsDrivePath,
   shouldCollapsePaste,
   wrapBracketedPaste,
 } from "../src/paste-polish";
 
 describe("paste-polish helpers", () => {
-  test("recognizes Ctrl+V on win32/WSL and non-Latin Alt+V everywhere", () => {
-    expect(isFallbackPasteKey("\x16", "win32", {})).toBe(true);
-    expect(isFallbackPasteKey("\x16", "linux", { WSL_DISTRO_NAME: "Ubuntu" })).toBe(true);
-    expect(isFallbackPasteKey("\x16", "darwin", {})).toBe(false);
-    expect(isFallbackPasteKey("\x16", "linux", {})).toBe(false);
-    // Russian Alt+V (\x1bм) works on all platforms
-    expect(isFallbackPasteKey("\x1b\u043c", "darwin", {})).toBe(true);
-    expect(isFallbackPasteKey("\x1b\u043c", "win32", {})).toBe(true);
-    expect(isFallbackPasteKey("\x1b\u041c", "linux", {})).toBe(true);
+  test("recognizes non-Latin Alt+V paste sequences", () => {
+    expect(isFallbackPasteKey("\x16")).toBe(false);
+    expect(isFallbackPasteKey("\x1b\u043c")).toBe(true);
+    expect(isFallbackPasteKey("\x1b\u041c")).toBe(true);
+    expect(isFallbackPasteKey("\x1b\u03c9")).toBe(true);
   });
 
   test("wrapBracketedPaste strips embedded paste end markers", () => {
@@ -35,16 +30,10 @@ describe("paste-polish helpers", () => {
     expect(formatPasteMarker(1, "a\nb\nc\nd")).toBe("[paste #1 +4 lines]");
     expect(formatPasteMarker(2, "x".repeat(450))).toBe("[paste #2 450 chars]");
   });
-
-  test("isWindowsDrivePath matches drive-letter paths", () => {
-    expect(isWindowsDrivePath("C:\\Users\\dev\\app.ts")).toBe(true);
-    expect(isWindowsDrivePath("d:\\proj\\main.dart")).toBe(true);
-    expect(isWindowsDrivePath("/Users/dev/app.ts")).toBe(false);
-  });
 });
 
 describe("installPastePolish", () => {
-  test("routes win32 Ctrl+V and Russian Alt+V to onPasteImage", () => {
+  test("routes Russian Alt+V to onPasteImage", () => {
     let pasteCalls = 0;
     const seen: string[] = [];
     const editor = {
@@ -56,12 +45,11 @@ describe("installPastePolish", () => {
         seen.push(data);
       },
     };
-    const { dispose } = installPastePolish({ defaultEditor: editor }, { platform: "win32", env: {} });
+    const { dispose } = installPastePolish({ defaultEditor: editor });
     try {
-      editor.handleInput("\x16");
       editor.handleInput("\x1b\u043c");
       editor.handleInput("a");
-      expect(pasteCalls).toBe(2);
+      expect(pasteCalls).toBe(1);
       expect(seen).toEqual(["a"]);
     } finally {
       dispose();
@@ -126,7 +114,7 @@ describe("installPastePolish", () => {
     }
   });
 
-  test("collapses >= 4 line pastes into pi-tui [paste #N ...] marker and auto-spaces Windows paths", () => {
+  test("collapses >= 4 line pastes into pi-tui [paste #N ...] marker", () => {
     let inserted = "";
     const editor = {
       pastes: new Map<number, string>(),
@@ -144,9 +132,8 @@ describe("installPastePolish", () => {
       editor.handlePaste("line1\nline2\nline3\nline4");
       expect(inserted).toBe("[paste #1 +4 lines]");
       expect(editor.pastes.get(1)).toBe("line1\nline2\nline3\nline4");
-
-      editor.handlePaste("C:\\Users\\dev\\file.ts");
-      expect(inserted).toBe("[paste #1 +4 lines] C:\\Users\\dev\\file.ts");
+      editor.handlePaste("short text");
+      expect(inserted).toBe("[paste #1 +4 lines]short text");
     } finally {
       dispose();
     }

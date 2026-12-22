@@ -48,20 +48,6 @@ export async function loadCredentials(credentialsPath: string): Promise<StoredCr
     try {
       const opened = await handle.stat();
       if (!opened.isFile()) throw new Error(`refusing non-file credentials path: ${credentialsPath}`);
-      // Windows lacks O_NOFOLLOW. Confirm the descriptor is the same regular file
-      // we observed before open and that the path is still a regular file before reading.
-      if (!constants.O_NOFOLLOW) {
-        const current = await regularFileAt(credentialsPath);
-        if (
-          !current ||
-          opened.dev !== entry.dev ||
-          opened.ino !== entry.ino ||
-          opened.dev !== current.dev ||
-          opened.ino !== current.ino
-        ) {
-          throw new Error(`credentials path changed while opening: ${credentialsPath}`);
-        }
-      }
       raw = await handle.readFile("utf8");
     } finally {
       await handle.close();

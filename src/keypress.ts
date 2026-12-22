@@ -10,7 +10,7 @@ export async function readOneKeypress(
     try {
       stdin.setRawMode(true);
     } catch {
-      // Git Bash / mintty / unusual ConPTY states can reject setRawMode; line-buffered input still works.
+      // Some terminals can reject setRawMode; line-buffered input still works.
     }
   }
   stdin.resume();

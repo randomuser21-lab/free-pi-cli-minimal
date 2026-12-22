@@ -5,21 +5,13 @@
 import { spawn } from "node:child_process";
 import { openBrowser, safeBrowserUrl } from "./browser";
 
-// Link clicks carry arbitrary (model/ad-supplied) URLs. On Windows use the shell-free
-// rundll32 handler with windowsHide so no console window flashes and no shell runs.
+// Link clicks carry arbitrary (model/ad-supplied) URLs; browser.ts applies the http/https gate.
 export function openLink(
   url: string,
   platform: NodeJS.Platform = process.platform,
   spawnImpl: typeof spawn = spawn,
 ): void {
-  if (platform !== "win32") return void openBrowser(url, platform, spawnImpl);
-  spawnImpl("rundll32", ["url.dll,FileProtocolHandler", url], {
-    stdio: "ignore",
-    detached: true,
-    windowsHide: true,
-  })
-    .on("error", () => {})
-    .unref();
+  void openBrowser(url, platform, spawnImpl);
 }
 
 export function safeOpenUrl(url: string, open: (url: string) => unknown = openLink): void {

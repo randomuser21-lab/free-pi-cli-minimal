@@ -11,11 +11,9 @@ import { fileURLToPath } from "node:url";
 import {
   createBashToolDefinition,
   createGrepToolDefinition,
-  createLocalPowerShellOperations,
   createReadToolDefinition,
   createWriteToolDefinition,
   type ExtensionAPI,
-  getPowerShellConfig,
   getShellConfig,
   type InlineExtension,
 } from "@earendil-works/pi-coding-agent";
@@ -33,7 +31,6 @@ import {
 import { type FastGrepParams, fastGrepExecute } from "./fast-grep";
 import type { ShellSandbox } from "./shell-sandbox";
 import { fastWriteRenderCall } from "./tool-render-perf";
-import { detectShell, type ShellKind } from "./windows-shell";
 
 /** Rename the first present alias to `key`, only when `key` is absent. */
 export function aliasArgs(input: unknown, key: string, aliases: string[]): unknown {
@@ -46,24 +43,12 @@ export function aliasArgs(input: unknown, key: string, aliases: string[]): unkno
 }
 
 /**
- * pi normalizes shellPath with normalizePath/normalizeWindowsShellPath
- * (pi-coding-agent dist/utils/paths.js, via SettingsManager.getShellPath).
- * They are not exported, so this repeats the behavior pi applies to shellPath:
- * Git Bash/MSYS/Cygwin/WSL drive paths on win32, ~ and ~/ (~\ on win32),
- * and file:// URLs. Pinned to pi 1.2.0.
+ * Expand ~ and file:// URLs in shellPath, matching pi's settings behavior.
  */
-export function normalizeShellPath(
-  input: string,
-  platform: string = process.platform,
-  home: string = homedir(),
-): string {
-  let p = input;
-  if (platform === "win32" && p.startsWith("/") && !p.startsWith("//") && !p.includes("\\")) {
-    const m = p.match(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i);
-    if (m) p = `${m[1]!.toUpperCase()}:\\${m[2]?.replaceAll("/", "\\") ?? ""}`;
-  }
+export function normalizeShellPath(input: string, home: string = homedir()): string {
+  const p = input;
   if (p === "~") return home;
-  if (p.startsWith("~/") || (platform === "win32" && p.startsWith("~\\"))) return join(home, p.slice(2));
+  if (p.startsWith("~/")) return join(home, p.slice(2));
   if (/^file:\/\//.test(p)) return fileURLToPath(p);
   return p;
 }
@@ -81,7 +66,6 @@ const BASH_BG_PARAMS = Type.Object({
 
 export interface ToolAliasesOptions {
   sandbox?: ShellSandbox;
-  shell?: ShellKind;
   /** Enable background shell support (bash `background: true`, bg_output/bg_stop/bg_list, /jobs). Default: true. */
   background?: boolean;
   /** Optional configuration/test overrides for BgShellManager. */
@@ -95,28 +79,17 @@ export interface ToolAliasesOptions {
 export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): InlineExtension {
   const { sandbox } = opts;
   const backgroundEnabled = opts.background !== false;
-  // Windows without bash: run the same "bash" tool through PowerShell (see windows-shell.ts). An explicit
-  // settings shellPath still wins, and the sandbox is untouched.
-  // ponytail: detected once at load, so installing Git Bash needs a restart.
-  const powershell = (opts.shell ?? detectShell()) === "powershell";
-  const psOps = powershell ? createLocalPowerShellOperations() : undefined;
   return {
     name: "free-pi-tool-aliases",
     factory: (pi: ExtensionAPI) => {
       const cwd = process.cwd();
       const bgManager = backgroundEnabled ? new BgShellManager(opts.bgOptions) : undefined;
       const bgUi = bgManager ? registerBackgroundShellToolsAndCommands(pi, bgManager) : undefined;
-      // The user's `!command` prompt input bypasses the bash tool and goes straight to
-      // session.executeBash -> createLocalBashOperations, which throws "No bash shell found"
-      // on the same Windows-without-bash machines where the model's bash tool already runs
-      // PowerShell. Give `!` the same routing; an explicit settings shellPath still wins.
-      pi.on("user_bash", () => (psOps && !pi.getSettings().shellPath ? { operations: psOps } : undefined));
       const bash = createBashToolDefinition(cwd);
       const read = createReadToolDefinition(cwd);
       const write = createWriteToolDefinition(cwd);
       const grep = createGrepToolDefinition(cwd);
-      const baseDescription = powershell ? bash.description.replaceAll("bash", "PowerShell") : bash.description;
-      const baseSnippet = powershell ? bash.promptSnippet?.replaceAll("bash", "PowerShell") : bash.promptSnippet;
+      const baseDescription = bash.description;
       const bgDescription = backgroundEnabled
         ? `${baseDescription} Set background: true for long-running commands (servers, watchers) to return a job_id immediately instead of waiting.`
         : baseDescription;
@@ -133,7 +106,7 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
       pi.registerTool({
         ...bash,
         description: bgDescription,
-        promptSnippet: baseSnippet,
+        promptSnippet: bash.promptSnippet,
         promptGuidelines: bgGuidelines,
         ...(backgroundEnabled ? { parameters: BASH_BG_PARAMS } : {}),
         prepareArguments: (a) =>
@@ -170,10 +143,6 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
               if (taken.mode === "sandboxed") {
                 executable = taken.shell;
                 args = ["-c", spawnCtx.command];
-              } else if (powershell && !shellPath) {
-                const psCfg = getPowerShellConfig();
-                executable = psCfg.shell;
-                args = [...psCfg.args, spawnCtx.command];
               } else {
                 const shCfg = getShellConfig(shellPath) as { shell: string; args: string[]; commandTransport?: string };
                 executable = shCfg.shell;
@@ -222,11 +191,9 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
             }
           }
           if (taken.mode === "unsandboxed") {
-            const operations = powershell && !shellPath ? psOps : undefined;
             return createBashToolDefinition(cwd, {
               commandPrefix: s.shellCommandPrefix,
               shellPath,
-              operations,
             }).execute(id, params, signal, onUpdate, ctx);
           }
           // pi throws on abort, timeout and spawn errors, so the scratch dir and descendants are cleaned up in a finally.

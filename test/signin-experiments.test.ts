@@ -296,7 +296,7 @@ describe("measurement events", () => {
     Object.assign(h.stdin, {
       isTTY: true,
       setRawMode() {
-        throw new Error("setRawMode unsupported in mintty");
+        throw new Error("setRawMode unsupported");
       },
     });
     const result = h.run();

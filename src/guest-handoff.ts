@@ -14,7 +14,7 @@ export const HEADLESS_FALLBACK_LINE = "No browser or clipboard here — open the
 
 export const GUEST_HANDOFF_TREATMENT_LINE = LOGIN_VALUE_LINE;
 
-/** Plain-ASCII box so it renders on Windows consoles. Every line has the same width. */
+/** Plain-ASCII box; every line has the same width. */
 export function formatGuestBonusBox(claimCode: string, credits: number): string[] {
   const amount = credits.toLocaleString("en-US");
   const rows = [

@@ -21,13 +21,9 @@ import * as zlib from "node:zlib";
 export function zstdSupportError(
   zlibModule: { createZstdDecompress?: unknown } = zlib,
   nodeVersion: string = process.versions.node,
-  platform: NodeJS.Platform = process.platform,
 ): string | null {
   if (typeof zlibModule.createZstdDecompress === "function") return null;
-  const upgradeCmd =
-    platform === "win32"
-      ? `  winget install OpenJS.NodeJS.LTS     # then re-run:  npx -y free-pi-cli@latest`
-      : `  nvm install 22     # then re-run:  npx -y free-pi-cli@latest`;
+  const upgradeCmd = `  nvm install 22     # then re-run:  npx -y free-pi-cli@latest`;
   return [
     `free-pi-cli can't run on Node ${nodeVersion}.`,
     ``,

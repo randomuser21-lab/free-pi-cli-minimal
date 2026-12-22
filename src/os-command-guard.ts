@@ -61,7 +61,7 @@ function splitShellSegments(command: string): string[] {
   return segments;
 }
 
-/** Tokenize a single command segment, stripping outer quotes while preserving Windows backslashes. */
+/** Tokenize a single command segment, stripping outer quotes while preserving escaped characters. */
 function tokenizeSegment(segment: string): string[] {
   const tokens: string[] = [];
   let current = "";
@@ -116,12 +116,12 @@ function tokenizeSegment(segment: string): string[] {
 }
 
 function commandBasename(token: string): string {
-  const parts = token.split(/[\\/]/).filter(Boolean);
+  const parts = token.split("/").filter(Boolean);
   return (parts[parts.length - 1] ?? token).toLowerCase();
 }
 
 function normalizeCommandName(token: string): string {
-  return commandBasename(token).replace(/\.(?:exe|com|bat|cmd)$/, "");
+  return commandBasename(token);
 }
 
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -185,10 +185,6 @@ function unwrapPrefixTokens(tokens: readonly string[]): string[] {
       cur = rest;
       continue;
     }
-    if (head === "wsl") {
-      cur = skipFlagsWithValues(cur.slice(1), new Set(["-d", "--distribution", "-u", "--user", "--cd"]));
-      continue;
-    }
     break;
   }
   while (cur.length > 0 && ENV_ASSIGNMENT_RE.test(cur[0]!)) {
@@ -197,7 +193,7 @@ function unwrapPrefixTokens(tokens: readonly string[]): string[] {
   return cur;
 }
 
-const HELP_ONLY_FLAGS = new Set(["-h", "--help", "/?", "/help"]);
+const HELP_ONLY_FLAGS = new Set(["-h", "--help"]);
 
 function isHelpOnly(args: readonly string[]): boolean {
   return args.length > 0 && args.every((a) => HELP_ONLY_FLAGS.has(a.toLowerCase()));
@@ -213,13 +209,6 @@ const DANGEROUS_RM_TARGETS = new Set([
   "${home}",
   "$home/*",
   "${home}/*",
-  "%userprofile%",
-  "$env:userprofile",
-  "c:",
-  "c:/",
-  "c:\\",
-  "c:/*",
-  "c:\\*",
   "/system",
   "/usr",
   "/etc",
@@ -233,24 +222,16 @@ const DANGEROUS_RM_TARGETS = new Set([
   "/applications",
   "/library",
   "/opt",
-  "c:\\windows",
-  "c:/windows",
-  "c:\\program files",
-  "c:/program files",
 ]);
 
 function normalizeRmTarget(arg: string): string {
   const lower = arg.toLowerCase();
-  if (lower === "/" || lower === "c:\\" || lower === "c:/" || lower === "~/") return lower;
-  return lower.replace(/[\\/]+$/, "");
+  if (lower === "/" || lower === "~/") return lower;
+  return lower.replace(/\/+$/, "");
 }
 
 function isRecursiveRm(args: readonly string[]): boolean {
   return args.some((a) => a === "--recursive" || /^-[^-]*r/i.test(a));
-}
-
-function isWindowsRecursiveDelete(args: readonly string[]): boolean {
-  return args.some((a) => /^-r(?:ecurse)?$/i.test(a) || /^-[^-]*r/i.test(a) || /^\/s$/i.test(a));
 }
 
 function matchDocker(args: readonly string[]): DestructiveOsCommandMatch | undefined {
@@ -340,7 +321,7 @@ function matchSegmentTokens(
   const cmdName = normalizeCommandName(clean[0]!);
   const args = clean.slice(1);
 
-  // Unwrap nested shell / interpreter invocations (`bash -c "..."`, `cmd /c ...`, `powershell -Command ...`).
+  // Unwrap nested POSIX shell invocations (`bash -c "..."`).
   if (depth < MAX_WRAPPER_DEPTH) {
     if (
       cmdName === "sh" ||
@@ -355,58 +336,6 @@ function matchSegmentTokens(
         return inspectCommand(args[cIdx + 1]!, depth + 1);
       }
     }
-    if (cmdName === "cmd") {
-      const cIdx = args.findIndex((a) => /^\/[ck]$/i.test(a));
-      if (cIdx !== -1 && cIdx + 1 < args.length) {
-        return inspectCommand(args.slice(cIdx + 1).join(" "), depth + 1);
-      }
-    }
-    if (cmdName === "powershell" || cmdName === "pwsh") {
-      const cIdx = args.findIndex((a) => /^-c(?:ommand)?$/i.test(a));
-      if (cIdx !== -1 && cIdx + 1 < args.length) {
-        return inspectCommand(args.slice(cIdx + 1).join(" "), depth + 1);
-      }
-    }
-  }
-
-  if (cmdName === "reg") {
-    const sub = args[0]?.toLowerCase();
-    if (sub === "delete" || sub === "add" || sub === "import" || sub === "restore") {
-      return { reason: "modifies or deletes Windows Registry keys", matchedCommand: segment };
-    }
-    return undefined;
-  }
-
-  if (cmdName === "regedit" && args.some((a) => /^\/s$/i.test(a) || /\.reg$/i.test(a))) {
-    return { reason: "imports Windows Registry entries", matchedCommand: segment };
-  }
-
-  if (
-    (cmdName === "remove-item" ||
-      cmdName === "remove-itemproperty" ||
-      cmdName === "set-itemproperty" ||
-      cmdName === "new-item") &&
-    args.some((a) => /^(?:hklm|hkcu|hkcr|hku|hkcc|registry):/i.test(a))
-  ) {
-    return { reason: "modifies or deletes Windows Registry keys", matchedCommand: segment };
-  }
-
-  if (cmdName === "bcdedit") {
-    if (!isHelpOnly(args) && args[0]?.toLowerCase() !== "/enum") {
-      return { reason: "modifies Windows boot configuration (BCD)", matchedCommand: segment };
-    }
-    return undefined;
-  }
-
-  if (cmdName === "bootrec" || cmdName === "bootsect") {
-    if (!isHelpOnly(args)) {
-      return { reason: "modifies master boot record or boot sector", matchedCommand: segment };
-    }
-    return undefined;
-  }
-
-  if (cmdName === "diskpart") {
-    return { reason: "runs diskpart disk partitioning utility", matchedCommand: segment };
   }
 
   if (
@@ -438,19 +367,8 @@ function matchSegmentTokens(
     return undefined;
   }
 
-  if (
-    cmdName === "clear-disk" ||
-    cmdName === "initialize-disk" ||
-    cmdName === "remove-partition" ||
-    cmdName === "format-volume"
-  ) {
-    return { reason: "modifies, formats, or wipes a disk or volume", matchedCommand: segment };
-  }
-
   if (cmdName === "format") {
-    if (
-      args.some((a) => /^[a-z]:[\\/]?$/i.test(a) || /^\/dev\//i.test(a) || /^\/(?:fs|q|v|y|x|p|a|c)(?::|$)/i.test(a))
-    ) {
+    if (args.some((a) => /^\/dev\//i.test(a) || /^\/(?:fs|q|v|y|x|p|a|c)(?::|$)/i.test(a))) {
       return { reason: "formats a disk or drive, erasing its data", matchedCommand: segment };
     }
     return undefined;
@@ -508,28 +426,9 @@ function matchSegmentTokens(
     return { reason: "flushes pf firewall rules", matchedCommand: segment };
   }
 
-  if (cmdName === "netsh") {
-    const joined = args.join(" ").toLowerCase();
-    if (
-      (joined.includes("advfirewall") && (joined.includes("state off") || joined.includes("reset"))) ||
-      joined.includes("int ip reset")
-    ) {
-      return { reason: "disables or resets Windows firewall or network stack", matchedCommand: segment };
-    }
-    return undefined;
-  }
-
-  if (
-    cmdName === "shutdown" ||
-    cmdName === "reboot" ||
-    cmdName === "poweroff" ||
-    cmdName === "halt" ||
-    cmdName === "stop-computer" ||
-    cmdName === "restart-computer"
-  ) {
+  if (cmdName === "shutdown" || cmdName === "reboot" || cmdName === "poweroff" || cmdName === "halt") {
     const skipPower =
-      args.some((a) => a === "--help" || a === "/?" || a.toLowerCase() === "/help") ||
-      (cmdName === "shutdown" && args.some((a) => a.toLowerCase() === "/a" || a === "-c"));
+      args.some((a) => a === "--help") || (cmdName === "shutdown" && args.some((a) => a.toLowerCase() === "-c"));
     if (!skipPower) {
       return { reason: "shuts down or reboots the local machine", matchedCommand: segment };
     }
@@ -555,16 +454,6 @@ function matchSegmentTokens(
     }
   }
 
-  if (
-    (cmdName === "remove-item" || cmdName === "ri" || cmdName === "rd" || cmdName === "rmdir" || cmdName === "del") &&
-    isWindowsRecursiveDelete(args)
-  ) {
-    const targets = args.filter((a) => a && !a.startsWith("-"));
-    if (targets.some((t) => DANGEROUS_RM_TARGETS.has(normalizeRmTarget(t)))) {
-      return { reason: "recursively deletes system or home root files", matchedCommand: segment };
-    }
-  }
-
   return undefined;
 }
 
@@ -580,7 +469,7 @@ function inspectCommand(command: string, depth: number): DestructiveOsCommandMat
 
 /**
  * Returns a brief risk reason when a shell command performs a high-impact local OS or device
- * administration action (registry, boot, disk/partition, firewall, power, Android pm/adb,
+ * administration action (boot, disk/partition, firewall, power, Android pm/adb,
  * docker system/volume prune, catastrophic root rm). Returns undefined for normal dev commands.
  */
 export function destructiveOsCommandReason(command: string): DestructiveOsCommandMatch | undefined {

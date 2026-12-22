@@ -67,7 +67,6 @@ export function rewriteBashCommand(command: string, opts: RtkRewriteOptions): Pr
     try {
       child = spawn(opts.rtkPath, ["rewrite", "--", command], {
         stdio: ["ignore", "pipe", "ignore"],
-        windowsHide: true,
       });
     } catch {
       resolve(undefined);

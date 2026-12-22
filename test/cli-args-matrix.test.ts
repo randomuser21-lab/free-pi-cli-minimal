@@ -115,14 +115,14 @@ describe("launcher prefix parity for normal startup and update recovery", () => 
       rewritten: ["--model", "flash", "prompt", "--session", "resume-42"],
     },
     {
-      label: "mixed-case Windows Node with inline session and --continue",
-      original: ["C:\\Tools\\NoDe.ExE", "C:\\Freepi\\cli.js", "--session=old", "--model=flash", "--continue", "prompt"],
+      label: "mixed-case Node with inline session and --continue",
+      original: ["/Tools/NoDe", "/Freepi/cli.js", "--session=old", "--model=flash", "--continue", "prompt"],
       flags: { session: "old", sessionError: undefined, continueLast: true, startNew: false, hasPrompt: true },
       rewritten: ["--model=flash", "prompt", "--session", "resume-42"],
     },
     {
-      label: "mixed-case Windows Bun with -c and no prompt",
-      original: ["D:\\Tools\\BuN.eXe", "D:\\Freepi\\cli.js", "-c", "--model", "flash", "--session=old"],
+      label: "mixed-case Bun with -c and no prompt",
+      original: ["/Tools/BuN", "/Freepi/cli.js", "-c", "--model", "flash", "--session=old"],
       flags: { session: "old", sessionError: undefined, continueLast: true, startNew: false, hasPrompt: false },
       rewritten: ["--model", "flash", "--session", "resume-42"],
     },

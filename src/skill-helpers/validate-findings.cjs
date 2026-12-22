@@ -49,8 +49,6 @@ const LIMITS = Object.freeze({
 });
 const VISIBLE_CONTENT = /[^\p{White_Space}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 const PATH_FORBIDDEN_CHARACTER = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
-const WINDOWS_RESERVED_COMPONENT =
-  /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])(?:\.|$)/iu;
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const UNSAFE_DIAGNOSTIC_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 const MAX_DIAGNOSTIC_STRING_LENGTH = 256;
@@ -498,22 +496,12 @@ function isSafeRelativeSourcePath(value) {
     value.length === 0 ||
     !hasValidUnicodeScalarValues(value) ||
     value.trim() !== value ||
-    PATH_FORBIDDEN_CHARACTER.test(value) ||
-    value.includes("\\") ||
-    value.includes(":")
+    PATH_FORBIDDEN_CHARACTER.test(value)
   )
     return false;
-  if (path.posix.isAbsolute(value) || path.win32.isAbsolute(value) || /^[A-Za-z]:/.test(value) || value.startsWith("~"))
-    return false;
+  if (path.posix.isAbsolute(value) || value.startsWith("~")) return false;
   const segments = value.split("/");
-  return segments.every(
-    (segment) =>
-      segment !== "" &&
-      segment !== "." &&
-      segment !== ".." &&
-      !/[ .]$/u.test(segment) &&
-      !WINDOWS_RESERVED_COMPONENT.test(segment),
-  );
+  return segments.every((segment) => segment !== "" && segment !== "." && segment !== "..");
 }
 
 function collectFindingSemanticErrors(findings) {
@@ -816,7 +804,6 @@ module.exports = {
   PATH_FORBIDDEN_CHARACTER,
   UNSAFE_DIAGNOSTIC_CHARACTER,
   VISIBLE_CONTENT,
-  WINDOWS_RESERVED_COMPONENT,
   collect,
   collectFindingSemanticErrors,
   collectSchemaErrors,

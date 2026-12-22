@@ -21,7 +21,7 @@ test("default free-pi models compact near 250k tokens instead of >800k", () => {
   expect(defaultThreshold).toBeLessThanOrEqual(300_000);
   expect(defaultThreshold).toBeGreaterThanOrEqual(200_000);
 
-  // Smaller windows keep a proportional target and never get a non-positive threshold.
+  // Smaller contexts keep a proportional target and never get a non-positive threshold.
   const miniWindow = contextWindowFor("solar-mini-4");
   const miniThreshold = miniWindow - sm.getCompactionReserveTokens({ provider: "free-pi", id: "solar-mini-4" });
   expect(miniThreshold).toBe(compactionTargetTokens(miniWindow));

@@ -4,7 +4,7 @@
 // 2. Unref Loader animation intervals and stop orphaned working spinners / terminal progress timers
 //    when a turn settles.
 // 3. Disable pi FooterDataProvider's polling watchFile / infinite fs.watch retry loops (which spin
-//    or wake the event loop while idle on Termux/Android/WSL); refresh branch on turn_end instead.
+//    or wake the event loop while idle on some platforms); refresh branch on turn_end instead.
 import { Loader, TuiAltScreen, TuiMainScreen } from "@earendil-works/pi-tui";
 import type { RetryCollapseHandle } from "./retry-failed-line";
 import { setStreamingDeferredRender } from "./stream-perf";

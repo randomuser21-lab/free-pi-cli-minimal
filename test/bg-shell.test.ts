@@ -9,7 +9,6 @@ import type { ShellSandbox, TakenRun } from "../src/shell-sandbox";
 import { createToolAliasesExtension } from "../src/tool-aliases";
 import { createToolGuardExtension, credentialAccessReason } from "../src/tool-guard";
 
-const posixTest = process.platform === "win32" ? test.skip : test;
 const cleanups: Array<() => Promise<void> | void> = [];
 
 afterEach(async () => {
@@ -155,7 +154,7 @@ describe("OutputRingBuffer", () => {
 });
 
 describe("background shell tools & lifecycle", () => {
-  posixTest("starts a background command, reads incremental output, lists, and stops process group", async () => {
+  test("starts a background command, reads incremental output, lists, and stops process group", async () => {
     const { tools, statuses, ctx } = setupAliases({ bgOptions: { stopGraceMs: 150 } });
     await tools.bash;
     const pidFile = join(ctx.cwd, "child.pid");
@@ -222,7 +221,7 @@ describe("background shell tools & lifecycle", () => {
     expect(isPidAlive(childPid)).toBe(false);
   });
 
-  posixTest("captures natural exit code and notifies status update", async () => {
+  test("captures natural exit code and notifies status update", async () => {
     const { tools, statuses, ctx } = setupAliases();
     await tools.bash.execute(
       "call-bg-exit",
@@ -246,7 +245,7 @@ describe("background shell tools & lifecycle", () => {
     expect(statuses.at(-1)).toEqual({ key: "bg-jobs", text: undefined });
   });
 
-  posixTest("bounds noisy output in ring buffer without OOM and reports truncation", async () => {
+  test("bounds noisy output in ring buffer without OOM and reports truncation", async () => {
     const { tools, ctx } = setupAliases({ bgOptions: { maxBufferBytes: 256, maxOutputReturnBytes: 128 } });
     // Emit ~4 KB of numbered lines
     await tools.bash.execute(
@@ -275,7 +274,7 @@ describe("background shell tools & lifecycle", () => {
     expect(tail.content[0].text).toContain("line-199");
   });
 
-  posixTest("enforces maxConcurrentJobs limit", async () => {
+  test("enforces maxConcurrentJobs limit", async () => {
     const { tools, ctx } = setupAliases({ bgOptions: { maxConcurrentJobs: 2, stopGraceMs: 100 } });
     await tools.bash.execute("c1", { command: "sleep 30", background: true }, undefined, undefined, ctx);
     await tools.bash.execute("c2", { command: "sleep 30", background: true }, undefined, undefined, ctx);
@@ -284,7 +283,7 @@ describe("background shell tools & lifecycle", () => {
     ).rejects.toThrow(/Too many background jobs running/);
   });
 
-  posixTest("terminates all running jobs and child process groups on session_shutdown", async () => {
+  test("terminates all running jobs and child process groups on session_shutdown", async () => {
     const { tools, ctx, emit } = setupAliases({ bgOptions: { stopGraceMs: 100 } });
     const pidFile = join(ctx.cwd, "orphan-check.pid");
 
@@ -324,8 +323,6 @@ describe("background shell tools & lifecycle", () => {
     await commands.jobs.handler("", ctx);
     expect(notes.at(-1)?.message).toContain("No background jobs");
 
-    if (process.platform === "win32") return;
-
     await tools.bash.execute("c1", { command: "echo hi-jobs; sleep 30", background: true }, undefined, undefined, ctx);
     for (let i = 0; i < 40; i++) {
       await commands.jobs.handler("output bg-1", ctx);
@@ -347,7 +344,7 @@ describe("background shell tools & lifecycle", () => {
 });
 
 describe("security: sandbox and tool-guard enforcement for background shell", () => {
-  posixTest("sandboxed background command defers taken.finish() until job stops or exits", async () => {
+  test("sandboxed background command defers taken.finish() until job stops or exits", async () => {
     let finished = 0;
     const hookCalls: string[] = [];
     const taken: TakenRun = {

@@ -3,8 +3,6 @@ import { spawn } from "node:child_process";
 export interface OpenCommand {
   command: string;
   args: string[];
-  /** Set on win32 so rundll32 does not flash a console window. */
-  windowsHide?: boolean;
 }
 
 /**
@@ -17,8 +15,7 @@ export interface OpenCommand {
  *   - it must parse, and its scheme must be http/https. A `file:` or custom
  *     scheme handed to `open`/`start` is a launch primitive, not a link.
  *   - the returned `href` is WHATWG-normalized, which percent-encodes spaces,
- *     quotes, `>` and `^`. On win32 we spawn `rundll32` directly with no shell,
- *     so shell metacharacters and `%VAR%` sequences are never interpreted.
+ *     quotes, `>` and `^`.
  */
 export function safeBrowserUrl(url: string): string | null {
   try {
@@ -33,19 +30,8 @@ export function safeBrowserUrl(url: string): string | null {
 /**
  * Pure builder for the platform open command — extracted from openBrowser()
  * as a test seam, mirroring the buildRuntimeOptions/launchPi split.
- *
- * On win32 we use shell-free `rundll32 url.dll,FileProtocolHandler <url>` with
- * `windowsHide: true` instead of `cmd /c start "" <url>`. That avoids cmd.exe
- * altogether (no `%VAR%` expansion, no metacharacter parsing, no console flash).
  */
 export function buildOpenCommand(url: string, platform: NodeJS.Platform): OpenCommand {
-  if (platform === "win32") {
-    return {
-      command: "rundll32",
-      args: ["url.dll,FileProtocolHandler", url],
-      windowsHide: true,
-    };
-  }
   // Termux (Node reports "android") has no xdg-open; its opener is termux-open-url (termux-tools).
   if (platform === "android") return { command: "termux-open-url", args: [url] };
   return { command: platform === "darwin" ? "open" : "xdg-open", args: [url] };
@@ -71,11 +57,10 @@ export function openBrowser(
       // Nothing to open, and nothing to say: the URL was printed for the user
       // before we got here, which is the primary path anyway.
       if (safeUrl === null) return resolve(false);
-      const { command, args, windowsHide } = buildOpenCommand(safeUrl, platform);
+      const { command, args } = buildOpenCommand(safeUrl, platform);
       const child = spawnImpl(command, args, {
         stdio: "ignore",
         detached: true,
-        ...(windowsHide ? { windowsHide: true } : {}),
       });
       let timer: ReturnType<typeof setTimeout> | undefined;
       const finish = (ok: boolean) => {
@@ -83,8 +68,7 @@ export function openBrowser(
         resolve(ok);
       };
       child.on("spawn", () => {
-        // Not unref'd: on Windows an unref'd timer never fired while the caller
-        // awaited this promise, hanging the CLI test suite. It lasts ≤ exitWaitMs.
+        // Not unref'd: the timer must fire while the caller awaits this promise. It lasts ≤ exitWaitMs.
         timer = setTimeout(() => finish(true), exitWaitMs);
       });
       child.on("exit", (code: number | null) => finish(code === 0));

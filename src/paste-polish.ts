@@ -1,12 +1,11 @@
 // Paste reliability & ergonomics patches for InteractiveMode / pi-tui:
-// 1. Bind Ctrl+V (raw \x16 and Kitty CSI-u) on win32/WSL and non-Latin Alt+V (e.g., Russian \x1bм) to onPasteImage.
+// 1. Bind non-Latin Alt+V (e.g., Russian \x1bм) to onPasteImage.
 // 2. Route clipboard text paste through bracketed paste (\x1b[200~...\x1b[201~) so sanitization and
 //    multi-line collapsing apply consistently.
-// 3. Watchdog timer (1500ms) flushes stuck bracketed-paste state if \x1b[201~ is dropped over ConPTY/SSH/tmux
+// 3. Watchdog timer (1500ms) flushes stuck bracketed-paste state if \x1b[201~ is dropped over SSH/tmux
 //    (hooks terminal.setupStdinBuffer / terminal.start so dynamically created StdinBuffer instances are covered).
 // 4. Lower multi-line paste collapse threshold (>=4 lines or >400 chars) using pi-tui's exact [paste #N ...]
-//    marker format, and auto-space Windows C:\ paths.
-import { matchesKey } from "@earendil-works/pi-tui";
+//    marker format.
 
 export const PASTE_WATCHDOG_MS = 1500;
 export const COLLAPSE_MIN_LINES = 4;
@@ -25,24 +24,9 @@ const NON_LATIN_ALT_V = new Set([
   "\x1b\u0631", // Arabic ر
 ]);
 
-const WINDOWS_PATH_RE = /^[A-Za-z]:\\/;
-
-export function isWindowsOrWsl(
-  platform: NodeJS.Platform = process.platform,
-  env: NodeJS.ProcessEnv = process.env,
-): boolean {
-  return platform === "win32" || Boolean(env.WSL_DISTRO_NAME || env.WSL_INTEROP);
-}
-
 /** True when `data` is a paste key sequence that pi-coding-agent's default keybinding misses. */
-export function isFallbackPasteKey(
-  data: string,
-  platform: NodeJS.Platform = process.platform,
-  env: NodeJS.ProcessEnv = process.env,
-): boolean {
-  if (NON_LATIN_ALT_V.has(data)) return true;
-  if (isWindowsOrWsl(platform, env) && (data === "\x16" || matchesKey(data, "ctrl+v"))) return true;
-  return false;
+export function isFallbackPasteKey(data: string): boolean {
+  return NON_LATIN_ALT_V.has(data);
 }
 
 /** Wraps pasted text in bracketed-paste markers, stripping embedded end markers so it cannot break framing. */
@@ -76,11 +60,6 @@ function sanitizePastedText(text: string): string {
     .replace(/\r/g, "\n")
     .replace(/\t/g, "    ")
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
-}
-
-/** True when a pasted string looks like a Windows drive path (e.g. C:\Users\...). */
-export function isWindowsDrivePath(text: string): boolean {
-  return WINDOWS_PATH_RE.test(text.trim());
 }
 
 interface EditorLike {
@@ -120,8 +99,6 @@ interface ModeLike {
 }
 
 export interface PastePolishOptions {
-  platform?: NodeJS.Platform;
-  env?: NodeJS.ProcessEnv;
   watchdogMs?: number;
 }
 
@@ -131,8 +108,6 @@ export interface PastePolishOptions {
  */
 export function installPastePolish(mode: object, opts: PastePolishOptions = {}): { dispose: () => void } {
   const m = mode as ModeLike;
-  const platform = opts.platform ?? process.platform;
-  const env = opts.env ?? process.env;
   const watchdogMs = opts.watchdogMs ?? PASTE_WATCHDOG_MS;
   let editorWatchdog: ReturnType<typeof setTimeout> | undefined;
   let stdinWatchdog: ReturnType<typeof setTimeout> | undefined;
@@ -152,8 +127,8 @@ export function installPastePolish(mode: object, opts: PastePolishOptions = {}):
   if (editor && typeof editor.handleInput === "function") {
     const origHandleInput = editor.handleInput.bind(editor);
     editor.handleInput = (data: string) => {
-      // Fallback paste key (Ctrl+V on win32/WSL, non-Latin Alt+V like Russian \x1bм)
-      if (!editor.isInPaste && isFallbackPasteKey(data, platform, env) && typeof editor.onPasteImage === "function") {
+      // Fallback paste key (non-Latin Alt+V like Russian \x1bм)
+      if (!editor.isInPaste && isFallbackPasteKey(data) && typeof editor.onPasteImage === "function") {
         editor.onPasteImage();
         return;
       }
@@ -175,18 +150,11 @@ export function installPastePolish(mode: object, opts: PastePolishOptions = {}):
     };
   }
 
-  // Lower multi-line paste collapse threshold (>=4 lines or >400 chars) + auto-space Windows C:\ paths.
+  // Lower multi-line paste collapse threshold (>=4 lines or >400 chars).
   if (editor && typeof editor.handlePaste === "function") {
     const origHandlePaste = editor.handlePaste.bind(editor);
     editor.handlePaste = (pastedText: string) => {
       const cleaned = sanitizePastedText(pastedText);
-      // Auto-space Windows drive paths pasted adjacent to existing text, matching pi-tui's /~. path spacing.
-      if (!cleaned.includes("\n") && isWindowsDrivePath(cleaned) && typeof editor.insertTextAtCursor === "function") {
-        const current = typeof editor.getText === "function" ? editor.getText() : "";
-        const prefix = current.length > 0 && !/\s$/.test(current) ? " " : "";
-        editor.insertTextAtCursor(`${prefix}${cleaned.trim()}`);
-        return;
-      }
       // Collapse 4+ lines or >400 chars into pi-tui's exact [paste #N ...] marker when pi-tui's internal paste map is available.
       if (
         shouldCollapsePaste(cleaned) &&

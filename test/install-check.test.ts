@@ -122,18 +122,17 @@ describe("SDK & openai install integrity preflight (#2770, #2240, #1957)", () =>
     expect(findBrokenSdkEntry({ entryDir: join(PKG_DIR, "src") })).toBeNull();
   });
 
-  test("detects missing openai/index.mjs and formats Windows npx cache-clear guidance", () => {
+  test("detects missing openai/index.mjs and formats npx cache-clear guidance", () => {
     const { root, entryDir } = createIntactSdkFixture();
     rmSync(join(root, "node_modules/openai/index.mjs"));
     const msg = verifySdkInstall({
       entryDir,
       env: { npm_lifecycle_event: "npx" },
-      platform: "win32",
     });
     expect(msg).not.toBeNull();
     expect(msg).toContain("missing openai/index.mjs");
     expect(msg).toContain("npm cache clean --force");
-    expect(msg).toContain("npm-cache\\_npx");
+    expect(msg).toContain("rm -rf ~/.npm/_npx");
     expect(msg).toContain("npx --yes free-pi-cli@latest");
   });
 
@@ -143,7 +142,6 @@ describe("SDK & openai install integrity preflight (#2770, #2240, #1957)", () =>
     const msg = verifySdkInstall({
       entryDir,
       env: { npm_command: "exec" },
-      platform: "darwin",
     });
     expect(msg).not.toBeNull();
     expect(msg).toContain("missing openai/internal/auth/x509-workload-identity-auth.mjs");
@@ -162,12 +160,12 @@ describe("SDK & openai install integrity preflight (#2770, #2240, #1957)", () =>
   test("missingModuleDetail parses Node ERR_MODULE_NOT_FOUND errors cleanly", () => {
     const err = Object.assign(
       new Error(
-        "Cannot find module 'C:\\Users\\u\\AppData\\Local\\npm-cache\\_npx\\abc\\node_modules\\openai\\index.mjs' imported from C:\\...",
+        "Cannot find module '/home/u/.npm/_npx/abc/node_modules/openai/index.mjs' imported from /home/u/project.js",
       ),
       { code: "ERR_MODULE_NOT_FOUND" },
     );
     expect(missingModuleDetail(err)).toBe("missing openai/index.mjs");
-    const msg = formatBrokenInstallError("missing openai/index.mjs", { env: {}, platform: "win32" });
+    const msg = formatBrokenInstallError("missing openai/index.mjs", { env: {} });
     expect(msg).toContain("npx --yes free-pi-cli@latest");
     expect(msg).toContain("npm i -g free-pi-cli@latest");
     expect(missingModuleDetail(new Error("boom"))).toBeNull();

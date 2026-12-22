@@ -162,17 +162,9 @@ describe("free-pi-error-notice extension", () => {
   });
   test("a mid-stream error frame, formatted by the installed SDK and pi, gets the provider-failing text", async () => {
     const parent = import.meta.resolve("@earendil-works/pi-coding-agent");
-    let piAi: string, openaiUrl: string;
-    try {
-      // A file path parent, not a file URL: bun on Windows fails to resolve dependencies of an installed package from a URL parent.
-      piAi = import.meta.resolve("@earendil-works/pi-ai", fileURLToPath(parent));
-      openaiUrl = import.meta.resolve("openai", fileURLToPath(piAi));
-    } catch (err) {
-      // Windows CI only: bun cannot resolve these packages from the installed SDK there. Every other platform must resolve them.
-      if (process.platform === "win32") return;
-      throw err;
-    }
-    // The ./utils/* wildcard export is not resolvable with a parent on Windows either, so build the file URL from the package entry (dist/index.js).
+    const piAi = import.meta.resolve("@earendil-works/pi-ai", fileURLToPath(parent));
+    const openaiUrl = import.meta.resolve("openai", fileURLToPath(piAi));
+    // The ./utils/* wildcard export is not resolvable with a parent, so build the file URL from the package entry (dist/index.js).
     const { formatProviderError, normalizeProviderError } = await import(new URL("./utils/error-body.js", piAi).href);
     const { APIError } = await import(openaiUrl);
     // The frame the server writes in an HTTP 200 stream (terminalErrorFrame in routes/completions.ts).
