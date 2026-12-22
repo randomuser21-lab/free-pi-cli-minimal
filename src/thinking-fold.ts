@@ -143,13 +143,13 @@ const countedFailed = new WeakSet<object>();
 const HISTORY = newTurn(0);
 const open = (): Turn | undefined => (state.current && state.current.end === undefined ? state.current : undefined);
 
-/** The turn still running, if any (chat-cache.ts never caches a component first drawn during it). */
+/** The turn still running, if any. */
 export const openTurn = (): object | undefined => open();
 
 /**
  * For chat-cache.ts: everything the fold wrappers below read for `c` besides its own fields and the width, as one string;
- * undefined when the output cannot be keyed (not yet adopted by a turn, or its turn is still running).
- * An assistant row's wrapper also sets `state.hidden` from the row; a skipped draw does the same here so later rows see it.
+ * undefined when the output cannot be keyed (not yet adopted by a turn). An assistant row's wrapper also sets
+ * `state.hidden` from the row; a skipped draw does the same here so later rows see it.
  */
 export function foldKey(c: object, kind: "assistant" | "tool"): string | undefined {
   if (kind === "assistant") state.hidden = (c as { hideThinkingBlock?: boolean }).hideThinkingBlock ?? state.hidden;

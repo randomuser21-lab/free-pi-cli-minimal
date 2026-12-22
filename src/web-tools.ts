@@ -14,6 +14,7 @@ import { capToolText, DEFAULT_TOOL_OUTPUT_BYTES } from "./tool-output-limit";
 export const WEB_SEARCH_TOOL_NAME = "web_search";
 export const DOCS_LOOKUP_TOOL_NAME = "docs_lookup";
 export const WEB_TOOL_MAX_BYTES = DEFAULT_TOOL_OUTPUT_BYTES;
+const WEB_TOOL_MAX_KB = Math.floor(WEB_TOOL_MAX_BYTES / 1024);
 
 export interface CreateWebToolsOptions {
   baseUrl: string;
@@ -206,7 +207,7 @@ export function createWebToolsExtension(opts: CreateWebToolsOptions): InlineExte
           );
           const capped = capToolText(rawText, {
             maxBytes: WEB_TOOL_MAX_BYTES,
-            notice: "\n\n[Web results truncated at 24KB; narrow the query or open a result URL for more.]",
+            notice: `\n\n[Web results truncated at ${WEB_TOOL_MAX_KB}KB; narrow the query or open a result URL for more.]`,
           });
           const text = capped.text;
           // The agent sees one delimited, sanitized line after the results, and the CLI renders the clickable link directly in tool output.
@@ -270,7 +271,7 @@ export function createWebToolsExtension(opts: CreateWebToolsOptions): InlineExte
           const d = r.data as { library_id: string; title: string; docs: string; cost_usd: string };
           const capped = capToolText(`${d.title} (library_id: ${d.library_id})\n\n${d.docs}`, {
             maxBytes: WEB_TOOL_MAX_BYTES,
-            notice: "\n\n[Docs truncated at 24KB; ask a more specific query or reuse library_id.]",
+            notice: `\n\n[Docs truncated at ${WEB_TOOL_MAX_KB}KB; ask a more specific query or reuse library_id.]`,
           });
           return done({
             text: capped.text,

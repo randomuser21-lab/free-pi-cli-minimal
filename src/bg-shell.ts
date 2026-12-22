@@ -9,9 +9,10 @@
 
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import type { AgentToolResult, BashSpawnHook, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { getFreePiAgentDir } from "./paths";
 
 export const BG_OUTPUT_TOOL_NAME = "bg_output";
 export const BG_STOP_TOOL_NAME = "bg_stop";
@@ -383,6 +384,11 @@ export function buildShellEnv(
   ctx?: Pick<ExtensionContext, "model" | "thinkingLevel" | "sessionManager">,
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
+  // Keep the managed tools dir (rg/fd/rtk) first on PATH, matching pi's getShellEnv().
+  const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+  const binDir = join(process.env.PI_CODING_AGENT_DIR || getFreePiAgentDir(), "bin");
+  const entries = (env[pathKey] ?? "").split(delimiter).filter(Boolean);
+  env[pathKey] = (entries.includes(binDir) ? entries : [binDir, ...entries]).join(delimiter);
   delete env.PI_SESSION_ID;
   delete env.PI_SESSION_FILE;
   delete env.PI_PROVIDER;

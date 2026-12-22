@@ -54,10 +54,11 @@ export function rewriteBashCommand(command: string, opts: RtkRewriteOptions): Pr
   return new Promise((resolve) => {
     let settled = false;
     let stdout = "";
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (value: string | null) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
       cacheSet(cacheKey, value);
       resolve(value ?? undefined);
@@ -72,20 +73,24 @@ export function rewriteBashCommand(command: string, opts: RtkRewriteOptions): Pr
       resolve(undefined);
       return;
     }
-    const timer = setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {}
-      finish(null);
-    }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-    (timer as unknown as { unref?: () => void }).unref?.();
     const onAbort = () => {
       try {
         child.kill("SIGKILL");
       } catch {}
       finish(null);
     };
+    timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {}
+      finish(null);
+    }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    (timer as unknown as { unref?: () => void }).unref?.();
     opts.signal?.addEventListener("abort", onAbort, { once: true });
+    if (opts.signal?.aborted) {
+      onAbort();
+      return;
+    }
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
       if (stdout.length < MAX_REWRITE_OUTPUT) stdout += chunk;

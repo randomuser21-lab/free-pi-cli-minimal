@@ -406,6 +406,11 @@ export function buildSettingsManager(
     compactionOverrides[`${PROVIDER_NAME}/${model.id}`] = { reserveTokens };
     compactionOverrides[`${DEFENSE_PROVIDER_NAME}/${model.id}`] = { reserveTokens };
   }
+  if (models.some((model) => model.id === ULTRAFAST_CATALOG_ID)) {
+    compactionOverrides[`${PROVIDER_NAME}/${ULTRAFAST_PICKER_ID}`] = {
+      reserveTokens: compactionReserveTokens(contextWindowFor(ULTRAFAST_CATALOG_ID)),
+    };
+  }
   const settings = {
     defaultProvider: start?.provider ?? PROVIDER_NAME,
     // The picker starts on the saved default, else the first available catalog model (the server lists the

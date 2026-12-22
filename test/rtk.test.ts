@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildShellEnv } from "../src/bg-shell";
 import { clearRtkRewriteCache, createRtkRewriteExtension, rewriteBashCommand, rtkEnabled } from "../src/rtk";
 
 const tempDirs: string[] = [];
@@ -92,6 +93,21 @@ describe("RTK command rewriting", () => {
     const readEvent = { toolName: "read", input: { path: "x" } };
     await handler!(readEvent, {});
     expect(readEvent.input).toEqual({ path: "x" });
+  });
+
+  test("background shell PATH includes the managed tools dir (rtk/rg/fd)", () => {
+    const agentDir = tempDir("freepi-rtk-env-");
+    const previous = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    try {
+      const env = buildShellEnv();
+      const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+      const first = (env[pathKey] ?? "").split(process.platform === "win32" ? ";" : ":")[0];
+      expect(first).toBe(join(agentDir, "bin"));
+    } finally {
+      if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previous;
+    }
   });
 
   test("extension is a no-op when no rtk binary is configured", () => {
