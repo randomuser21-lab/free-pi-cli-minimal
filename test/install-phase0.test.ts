@@ -92,6 +92,10 @@ describe("SDK patch script", () => {
     const readTool = readFileSync(join(piDist, "core/tools/read.js"), "utf8");
     expect(readTool).toContain("freePiStreamRead");
     expect(readTool).toContain("freePiReadWindow");
+    expect(readTool).toContain("hasMore");
+    const lsTool = readFileSync(join(piDist, "core/tools/ls.js"), "utf8");
+    expect(lsTool).toContain("freePiLsDirents");
+    expect(lsTool).toContain("withFileTypes: true");
     const sessionManager = readFileSync(join(piDist, "core/session-manager.js"), "utf8");
     expect(sessionManager).toContain("freePiLazyLoad");
     expect(sessionManager).toContain("freePiOpenAsync(");

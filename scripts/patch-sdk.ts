@@ -437,6 +437,7 @@ export function patchSdk(srcDir: string, options: PatchSdkOptions = {}): void {
   patchTransformMessages(modules);
   patchRunnerContextReadOnly(piDist);
   patchStreamingRead(piDist);
+  patchLsDirents(piDist);
 
   // O2: pause child stdout/stderr while the temp-file stream needs drain, and keep the
   // post-exit stdio grace timer suspended while the pipes are paused so the tail is not lost.
@@ -1773,26 +1774,32 @@ function patchRunnerContextReadOnly(piDist: string): void {
   writeIfChanged(runnerPath, before, before.replace(target, replacement));
 }
 
-function patchStreamingRead(piDist: string): void {
+export function patchStreamingRead(piDist: string): void {
   const path = requireFile(join(piDist, "core", "tools", "read.js"), "read.js");
   const before = read(path);
-  if (before.includes("freePiStreamRead")) return;
   let after = before;
   const fsImportTarget = 'import { constants } from "fs";';
-  if (!after.includes(fsImportTarget)) throw new Error("read.js fs import target not found");
-  after = after.replace(fsImportTarget, 'import { closeSync, constants, openSync, readSync, statSync } from "fs";');
-  const readTarget = [
-    "                            // Read text content.",
-    "                            const buffer = await ops.readFile(absolutePath);",
-    '                            const textContent = buffer.toString("utf-8");',
-    '                            const allLines = textContent.split("\\n");',
-  ].join("\n");
-  if (!after.includes(readTarget)) throw new Error("read.js text read target not found");
+  const fsImportPatched = 'import { closeSync, constants, openSync, readSync, statSync } from "fs";';
+  if (after.includes(fsImportTarget)) {
+    after = after.replace(fsImportTarget, fsImportPatched);
+  } else if (!after.includes(fsImportPatched)) {
+    throw new Error("read.js fs import target not found");
+  }
+
+  // Replace the whole text-read + notice block so both fresh SDK files and the older
+  // freePiStreamRead patch upgrade cleanly.
+  const blockStart = "                            // Read text content.";
+  const blockEnd = '                            content = [{ type: "text", text: outputText }];';
+  const startIdx = after.indexOf(blockStart);
+  const endIdx = after.indexOf(blockEnd, startIdx + blockStart.length);
+  if (startIdx === -1 || endIdx === -1) throw new Error("read.js text read block target not found");
   const readReplacement = [
     "                            // Read text content.",
-    "                            // freePiStreamRead: for large files with offset/limit, scan chunks and keep only the requested line window.",
+    "                            // freePiStreamRead: stream large local files and stop once the requested window/byte cap is full.",
     "                            let allLines;",
     "                            let freePiStat;",
+    "                            let freePiTotalLines = null;",
+    "                            let freePiHasMore = false;",
     "                            if (ops === defaultReadOperations) {",
     "                                try {",
     "                                    freePiStat = statSync(absolutePath);",
@@ -1801,31 +1808,109 @@ function patchStreamingRead(piDist: string): void {
     "                                    freePiStat = undefined;",
     "                                }",
     "                            }",
-    "                            if (freePiStat && freePiStat.size > 8 * 1024 * 1024 && limit !== undefined && ops === defaultReadOperations) {",
-    "                                allLines = freePiReadWindow(absolutePath, offset ? Math.max(0, offset - 1) : 0, limit);",
+    "                            if (freePiStat && freePiStat.size > 8 * 1024 * 1024 && ops === defaultReadOperations) {",
+    "                                const freePiStart = offset ? Math.max(0, offset - 1) : 0;",
+    "                                const freePiCap = Math.max(1, Math.min(limit !== undefined ? limit : DEFAULT_MAX_LINES, DEFAULT_MAX_LINES));",
+    "                                const freePiWindow = freePiReadWindow(absolutePath, freePiStart, freePiCap);",
+    "                                allLines = freePiWindow.lines;",
+    "                                freePiTotalLines = freePiWindow.totalLines;",
+    "                                freePiHasMore = freePiWindow.hasMore;",
     "                            }",
     "                            else {",
     "                                const buffer = await ops.readFile(absolutePath);",
     '                                const textContent = buffer.toString("utf-8");',
     '                                allLines = textContent.split("\\n");',
+    "                                freePiTotalLines = allLines.length;",
+    "                            }",
+    "                            const totalFileLines = freePiTotalLines !== null ? freePiTotalLines : allLines.length;",
+    "                            // Apply offset if specified. Convert from 1-indexed input to 0-indexed array access.",
+    "                            const startLine = offset ? Math.max(0, offset - 1) : 0;",
+    "                            const startLineDisplay = startLine + 1;",
+    "                            // Check if offset is out of bounds.",
+    "                            if (!freePiHasMore && startLine >= allLines.length) {",
+    "                                throw new Error(`Offset ${offset} is beyond end of file (${totalFileLines} lines total)`);",
+    "                            }",
+    "                            let selectedContent;",
+    "                            let userLimitedLines;",
+    "                            // If limit is specified by the user, honor it first. Otherwise truncateHead decides.",
+    "                            if (limit !== undefined) {",
+    "                                const endLine = Math.min(startLine + limit, allLines.length);",
+    '                                selectedContent = allLines.slice(startLine, endLine).join("\\n");',
+    "                                userLimitedLines = endLine - startLine;",
+    "                            }",
+    "                            else {",
+    '                                selectedContent = allLines.slice(startLine).join("\\n");',
+    "                            }",
+    "                            // Apply truncation, respecting both line and byte limits.",
+    "                            const truncation = truncateHead(selectedContent);",
+    "                            let outputText;",
+    "                            if (truncation.firstLineExceedsLimit) {",
+    "                                // First line alone exceeds the byte limit. Point the model at a bash fallback.",
+    '                                const firstLineSize = formatSize(Buffer.byteLength(allLines[startLine], "utf-8"));',
+    "                                outputText = `[Line ${startLineDisplay} is ${firstLineSize}, exceeds ${formatSize(DEFAULT_MAX_BYTES)} limit. Use bash: sed -n '${startLineDisplay}p' ${path} | head -c ${DEFAULT_MAX_BYTES}]`;",
+    "                                details = { truncation };",
+    "                            }",
+    "                            else if (truncation.truncated) {",
+    "                                // Truncation occurred. Build an actionable continuation notice.",
+    "                                const endLineDisplay = startLineDisplay + truncation.outputLines - 1;",
+    "                                const nextOffset = endLineDisplay + 1;",
+    "                                outputText = truncation.content;",
+    '                                const freePiTotalNote = freePiTotalLines !== null ? ` of ${totalFileLines}` : "";',
+    '                                if (truncation.truncatedBy === "lines") {',
+    "                                    outputText += `\\n\\n[Showing lines ${startLineDisplay}-${endLineDisplay}${freePiTotalNote}. Use offset=${nextOffset} to continue.]`;",
+    "                                }",
+    "                                else {",
+    "                                    outputText += `\\n\\n[Showing lines ${startLineDisplay}-${endLineDisplay}${freePiTotalNote} (${formatSize(DEFAULT_MAX_BYTES)} limit). Use offset=${nextOffset} to continue.]`;",
+    "                                }",
+    "                                details = { truncation };",
+    "                            }",
+    "                            else if (userLimitedLines !== undefined && (startLine + userLimitedLines < allLines.length || freePiHasMore)) {",
+    "                                // User-specified limit stopped early, but the file still has more content.",
+    "                                const nextOffset = startLine + userLimitedLines + 1;",
+    "                                if (freePiTotalLines !== null) {",
+    "                                    const remaining = totalFileLines - (startLine + userLimitedLines);",
+    "                                    outputText = `${truncation.content}\\n\\n[${remaining} more lines in file. Use offset=${nextOffset} to continue.]`;",
+    "                                }",
+    "                                else {",
+    "                                    outputText = `${truncation.content}\\n\\n[More lines in file. Use offset=${nextOffset} to continue.]`;",
+    "                                }",
+    "                            }",
+    "                            else if (freePiHasMore) {",
+    '                                const shownLines = selectedContent.length === 0 ? 0 : selectedContent.split("\\n").length;',
+    "                                const endLineDisplay = startLineDisplay + Math.max(0, shownLines - 1);",
+    "                                const nextOffset = endLineDisplay + 1;",
+    "                                outputText = `${truncation.content}\\n\\n[Showing lines ${startLineDisplay}-${endLineDisplay}. Use offset=${nextOffset} to continue.]`;",
+    "                            }",
+    "                            else {",
+    "                                // No truncation and no remaining user-limited content.",
+    "                                outputText = truncation.content;",
     "                            }",
   ].join("\n");
-  after = after.replace(readTarget, readReplacement);
-  const helperMarker = "const defaultReadOperations = {";
-  if (!after.includes(helperMarker)) throw new Error("read.js defaultReadOperations target not found");
+  after = `${after.slice(0, startIdx) + readReplacement}\n${after.slice(endIdx)}`;
+
+  const opsMarker = "const defaultReadOperations = {";
+  const opsIdx = after.indexOf(opsMarker);
+  if (opsIdx === -1) throw new Error("read.js defaultReadOperations target not found");
   const helper = [
-    '// freePiStreamRead: streaming line-window reader matching text.split("\\n") indices for huge files.',
-    "function freePiReadWindow(filePath, startLine, limit) {",
+    '// freePiStreamRead: streaming line-window reader matching text.split("\\n") indices; stops once the window/byte cap is full.',
+    "function freePiReadWindow(filePath, startLine, maxLines) {",
     '    const fd = openSync(filePath, "r");',
     "    const lines = [];",
     "    let totalLines = 0;",
+    "    let collected = 0;",
+    "    let collectedBytes = 0;",
     '    let carry = "";',
+    "    const cap = Math.max(1, maxLines);",
+    "    let stopped = false;",
     "    const chunkSize = 1 << 20;",
     "    const buffer = Buffer.allocUnsafe(chunkSize);",
     '    const decoder = new TextDecoder("utf-8");',
     "    const pushLine = (line) => {",
-    "        if (totalLines >= startLine && totalLines < startLine + limit)",
+    "        if (totalLines >= startLine && collected < cap) {",
     "            lines[totalLines] = line;",
+    "            collected++;",
+    '            collectedBytes += Buffer.byteLength(line, "utf-8");',
+    "        }",
     "        totalLines++;",
     "    };",
     "    const consume = (text) => {",
@@ -1838,38 +1923,117 @@ function patchStreamingRead(piDist: string): void {
     "            pushLine(carry.length > 0 ? carry + piece : piece);",
     '            carry = "";',
     "            start = nl + 1;",
+    "            if (collected >= cap || (collected > 0 && collectedBytes > DEFAULT_MAX_BYTES)) {",
+    "                stopped = true;",
+    "                return;",
+    "            }",
     "        }",
     "        if (start < text.length)",
     "            carry += text.slice(start);",
     "    };",
     "    try {",
     "        let position = 0;",
-    "        for (;;) {",
+    "        while (!stopped) {",
     "            const bytesRead = readSync(fd, buffer, 0, chunkSize, position);",
     "            if (bytesRead === 0)",
     "                break;",
     "            position += bytesRead;",
     "            consume(decoder.decode(buffer.subarray(0, bytesRead), { stream: true }));",
     "        }",
-    "        consume(decoder.decode());",
-    "        pushLine(carry);",
+    "        if (!stopped) {",
+    "            consume(decoder.decode());",
+    "            if (!stopped)",
+    "                pushLine(carry);",
+    "        }",
     "    }",
     "    finally {",
     "        closeSync(fd);",
     "    }",
-    "    const sparse = new Array(totalLines);",
-    "    for (let i = 0; i < lines.length; i++) {",
-    "        if (lines[i] !== undefined)",
-    "            sparse[i] = lines[i];",
+    "    if (stopped) {",
+    "        lines.length = startLine + collected;",
+    "        return { lines, totalLines: null, hasMore: true };",
     "    }",
-    "    if (totalLines === 1 && lines.length === 0)",
-    '        sparse[0] = "";',
-    "    return sparse;",
+    "    lines.length = totalLines;",
+    "    return { lines, totalLines, hasMore: false };",
     "}",
-    "",
-    "const defaultReadOperations = {",
   ].join("\n");
-  after = after.replace(helperMarker, helper);
+  const helperStart = after.indexOf("// freePiStreamRead:");
+  if (helperStart !== -1 && helperStart < opsIdx) {
+    after = `${after.slice(0, helperStart) + helper}\n\n${after.slice(opsIdx)}`;
+  } else {
+    after = `${after.slice(0, opsIdx) + helper}\n\n${after.slice(opsIdx)}`;
+  }
+  writeIfChanged(path, before, after);
+}
+
+/** ls.js: use readdir(withFileTypes) so listing a directory needs no per-entry stat. */
+export function patchLsDirents(piDist: string): void {
+  const path = requireFile(join(piDist, "core", "tools", "ls.js"), "ls.js");
+  const before = read(path);
+  if (before.includes("freePiLsDirents")) return;
+  const startMarker = "                        // Read directory entries.";
+  const endMarker = '                        signal?.removeEventListener("abort", onAbort);';
+  const startIdx = before.indexOf(startMarker);
+  const endIdx = before.indexOf(endMarker, startIdx + startMarker.length);
+  if (startIdx === -1 || endIdx === -1) throw new Error("ls.js readdir block target not found");
+  const replacement = [
+    "                        // Read directory entries.",
+    "                        // freePiLsDirents: local dirs use readdir withFileTypes to skip one stat per entry.",
+    "                        const useDirents = ops === defaultLsOperations;",
+    "                        let entries;",
+    "                        try {",
+    "                            entries = useDirents ? await fsReaddir(dirPath, { withFileTypes: true }) : await ops.readdir(dirPath);",
+    "                        }",
+    "                        catch (e) {",
+    "                            reject(new Error(`Cannot read directory: ${e.message}`));",
+    "                            return;",
+    "                        }",
+    "                        // Sort alphabetically, case-insensitive.",
+    '                        const freePiEntryName = (entry) => (typeof entry === "string" ? entry : entry.name);',
+    "                        entries.sort((a, b) => freePiEntryName(a).toLowerCase().localeCompare(freePiEntryName(b).toLowerCase()));",
+    "                        // Format entries with directory indicators.",
+    "                        const results = [];",
+    "                        let entryLimitReached = false;",
+    "                        for (const entry of entries) {",
+    "                            if (results.length >= effectiveLimit) {",
+    "                                entryLimitReached = true;",
+    "                                break;",
+    "                            }",
+    "                            if (useDirents) {",
+    '                                let suffix = "";',
+    "                                if (entry.isDirectory()) {",
+    '                                    suffix = "/";',
+    "                                }",
+    "                                else if (entry.isSymbolicLink()) {",
+    "                                    try {",
+    "                                        const entryStat = await ops.stat(nodePath.join(dirPath, entry.name));",
+    "                                        if (entryStat.isDirectory())",
+    '                                            suffix = "/";',
+    "                                    }",
+    "                                    catch {",
+    "                                        // Skip entries we cannot stat.",
+    "                                        continue;",
+    "                                    }",
+    "                                }",
+    "                                results.push(entry.name + suffix);",
+    "                                continue;",
+    "                            }",
+    "                            const fullPath = nodePath.join(dirPath, entry);",
+    '                            let suffix = "";',
+    "                            try {",
+    "                                const entryStat = await ops.stat(fullPath);",
+    "                                if (entryStat.isDirectory())",
+    '                                    suffix = "/";',
+    "                            }",
+    "                            catch {",
+    "                                // Skip entries we cannot stat.",
+    "                                continue;",
+    "                            }",
+    "                            results.push(entry + suffix);",
+    "                        }",
+    "",
+  ].join("\n");
+  const after = before.slice(0, startIdx) + replacement + before.slice(endIdx);
   writeIfChanged(path, before, after);
 }
 

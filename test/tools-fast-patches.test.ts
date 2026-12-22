@@ -1,0 +1,138 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { patchLsDirents, patchStreamingRead } from "../scripts/patch-sdk";
+
+const PKG_DIR = join(import.meta.dir, "..");
+const SDK_DIST = join(PKG_DIR, "node_modules/@earendil-works/pi-coding-agent/dist");
+
+const tempDirs: string[] = [];
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+afterAll(() => {
+  for (const dir of tempDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {}
+  }
+});
+
+let loadedPromise: Promise<{ readMod: any; lsMod: any; piDist: string }> | null = null;
+function loadPatchedTools() {
+  if (loadedPromise) return loadedPromise;
+  loadedPromise = (async () => {
+    const root = tempDir("freepi-tools-fast-");
+    const piDist = join(root, "pi-dist");
+    cpSync(SDK_DIST, piDist, { recursive: true });
+    writeFileSync(join(root, "package.json"), JSON.stringify({ type: "module" }));
+    symlinkSync(join(PKG_DIR, "node_modules"), join(root, "node_modules"), "dir");
+    patchStreamingRead(piDist);
+    patchLsDirents(piDist);
+    const readMod = await import(pathToFileURL(join(piDist, "core", "tools", "read.js")).href);
+    const lsMod = await import(pathToFileURL(join(piDist, "core", "tools", "ls.js")).href);
+    return { readMod, lsMod, piDist };
+  })();
+  return loadedPromise;
+}
+
+const ctx = (cwd: string) => ({ cwd });
+const callTool = (tool: any, params: any, cwd: string) =>
+  tool.execute("test", params, undefined, undefined, ctx(cwd) as never);
+
+describe("fast read/ls SDK patches", () => {
+  test("patches are idempotent", async () => {
+    const { piDist } = await loadPatchedTools();
+    const readPath = join(piDist, "core", "tools", "read.js");
+    const lsPath = join(piDist, "core", "tools", "ls.js");
+    const readBefore = readFileSync(readPath, "utf8");
+    const lsBefore = readFileSync(lsPath, "utf8");
+    patchStreamingRead(piDist);
+    patchLsDirents(piDist);
+    expect(readFileSync(readPath, "utf8")).toBe(readBefore);
+    expect(readFileSync(lsPath, "utf8")).toBe(lsBefore);
+  });
+
+  test("read stops early on a large file and keeps the window output", async () => {
+    const { readMod } = await loadPatchedTools();
+    const read = readMod.createReadToolDefinition("/tmp");
+    const dir = tempDir("freepi-read-big-");
+    const file = join(dir, "big.txt");
+    // Slightly over the 8 MiB streaming threshold.
+    const lines = Array.from({ length: 9000 }, (_, i) => `line-${i}-${"x".repeat(1000)}`);
+    writeFileSync(file, `${lines.join("\n")}\n`);
+
+    const windowed = await callTool(read, { path: file, offset: 11, limit: 5 }, dir);
+    const text = windowed.content[0].text;
+    expect(text).toContain(lines.slice(10, 15).join("\n"));
+    expect(text).toContain("[More lines in file. Use offset=16 to continue.]");
+    expect(text).not.toContain("more lines in file");
+
+    const noLimit = await callTool(read, { path: file }, dir);
+    const noLimitText = noLimit.content[0].text;
+    expect(noLimitText).toContain("line-0-");
+    expect(noLimitText).toContain("24.0KB limit");
+    expect(noLimitText).toContain("Use offset=");
+    expect(noLimit.structuredContent).toContain("line-0-");
+  });
+
+  test("read keeps exact totals and offset errors when the stream reaches EOF", async () => {
+    const { readMod } = await loadPatchedTools();
+    const read = readMod.createReadToolDefinition("/tmp");
+    const dir = tempDir("freepi-read-eof-");
+    const file = join(dir, "tail.txt");
+    const lines = Array.from({ length: 8500 }, (_, i) => `row-${i}-${"y".repeat(1000)}`);
+    writeFileSync(file, `${lines.join("\n")}\n`);
+
+    const nearEnd = await callTool(read, { path: file, offset: 8498, limit: 10 }, dir);
+    const nearText = nearEnd.content[0].text;
+    // lines are 0-based 8497..8499 plus the trailing empty line after the final newline.
+    expect(nearText).toContain(lines[8497]!);
+    expect(nearText).toContain(lines[8499]!);
+    expect(nearText).not.toContain("Use offset=");
+
+    await expect(callTool(read, { path: file, offset: 20000, limit: 5 }, dir)).rejects.toThrow(
+      "Offset 20000 is beyond end of file (8501 lines total)",
+    );
+  });
+
+  test("ls uses dirents for local dirs and still follows symlinks", async () => {
+    const { lsMod } = await loadPatchedTools();
+    const ls = lsMod.createLsToolDefinition("/tmp");
+    const dir = tempDir("freepi-ls-");
+    mkdirSync(join(dir, "sub"));
+    mkdirSync(join(dir, "Zdir"));
+    writeFileSync(join(dir, "b.txt"), "");
+    writeFileSync(join(dir, "A.txt"), "");
+    symlinkSync(join(dir, "sub"), join(dir, "link-to-dir"));
+    symlinkSync(join(dir, "b.txt"), join(dir, "link-to-file"));
+    symlinkSync(join(dir, "missing"), join(dir, "broken-link"));
+
+    const res = await callTool(ls, { path: dir }, dir);
+    expect(res.content[0].text).toBe("A.txt\nb.txt\nlink-to-dir/\nlink-to-file\nsub/\nZdir/");
+  });
+
+  test("ls keeps the custom operations path unchanged", async () => {
+    const { lsMod } = await loadPatchedTools();
+    const stats: string[] = [];
+    const ls = lsMod.createLsToolDefinition("/tmp", {
+      operations: {
+        exists: () => true,
+        readdir: () => ["file", "dir"],
+        stat: (p: string) => {
+          stats.push(p);
+          return { isDirectory: () => p === "/tmp/remote" || p.endsWith("/dir") };
+        },
+      },
+    });
+    const res = await callTool(ls, { path: "remote" }, "/tmp");
+    expect(res.content[0].text).toBe("dir/\nfile");
+    expect(stats).toContain("/tmp/remote");
+    expect(stats).toContain("/tmp/remote/file");
+    expect(stats).toContain("/tmp/remote/dir");
+  });
+});
