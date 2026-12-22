@@ -18,8 +18,8 @@ Rules for agents:
   of this repo.
 - Do not publish to npm from this repo.
 - Optimize the running agent experience (tool latency, TUI responsiveness,
-  session memory during use). Do not treat startup or installation time as a
-  priority.
+  session memory during use). Build/install time is not a priority: the final
+  installed result must be complete, verified and as efficient as possible.
 
 ## Do not remove: sign-in and ads
 

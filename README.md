@@ -15,7 +15,8 @@ missing):
 curl -fsSL https://raw.githubusercontent.com/randomuser21-lab/free-pi-cli-minimal/main/install.sh | bash
 ```
 
-Then run `free-pi-cli`.
+Then run `free-pi-cli`. Build time is not a priority: the installer favors a
+complete, verified and efficient installed runtime.
 
 - The source is cached in `~/.cache/free-pi-cli-src`; run the same command
   again to update and rebuild.

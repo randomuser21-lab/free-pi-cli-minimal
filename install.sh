@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fast installer for the free-pi-cli-minimal fork: git clone + Bun build, no npm.
+# Installer for the free-pi-cli-minimal fork: git clone + Bun build, no npm at runtime.
 # Usage: curl -fsSL https://raw.githubusercontent.com/randomuser21-lab/free-pi-cli-minimal/main/install.sh | bash
 set -euo pipefail
 
@@ -87,7 +87,7 @@ esac
 # The default build uses Bun --aot (faster startup, lower CPU/RAM); set FREEPI_FAST=1
 # (or FREEPI_AOT=0) to force the fast --minify --splitting fallback build.
 # Bump CACHE_VERSION when the SDK patches or the cached runtime layout change.
-CACHE_VERSION=9
+CACHE_VERSION=10
 commit="$(git -C "$SRC_DIR" rev-parse --short=12 HEAD)"
 build_kind="aot"
 if [ "${FREEPI_FAST:-0}" = "1" ] || [ "${FREEPI_AOT:-1}" = "0" ]; then
@@ -188,9 +188,10 @@ else
     mkdir -p "$build_dir/runtime/theme" "$build_dir/runtime/assets" "$build_dir/runtime/export-html"
     echo "Building standalone binary ($build_kind)..."
     if [ "$build_kind" = "aot" ]; then
-      # --aot compiles to machine code at build time: startup drops from ~400 ms to ~30 ms.
-      # Fall back to the fast --minify --splitting build if it fails.
-      if ! (cd "$SRC_DIR" && bun build src/index.ts --compile --aot $autoload_flags --outfile "$build_dir/free-pi-cli" >/dev/null); then
+      # --aot compiles to machine code at build time and --minify keeps the final
+      # artifact compact; build time is secondary to runtime efficiency. Fall back
+      # to the --minify --splitting build only if AOT itself fails.
+      if ! (cd "$SRC_DIR" && bun build src/index.ts --compile --aot --minify $autoload_flags --outfile "$build_dir/free-pi-cli" >/dev/null); then
         echo "install.sh: AOT build failed; falling back to the fast build." >&2
         build_fast_binary "$build_dir/free-pi-cli" || die "build failed"
       fi
@@ -218,6 +219,8 @@ cp -a "$cache_dir/runtime" "$runtime"
 cp "$cache_dir/photon_rs_bg.wasm" "$dir/photon_rs_bg.wasm"
 cp "$cache_dir/free-pi-cli" "$tmp"
 chmod 755 "$tmp"
+# Verify the staged binary starts before replacing an existing installation.
+"$tmp" --version >/dev/null 2>&1 || die "installed binary failed its startup check"
 mv -f "$tmp" "$target"
 trap - EXIT
 prune_build_cache

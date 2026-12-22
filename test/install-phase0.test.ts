@@ -219,7 +219,9 @@ describe("SDK patch script", () => {
     expect(install).toContain("scripts/patch-sdk.ts");
     expect(install).toContain("scripts/build-runtime.ts");
     expect(install).toContain("rtk-oss-");
-    expect(install).toContain("CACHE_VERSION=9");
+    expect(install).toContain("CACHE_VERSION=10");
+    expect(install).toContain("--compile --aot --minify");
+    expect(install).toContain("failed its startup check");
   });
 });
 
