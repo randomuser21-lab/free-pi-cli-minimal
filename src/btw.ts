@@ -113,6 +113,7 @@ export function btwQuestionText(question: string): string {
 export function closePendingToolCalls(messages: readonly Message[], now = Date.now()): Message[] {
   const closed: Message[] = [];
   let pending = new Map<string, string>();
+  let droppedResults = new Set<string>();
   const flush = () => {
     for (const [toolCallId, toolName] of pending) {
       closed.push({
@@ -131,6 +132,16 @@ export function closePendingToolCalls(messages: readonly Message[], now = Date.n
     if (message.role === "assistant") {
       // A later assistant turn means earlier tool calls never got results: close them in place.
       flush();
+      // An interrupted/failed turn is dropped by pi's transformMessages; keep its tool results out too so no
+      // orphaned toolResult is sent to the provider.
+      if (message.stopReason === "aborted" || message.stopReason === "error") {
+        for (const block of message.content) {
+          if (block.type !== "toolCall") continue;
+          const id = typeof block.id === "string" ? block.id : block.id == null ? "" : String(block.id);
+          if (id) droppedResults.add(id);
+        }
+        continue;
+      }
       closed.push(message);
       for (const block of message.content) {
         if (block.type !== "toolCall") continue;
@@ -139,12 +150,14 @@ export function closePendingToolCalls(messages: readonly Message[], now = Date.n
       }
     } else if (message.role === "toolResult") {
       const resultId = typeof message.toolCallId === "string" ? message.toolCallId : String(message.toolCallId ?? "");
+      if (droppedResults.delete(resultId)) continue;
       if (pending.size > 0 && !pending.has(resultId)) flush();
       pending.delete(resultId);
       closed.push(message);
     } else {
       // tool results must directly follow their assistant tool_calls, before any user/system message.
       flush();
+      droppedResults = new Set();
       closed.push(message);
     }
   }
@@ -176,6 +189,8 @@ export interface BtwStreamOptions {
   question: string;
   signal: AbortSignal;
   onUpdate?: (answer: string) => void;
+  /** Fresh JWT for free-pi providers (after an in-session /login). */
+  apiKey?: string;
   /** Injected in tests; defaults to Date.now. */
   now?: () => number;
 }
@@ -230,6 +245,7 @@ export async function streamBtwAnswer(opts: BtwStreamOptions): Promise<BtwStream
       // Side requests never become ad context for older conversation text.
       headers: { [AD_CONTEXT_HEADER]: AD_CONTEXT_OPT_OUT },
       sessionId: ctx.sessionManager.getSessionId(),
+      ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
     });
   } catch (err) {
     signal.removeEventListener("abort", forwardAbort);
@@ -397,6 +413,10 @@ async function showBtwOverlay(
 export interface BtwCommandIo {
   /** Injected in tests; defaults to streamBtwAnswer. */
   streamAnswer?: typeof streamBtwAnswer;
+  /** Returns a fresh JWT for free-pi providers. */
+  getToken?: () => string | Promise<string>;
+  /** Called after a successful answer (to refresh the allowance). */
+  onAnswered?: () => void | Promise<void>;
 }
 
 export async function handleBtwCommand(
@@ -406,7 +426,29 @@ export async function handleBtwCommand(
   io: BtwCommandIo = {},
 ): Promise<void> {
   const question = args.trim();
-  const streamAnswer = io.streamAnswer ?? streamBtwAnswer;
+  const rawStreamAnswer = io.streamAnswer ?? streamBtwAnswer;
+  const streamAnswer: typeof streamBtwAnswer = async (streamOpts) => {
+    let apiKey: string | undefined;
+    if (
+      io.getToken &&
+      (streamOpts.ctx.model?.provider === "free-pi" || streamOpts.ctx.model?.provider === "free-pi-defense")
+    ) {
+      try {
+        apiKey = await io.getToken();
+      } catch {
+        apiKey = undefined;
+      }
+    }
+    const result = await rawStreamAnswer({ ...streamOpts, ...(apiKey ? { apiKey } : {}) });
+    if (!result.error && !result.aborted) {
+      try {
+        await io.onAnswered?.();
+      } catch {
+        // refreshing the allowance is best-effort
+      }
+    }
+    return result;
+  };
   const custom = (ctx.ui as { custom?: ExtensionCommandContext["ui"]["custom"] } | undefined)?.custom;
   const canOverlay = ctx.mode === "tui" && ctx.hasUI === true && typeof custom === "function";
 

@@ -30,6 +30,7 @@ import {
 } from "./bg-shell";
 import { type FastGrepParams, fastGrepExecute } from "./fast-grep";
 import { type FastFindParams, fffGlob, fffGrep } from "./fff-search";
+import { rtkEnabled } from "./rtk";
 import { fastWriteRenderCall } from "./tool-render-perf";
 
 /** Rename the first present alias to `key`, only when `key` is absent. */
@@ -88,12 +89,18 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
       const bgDescription = backgroundEnabled
         ? `${baseDescription} Set background: true for long-running commands (servers, watchers) to return a job_id immediately instead of waiting.`
         : baseDescription;
+      const rtkGuidelines = rtkEnabled()
+        ? [
+            "Some bash output is filtered/condensed by RTK; prefix a command with RTK_DISABLED=1 to see its raw output. Background commands are never rewritten.",
+          ]
+        : [];
       const bgGuidelines = backgroundEnabled
         ? [
             ...(bash.promptGuidelines ?? []),
+            ...rtkGuidelines,
             `For long-running servers or watchers that do not exit on their own, pass background: true instead of letting the command hang or time out; inspect output with ${BG_OUTPUT_TOOL_NAME} and stop with ${BG_STOP_TOOL_NAME}.`,
           ]
-        : bash.promptGuidelines;
+        : [...(bash.promptGuidelines ?? []), ...rtkGuidelines];
       // pi builds its own bash/read from session settings (agent-session.js
       // _buildRuntime). Settings are not readable while a factory loads
       // (getSettings throws until the runner binds it), so build the real tool

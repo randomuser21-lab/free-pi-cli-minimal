@@ -66,6 +66,30 @@ function sliceUtf8Safe(buf: Buffer, maxLen: number): Buffer {
   return buf.subarray(0, end);
 }
 
+/** Number of bytes at the end of `buf` forming an incomplete UTF-8 sequence. */
+function trailingIncompleteUtf8Bytes(buf: Buffer): number {
+  let i = buf.length - 1;
+  let continuations = 0;
+  while (i >= 0 && continuations < 3 && (buf[i]! & 0xc0) === 0x80) {
+    i--;
+    continuations++;
+  }
+  if (i < 0) return buf.length;
+  const lead = buf[i]!;
+  const expected =
+    lead < 0x80
+      ? 1
+      : lead >= 0xc2 && lead <= 0xdf
+        ? 2
+        : lead >= 0xe0 && lead <= 0xef
+          ? 3
+          : lead >= 0xf0 && lead <= 0xf4
+            ? 4
+            : 1;
+  const have = buf.length - i;
+  return expected > have ? have : 0;
+}
+
 /**
  * Fixed-capacity byte ring buffer for background command output.
  * Retains the most recent `maxBytes` of UTF-8 output while tracking monotonic byte offsets.
@@ -158,7 +182,11 @@ export class OutputRingBuffer {
     }
   }
 
-  readFrom(offset = 0, maxReturnBytes: number = DEFAULT_BG_MAX_OUTPUT_RETURN_BYTES): RingReadResult {
+  readFrom(
+    offset = 0,
+    maxReturnBytes: number = DEFAULT_BG_MAX_OUTPUT_RETURN_BYTES,
+    keepTrailingPartial = false,
+  ): RingReadResult {
     const requested = Math.max(0, Math.floor(offset));
     const availableFrom = this.droppedBytes;
     const startOffset = Math.max(requested, availableFrom);
@@ -181,7 +209,11 @@ export class OutputRingBuffer {
     const relStart = startOffset - availableFrom;
     const cleanStart = trimLeadingUtf8Continuations(combined.subarray(relStart));
     const actualStartOffset = startOffset + (combined.length - relStart - cleanStart.length);
-    const slice = sliceUtf8Safe(cleanStart, maxReturnBytes);
+    let slice = sliceUtf8Safe(cleanStart, maxReturnBytes);
+    if (keepTrailingPartial) {
+      const incomplete = trailingIncompleteUtf8Bytes(slice);
+      if (incomplete > 0) slice = slice.subarray(0, slice.length - incomplete);
+    }
     const nextOffset = actualStartOffset + slice.length;
 
     return {
@@ -252,6 +284,7 @@ export type BgJobSnapshot = {
   totalBytes: number;
   bufferedBytes: number;
   droppedBytes: number;
+  shellExited?: boolean;
   error?: string;
 };
 
@@ -301,6 +334,8 @@ interface InternalJob {
   timeoutTimer?: ReturnType<typeof setTimeout>;
   exitPromise: Promise<void>;
   resolveExit: () => void;
+  shellExited: boolean;
+  settle: (code: number | null, sig: NodeJS.Signals | null, errMsg?: string) => void;
 }
 
 function toSnapshot(job: InternalJob): BgJobSnapshot {
@@ -317,6 +352,7 @@ function toSnapshot(job: InternalJob): BgJobSnapshot {
     totalBytes: job.buffer.totalBytes,
     bufferedBytes: job.buffer.bufferedBytes,
     droppedBytes: job.buffer.droppedBytes,
+    ...(job.shellExited ? { shellExited: true } : {}),
     ...(job.error ? { error: job.error } : {}),
   };
 }
@@ -335,8 +371,14 @@ export function formatDuration(ms: number): string {
   return `${m}m ${s}s`;
 }
 
-export function formatJobStatus(job: Pick<BgJobSnapshot, "status" | "exitCode" | "signal">): string {
-  if (job.status === "running") return "running";
+export function formatJobStatus(job: Pick<BgJobSnapshot, "status" | "exitCode" | "signal" | "shellExited">): string {
+  if (job.status === "running") {
+    if (job.shellExited) {
+      const detail = job.exitCode !== null ? `code ${job.exitCode}` : job.signal ? String(job.signal) : "unknown";
+      return `running (shell exited ${detail}; descendants still active)`;
+    }
+    return "running";
+  }
   if (job.status === "stopped") return job.signal ? `stopped (${job.signal})` : "stopped";
   if (job.exitCode !== null) return `exited (code ${job.exitCode})`;
   if (job.signal) return `exited (${job.signal})`;
@@ -503,6 +545,8 @@ export class BgShellManager {
       settled: false,
       exitPromise,
       resolveExit,
+      shellExited: false,
+      settle: () => {},
     };
 
     const settle = (code: number | null, sig: NodeJS.Signals | null, errMsg?: string) => {
@@ -523,6 +567,16 @@ export class BgShellManager {
       this.notifyChange();
       job.resolveExit();
     };
+    job.settle = settle;
+
+    child.on("exit", (code, sig) => {
+      if (job.settled) return;
+      // The shell leader can exit while a detached descendant still holds stdout/stderr open.
+      job.shellExited = true;
+      job.exitCode = code;
+      job.signal = sig;
+      this.notifyChange();
+    });
 
     child.stdout?.on("data", (chunk: Buffer | string) => job.buffer.append(chunk));
     child.stderr?.on("data", (chunk: Buffer | string) => job.buffer.append(chunk));
@@ -596,7 +650,7 @@ export class BgShellManager {
 
     const incremental = opts.offset === undefined;
     const startFrom = incremental ? job.lastReadOffset : opts.offset!;
-    const read = job.buffer.readFrom(startFrom, maxBytes);
+    const read = job.buffer.readFrom(startFrom, maxBytes, job.status === "running");
     if (incremental) job.lastReadOffset = read.nextOffset;
     return { found: true, job: toSnapshot(job), mode: "range", read };
   }
@@ -619,15 +673,24 @@ export class BgShellManager {
           t.unref?.();
         }),
       ]);
-      if (!exited && !job.settled) {
+      if (!exited) {
         killProcessGroup(pid, "SIGKILL");
-        await Promise.race([
-          job.exitPromise,
-          new Promise<void>((r) => {
-            const t = setTimeout(r, 2000);
+        const exitedAfterKill = await Promise.race([
+          job.exitPromise.then(() => true),
+          new Promise<boolean>((r) => {
+            const t = setTimeout(() => r(false), 2000);
             t.unref?.();
           }),
         ]);
+        if (!exitedAfterKill) {
+          // A descendant in its own process group can keep stdout/stderr open after the leader dies.
+          job.child.stdout?.destroy();
+          job.child.stderr?.destroy();
+          job.settle(null, "SIGKILL");
+        }
+      } else {
+        // Even if the leader exited, a surviving descendant in the process group may still run.
+        killProcessGroup(pid, "SIGKILL");
       }
     }
     return { found: true, alreadyStopped: false, job: toSnapshot(job) };

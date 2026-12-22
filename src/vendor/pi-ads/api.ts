@@ -366,13 +366,16 @@ export async function postImpression(deps: AdsDeps, adId: string, clickToken: st
 }
 
 /** GET /me. Any failure resolves to undefined so the meter widget clears instead of showing stale data. */
-export async function fetchMe(deps: AdsDeps): Promise<MeResponse | undefined> {
+export async function fetchMe(
+  deps: AdsDeps,
+  hooks?: { onMe?: (me: MeResponse) => void },
+): Promise<MeResponse | undefined> {
   try {
     const res = await authedFetch(deps, "/me");
     if (!res.ok) return undefined;
     const me = (await res.json()) as MeResponse;
     try {
-      deps.onMe?.(me);
+      (hooks?.onMe ?? deps.onMe)?.(me);
     } catch {
       // cache update must never break the meter
     }

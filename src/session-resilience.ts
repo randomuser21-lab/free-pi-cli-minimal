@@ -10,6 +10,7 @@
 //    context handlers are registered, and catch clone/memory errors
 //    gracefully when handlers are present so the session stays resumable.
 
+import { createHash } from "node:crypto";
 import {
   appendFileSync,
   closeSync,
@@ -19,6 +20,7 @@ import {
   readFileSync,
   readSync,
   renameSync,
+  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -227,6 +229,10 @@ function lineOffsetsOfFile(file: string): Array<{ offset: number; length: number
   }
 }
 
+function sidecarRecordChecksum(previous: string, payload: string): string {
+  return createHash("sha256").update(`${previous}\n${payload}`).digest("hex");
+}
+
 function sidecarStub(entry: unknown): { json: string; flags: number } {
   const record = entry as {
     type?: unknown;
@@ -258,10 +264,13 @@ function writeSidecarFromEntries(file: string, entries: unknown[]): void {
     const offsets = lineOffsetsOfFile(resolved);
     if (!offsets || offsets.length !== entries.length) return;
     const lines = [SIDECAR_MAGIC];
+    let checksum = "0";
     for (let i = 0; i < entries.length; i++) {
       const { json, flags } = sidecarStub(entries[i]);
       if (json.includes("\n")) return;
-      lines.push(`${offsets[i]!.offset}\t${offsets[i]!.length}\t${flags}\t${json}`);
+      const payload = `${offsets[i]!.offset}\t${offsets[i]!.length}\t${flags}\t${json}`;
+      checksum = sidecarRecordChecksum(checksum, payload);
+      lines.push(`${payload}\t${checksum}`);
     }
     const target = sidecarPathFor(resolved);
     const tmp = `${target}.tmp.${process.pid}`;
@@ -278,6 +287,7 @@ function attachSidecarLazyField(
   fd: number,
   offset: number,
   length: number,
+  expectedId?: string,
 ): void {
   let loaded = false;
   let value: unknown;
@@ -289,7 +299,8 @@ function attachSidecarLazyField(
         try {
           const buffer = Buffer.allocUnsafe(length);
           if (readSync(fd, buffer, 0, length, offset) === length) {
-            const parsed = JSON.parse(buffer.toString("utf8")) as { message?: Record<string, unknown> };
+            const parsed = JSON.parse(buffer.toString("utf8")) as { id?: unknown; message?: Record<string, unknown> };
+            if (expectedId !== undefined && parsed?.id !== undefined && parsed.id !== expectedId) return;
             value = parsed?.message?.[key];
             loaded = true;
           }
@@ -312,26 +323,38 @@ function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
   try {
     const file = resolve(sessionFile);
     const idxFile = sidecarPathFor(file);
-    if (!existsSync(file) || !existsSync(idxFile)) return undefined;
+    if (!existsSync(file)) {
+      // An orphaned sidecar would retain summaries/messages after the session was deleted.
+      if (existsSync(idxFile)) rmSync(idxFile, { force: true });
+      return undefined;
+    }
+    if (!existsSync(idxFile)) return undefined;
     const stat = statSync(file);
     if (!stat.isFile() || stat.size === 0) return undefined;
     const raw = readFileSync(idxFile, "utf8");
     const lines = raw.split("\n");
     if (lines[0] !== SIDECAR_MAGIC) return undefined;
     const records: Array<{ offset: number; length: number; flags: number; json: string }> = [];
+    let previousChecksum = "0";
     for (let i = 1; i < lines.length; i++) {
       const line = lines[i]!;
       if (!line) continue;
       const tab1 = line.indexOf("\t");
       const tab2 = line.indexOf("\t", tab1 + 1);
       const tab3 = line.indexOf("\t", tab2 + 1);
-      if (tab1 <= 0 || tab2 <= tab1 || tab3 <= tab2) return undefined;
+      const tab4 = line.indexOf("\t", tab3 + 1);
+      if (tab1 <= 0 || tab2 <= tab1 || tab3 <= tab2 || tab4 <= tab3) return undefined;
       const offset = Number(line.slice(0, tab1));
       const length = Number(line.slice(tab1 + 1, tab2));
       const flags = Number(line.slice(tab2 + 1, tab3));
       if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0) return undefined;
       if (!Number.isFinite(flags)) return undefined;
-      records.push({ offset, length, flags, json: line.slice(tab3 + 1) });
+      const payload = line.slice(0, tab4);
+      const checksum = line.slice(tab4 + 1);
+      const expected = sidecarRecordChecksum(previousChecksum, payload);
+      if (checksum !== expected) return undefined;
+      previousChecksum = checksum;
+      records.push({ offset, length, flags, json: line.slice(tab3 + 1, tab4) });
     }
     if (records.length === 0) return undefined;
     const last = records[records.length - 1]!;
@@ -390,8 +413,9 @@ function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
         typeof entry.message === "object"
       ) {
         const message = entry.message as Record<string, unknown>;
-        if (record.flags & 1) attachSidecarLazyField(message, "content", fd, record.offset, record.length);
-        if (record.flags & 2) attachSidecarLazyField(message, "details", fd, record.offset, record.length);
+        const expectedId = typeof entry.id === "string" ? entry.id : undefined;
+        if (record.flags & 1) attachSidecarLazyField(message, "content", fd, record.offset, record.length, expectedId);
+        if (record.flags & 2) attachSidecarLazyField(message, "details", fd, record.offset, record.length, expectedId);
         LAZY_ENTRIES.add(entry);
       }
       if (typeof entry.id === "string") offsets.set(entry.id, { offset: record.offset, length: record.length });
@@ -442,7 +466,7 @@ function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
   }
 }
 
-function readSidecarLastEnd(idxFile: string): number | undefined {
+function readSidecarLastInfo(idxFile: string): { end: number; checksum: string } | undefined {
   let fd: number | undefined;
   try {
     fd = openSync(idxFile, "r");
@@ -461,11 +485,13 @@ function readSidecarLastEnd(idxFile: string): number | undefined {
     const lastLine = lastNl === -1 ? trimmed : trimmed.slice(lastNl + 1);
     const tab1 = lastLine.indexOf("\t");
     const tab2 = lastLine.indexOf("\t", tab1 + 1);
-    if (tab1 <= 0 || tab2 <= tab1) return undefined;
+    const tab3 = lastLine.indexOf("\t", tab2 + 1);
+    const tab4 = lastLine.indexOf("\t", tab3 + 1);
+    if (tab1 <= 0 || tab2 <= tab1 || tab3 <= tab2 || tab4 <= tab3) return undefined;
     const offset = Number(lastLine.slice(0, tab1));
     const length = Number(lastLine.slice(tab1 + 1, tab2));
     if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length)) return undefined;
-    return offset + length + 1;
+    return { end: offset + length + 1, checksum: lastLine.slice(tab4 + 1) };
   } catch {
     return undefined;
   } finally {
@@ -480,7 +506,8 @@ function appendSidecarEntry(file: string, entry: unknown, startOffset: number, e
     if (hasCompactionEntry(entries)) writeSidecarFromEntries(file, entries);
     return;
   }
-  if (readSidecarLastEnd(idxFile) !== startOffset) {
+  const tailInfo = readSidecarLastInfo(idxFile);
+  if (!tailInfo || tailInfo.end !== startOffset) {
     removeSidecar(file);
     return;
   }
@@ -493,7 +520,9 @@ function appendSidecarEntry(file: string, entry: unknown, startOffset: number, e
       return;
     }
     const length = Buffer.byteLength(serialized);
-    appendFileSync(idxFile, `${startOffset}\t${length}\t${flags}\t${json}\n`);
+    const payload = `${startOffset}\t${length}\t${flags}\t${json}`;
+    const checksum = sidecarRecordChecksum(tailInfo.checksum, payload);
+    appendFileSync(idxFile, `${payload}\t${checksum}\n`);
   } catch {
     removeSidecar(file);
   }
@@ -598,6 +627,7 @@ export function patchSessionManagerPrototype(
       origRewrite.call(this);
       removeSidecar(this.sessionFile);
       appendedOffsets.delete(this);
+      closeLazyFileState(this);
       if (Array.isArray(this.fileEntries)) {
         appendedOffsets.set(this, offsetsMapFromFile(this.sessionFile, this.fileEntries));
         writeSidecarFromEntries(this.sessionFile, this.fileEntries);
@@ -659,6 +689,7 @@ export function patchSessionManagerPrototype(
       if (!existsSync(file)) {
         // Transcript file or directory was removed mid-session: recreate directory and full header+history cleanly.
         appendedOffsets.set(this, writeEntriesAtomicallyTo(file, entries));
+        closeLazyFileState(this);
         syncSidecarFromEntries(file, entries);
         return;
       }
@@ -682,6 +713,7 @@ export function patchSessionManagerPrototype(
       if (code === "ENOENT" || canOverwriteEmpty) {
         try {
           appendedOffsets.set(this, writeEntriesAtomicallyTo(file, entries));
+          closeLazyFileState(this);
           this.flushed = true;
           syncSidecarFromEntries(file, entries);
           return;
@@ -906,9 +938,22 @@ function scanSessionFileOffsets(filePath: string): Map<string, { offset: number;
 interface LazyFileState {
   file: string;
   fd: number;
+  dev: number;
+  ino: number;
   offsets: Map<string, { offset: number; length: number }>;
 }
 const lazyFileStates = new WeakMap<object, LazyFileState>();
+
+function closeLazyFileState(sm: object): void {
+  const state = lazyFileStates.get(sm);
+  if (!state) return;
+  lazyFileStates.delete(sm);
+  try {
+    closeSync(state.fd);
+  } catch {
+    // already closed
+  }
+}
 
 type LazyEntry = {
   type?: string;
@@ -996,11 +1041,33 @@ function releaseCompactedHistory(sm: {
     LAZY_LOAD_STATE
   ];
   let state = lazyFileStates.get(sm);
-  if (!state || state.file !== file) {
+  if (state && state.file === file) {
+    let current: { dev: number; ino: number } | undefined;
+    try {
+      current = statSync(file);
+    } catch {
+      current = undefined;
+    }
+    if (!current || current.dev !== state.dev || current.ino !== state.ino) {
+      closeLazyFileState(sm);
+      state = undefined;
+    }
+  } else if (state) {
+    closeLazyFileState(sm);
+    state = undefined;
+  }
+  if (!state) {
     let fd: number;
     try {
       fd = openSync(file, "r");
     } catch {
+      return;
+    }
+    let info: { dev: number; ino: number };
+    try {
+      info = statSync(file);
+    } catch {
+      closeSync(fd);
       return;
     }
     const offsets = new Map<string, EntryOffset>();
@@ -1011,7 +1078,7 @@ function releaseCompactedHistory(sm: {
     if (appended) {
       for (const [id, pos] of appended) offsets.set(id, pos);
     }
-    state = { file, fd, offsets };
+    state = { file, fd, dev: info.dev, ino: info.ino, offsets };
     lazyFileStates.set(sm, state);
   }
   const missing = oldEntries.some((entry) => !state!.offsets.has(entry.id!));
@@ -1027,7 +1094,9 @@ function releaseCompactedHistory(sm: {
       try {
         const buffer = Buffer.allocUnsafe(pos.length);
         if (readSync(state!.fd, buffer, 0, pos.length, pos.offset) !== pos.length) return undefined;
-        return JSON.parse(buffer.toString("utf8")) as { message?: Record<string, unknown> };
+        const parsed = JSON.parse(buffer.toString("utf8")) as { id?: unknown; message?: Record<string, unknown> };
+        if (parsed.id !== undefined && parsed.id !== entry.id) return undefined;
+        return parsed;
       } catch {
         return undefined;
       }

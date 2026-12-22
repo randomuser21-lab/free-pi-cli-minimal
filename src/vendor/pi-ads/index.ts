@@ -109,10 +109,40 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
       let stopped = false;
       let meterGeneration = 0;
       let meterTail: Promise<void> = Promise.resolve();
+      let meRequestSeq = 0;
+      let lastAppliedMeSeq = 0;
+      // Only the newest response for the same account updates the shared allowance cache: two
+      // overlapping /me calls can arrive out of order, and a guest response must not overwrite a login.
+      const applyMe = (me: MeResponse, seq: number, tokenAtStart: string | undefined) => {
+        const apply = (currentToken: string | undefined) => {
+          if (stopped || seq <= lastAppliedMeSeq || currentToken !== tokenAtStart) return;
+          lastAppliedMeSeq = seq;
+          try {
+            opts.onMe?.(me);
+          } catch {
+            // cache update must never break the meter
+          }
+        };
+        let current: string | Promise<string> | undefined;
+        try {
+          current = deps.getToken();
+        } catch {
+          current = undefined;
+        }
+        if (typeof current === "string" || current === undefined) apply(current);
+        else
+          void Promise.resolve(current)
+            .catch(() => undefined)
+            .then((token) => apply(token));
+      };
       const refreshMeter = (ctx: ExtensionContext, generation = meterGeneration): Promise<void> => {
         if (stopped || generation !== meterGeneration) return Promise.resolve();
         // Start the request now, but never hold the turn; render in request order when it lands.
-        const fetched = fetchMe(deps);
+        const seq = ++meRequestSeq;
+        const tokenAtStart = Promise.resolve()
+          .then(() => deps.getToken())
+          .catch(() => undefined);
+        const fetched = tokenAtStart.then((token) => fetchMe(deps, { onMe: (me) => applyMe(me, seq, token) }));
         const run = meterTail
           .then(async () => {
             const me = await fetched;
@@ -130,6 +160,7 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
       let launchTurnUnused = false;
       let launchToken: string | undefined;
       let launchAt = 0;
+      let launchAdPromise: Promise<void> | undefined;
       // The current run (from a user message until pi settles: queued follow-ups and retries included) started on the user's own key.
       // `escalated`: it has since used something free-pi serves, so it shows an ad.
       let byoRun: { escalated: boolean } | undefined;
@@ -201,13 +232,14 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
           void refreshMeter(ctx, generation);
         }
         // Not awaited: launch network (Gravity can take seconds) must not delay the TUI or MCP setup.
-        void renderBanner(ctx, "launch").catch(() => {});
+        launchAdPromise = renderBanner(ctx, "launch").catch(() => {});
       });
 
       // A run started by a user message (not a tool-result continuation, which is the same run).
       // The launch ad covers the first message only while it is still that account's and still fresh (a /login after the guest
       // start, or a long wait before the first prompt, means the first message needs its own request).
       const LAUNCH_AD_MAX_AGE_MS = 60 * 60_000;
+      const LAUNCH_AD_WAIT_MS = 1_500;
       const settleRun = () => {
         byoRun = undefined;
         setByoRun(false);
@@ -236,8 +268,31 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
         }
         if (launchTurnUnused) {
           launchTurnUnused = false;
-          const token = await Promise.resolve(deps.getToken()).catch(() => undefined);
-          if (token === launchToken && Date.now() - launchAt < LAUNCH_AD_MAX_AGE_MS) return;
+          const pending = launchAdPromise;
+          launchAdPromise = undefined;
+          let settled = pending === undefined;
+          if (pending) {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([
+              pending.then(() => {
+                settled = true;
+              }),
+              new Promise<void>((resolve) => {
+                timer = setTimeout(resolve, LAUNCH_AD_WAIT_MS);
+                timer.unref?.();
+              }),
+            ]);
+            if (timer) clearTimeout(timer);
+          }
+          if (settled) {
+            const token = await Promise.resolve(deps.getToken()).catch(() => undefined);
+            if (token === launchToken && Date.now() - launchAt < LAUNCH_AD_MAX_AGE_MS) return;
+          } else {
+            // The slow launch ad's response is now stale: invalidate its turn so its token is never
+            // attached to a later request, and let the first message proceed without waiting longer.
+            startTurn();
+            return;
+          }
         }
         startTurn();
         // Not awaited: a slow /ads/next (Gravity can take seconds) must not hold up the model call.

@@ -13,6 +13,7 @@ interface SdkBaseline {
 
 interface PatchState {
   revision: number;
+  scriptHash: string;
   sdkVersions: Record<string, string>;
   files: Record<string, string>;
 }
@@ -22,9 +23,12 @@ export interface PatchSdkOptions {
   skipBaselineVerification?: boolean;
 }
 
-export const PATCH_REVISION = 14;
+export const PATCH_REVISION = 16;
 export const PATCH_STATE_FILE = ".free-pi-patch-state.json";
 export const PATCHED_PROVIDER_HELPER = "@earendil-works/pi-ai/dist/providers/free-pi-models.js";
+export const EXTRA_PATCHED_FILES = [
+  "@earendil-works/pi-coding-agent/dist/modes/interactive/components/session-selector.js",
+] as const;
 
 const baseline = JSON.parse(
   readFileSync(fileURLToPath(new URL("./sdk-baseline.json", import.meta.url)), "utf8"),
@@ -106,7 +110,7 @@ function verifyPristineSdk(modules: string): void {
 }
 
 function patchedFilePaths(): string[] {
-  return [...Object.keys(baseline.pristineFiles), PATCHED_PROVIDER_HELPER].sort();
+  return [...Object.keys(baseline.pristineFiles), PATCHED_PROVIDER_HELPER, ...EXTRA_PATCHED_FILES].sort();
 }
 
 function collectPatchedHashes(modules: string): Record<string, string> {
@@ -140,6 +144,9 @@ function verifyPatchedState(modules: string, versions: Record<string, string>): 
       `stale free-pi SDK patch state (revision ${state.revision}, current ${PATCH_REVISION}); ${REINSTALL_HINT}`,
     );
   }
+  if (state.scriptHash !== scriptHash()) {
+    throw new Error(`stale free-pi SDK patch state (patch-sdk.ts changed); ${REINSTALL_HINT}`);
+  }
   for (const [name, version] of Object.entries(versions)) {
     if (state.sdkVersions?.[name] !== version) {
       throw new Error(
@@ -165,10 +172,15 @@ function verifyPatchedState(modules: string, versions: Record<string, string>): 
   return true;
 }
 
+function scriptHash(): string {
+  return sha256(readFileSync(fileURLToPath(new URL("./patch-sdk.ts", import.meta.url))));
+}
+
 function writePatchState(modules: string, versions: Record<string, string>): void {
   const statePath = join(modules, PATCH_STATE_FILE);
   const state: PatchState = {
     revision: PATCH_REVISION,
+    scriptHash: scriptHash(),
     sdkVersions: versions,
     files: collectPatchedHashes(modules),
   };
@@ -427,7 +439,7 @@ export function patchSdk(srcDir: string, options: PatchSdkOptions = {}): void {
     if (!completionsAfter.includes(catchCleanup)) throw new Error("openai-completions catch cleanup target not found");
     completionsAfter = completionsAfter.replace(
       catchCleanup,
-      `${catchCleanup}\n                delete block.parsedAt;\n                delete block.parsedLen;`,
+      `                // freePiCatchFinalParse: parse the final partial arguments before an aborted/error stream drops them.\n                if (block.type === "toolCall" && block.partialArgs) {\n                    try {\n                        block.arguments = parseStreamingJson(block.partialArgs);\n                    }\n                    catch {\n                    }\n                }\n${catchCleanup}\n                delete block.parsedAt;\n                delete block.parsedLen;`,
     );
     writeIfChanged(openAiCompletionsPath, completionsBefore, completionsAfter);
   }
@@ -470,6 +482,44 @@ export function patchSdk(srcDir: string, options: PatchSdkOptions = {}): void {
         "    }",
         "",
         accNeedle,
+      ].join("\n"),
+    );
+    writeIfChanged(outputAccPath, outputAccBefore, outputAccAfter);
+  }
+  if (!outputAccAfter.includes("freePiTempFileError")) {
+    const ensureNeedle = ["        this.tempFilePath = path;", "        this.tempFileStream = stream;"].join("\n");
+    if (!outputAccAfter.includes(ensureNeedle))
+      throw new Error("output-accumulator.js ensureTempFile target not found");
+    outputAccAfter = outputAccAfter.replace(
+      ensureNeedle,
+      [
+        "        this.tempFilePath = path;",
+        "        this.tempFileStream = stream;",
+        "        // freePiTempFileError: remember stream failures so closeTempFile never waits on a dead stream.",
+        '        stream.on("error", (error) => {',
+        "            this.tempFileError = error;",
+        "        });",
+      ].join("\n"),
+    );
+    const closeNeedle = [
+      "        const stream = this.tempFileStream;",
+      "        this.tempFileStream = undefined;",
+      "        await new Promise((resolve, reject) => {",
+    ].join("\n");
+    if (!outputAccAfter.includes(closeNeedle)) throw new Error("output-accumulator.js closeTempFile target not found");
+    outputAccAfter = outputAccAfter.replace(
+      closeNeedle,
+      [
+        "        const stream = this.tempFileStream;",
+        "        this.tempFileStream = undefined;",
+        "        // freePiTempFileError: reject instead of hanging when the temp-file stream already failed or closed.",
+        "        if (this.tempFileError || stream.errored) {",
+        "            stream.destroy();",
+        "            throw this.tempFileError ?? stream.errored;",
+        "        }",
+        "        if (stream.destroyed)",
+        '            throw new Error("Output temp file stream closed before writing finished");',
+        "        await new Promise((resolve, reject) => {",
       ].join("\n"),
     );
     writeIfChanged(outputAccPath, outputAccBefore, outputAccAfter);
@@ -703,7 +753,39 @@ export function patchSdk(srcDir: string, options: PatchSdkOptions = {}): void {
   patchRuntimeAssetPaths(piDist);
   patchLazySessionLoading(piDist);
   patchTruncateDefaults(piDist);
+  patchSessionSelectorDeletion(piDist);
   if (!options.skipBaselineVerification) writePatchState(modules, sdkVersions);
+}
+
+function patchSessionSelectorDeletion(piDist: string): void {
+  const selectorPath = requireFile(
+    join(piDist, "modes", "interactive", "components", "session-selector.js"),
+    "session-selector.js",
+  );
+  const before = read(selectorPath);
+  if (before.includes("freePiDeleteSidecar")) return;
+  const importNeedle = 'import { existsSync } from "node:fs";';
+  const functionNeedle = "async function deleteSessionFile(sessionPath) {";
+  if (!before.includes(importNeedle)) throw new Error("session-selector.js fs import target not found");
+  if (!before.includes(functionNeedle)) throw new Error("session-selector.js deleteSessionFile target not found");
+  let after = before.replace(
+    importNeedle,
+    'import { existsSync, rmSync } from "node:fs";\n// freePiDeleteSidecar: deleting a session must delete its .jsonl.idx sidecar too.',
+  );
+  after = after.replace(
+    functionNeedle,
+    `${functionNeedle}\n    const removeSidecar = () => {\n        try {\n            rmSync(\`\${sessionPath}.idx\`, { force: true });\n        }\n        catch {\n        }\n    };`,
+  );
+  after = after.replace(
+    '    if (trashResult.status === 0 || !existsSync(sessionPath)) {\n        return { ok: true, method: "trash" };',
+    '    if (trashResult.status === 0 || !existsSync(sessionPath)) {\n        removeSidecar();\n        return { ok: true, method: "trash" };',
+  );
+  after = after.replace(
+    '        await unlink(sessionPath);\n        return { ok: true, method: "unlink" };',
+    '        await unlink(sessionPath);\n        removeSidecar();\n        return { ok: true, method: "unlink" };',
+  );
+  if (!after.includes("removeSidecar();")) throw new Error("session-selector.js sidecar deletion patch failed");
+  writeIfChanged(selectorPath, before, after);
 }
 
 function patchLazySessionLoading(piDist: string): void {
@@ -1401,11 +1483,13 @@ export function patchEditDiffFast(piDist: string): void {
     [
       "function countOccurrences(content, oldText) {",
       "    // freePiFastEditDiff: indexOf loop avoids allocating a huge split() array.",
+      "    if (oldText.length === 0)",
+      "        return Math.max(0, content.length - 1);",
       "    let count = 0;",
       "    let at = 0;",
       "    while ((at = content.indexOf(oldText, at)) !== -1) {",
       "        count++;",
-      "        at += Math.max(1, oldText.length);",
+      "        at += oldText.length;",
       "    }",
       "    return count;",
       "}",
@@ -1455,6 +1539,8 @@ export function patchEditDiffFast(piDist: string): void {
     "        }",
     "        let occurrences;",
     "        if (usedFuzzyMatch) {",
+    "            if (fuzzyOldTexts[i].length === 0)",
+    "                throw getNotFoundError(path, i, normalizedEdits.length);",
     "            occurrences = countOccurrences(fuzzyNormalizedContent, fuzzyOldTexts[i]);",
     "        } else {",
     "            occurrences = 1;",
@@ -1566,9 +1652,11 @@ export function patchEditDiffFast(piDist: string): void {
     "}",
     "function freePiLastLines(text, limit) {",
     "    const out = [];",
+    "    if (text.length === 0)",
+    "        return out;",
     '    let end = text.endsWith("\\n") ? text.length - 1 : text.length;',
-    "    while (out.length < limit && end > 0) {",
-    '        const start = text.lastIndexOf("\\n", end - 1);',
+    "    while (out.length < limit && end >= 0) {",
+    '        const start = end === 0 ? -1 : text.lastIndexOf("\\n", end - 1);',
     "        out.push(text.slice(start + 1, end));",
     "        if (start === -1)",
     "            break;",
@@ -2147,6 +2235,14 @@ function patchLazyProviderCatalogs(modules: string): void {
       throw new Error(`${name}: unconverted model catalog expression`);
     }
     if (!after.includes("freePiLazyModels")) throw new Error(`${name}: model catalog lazy rewrite failed`);
+    if (name === "radius.js") {
+      const radiusGetModels = "getModels: () => dynamicModels ?? baselineModels,";
+      if (!after.includes(radiusGetModels)) throw new Error("radius.js getModels target not found");
+      after = after.replace(
+        radiusGetModels,
+        "getModels: () => dynamicModels ?? baselineModels?.freePiResolve?.() ?? baselineModels,",
+      );
+    }
     after = `import { freePiLazyModels } from "./free-pi-models.js";\n${after}`;
     writeIfChanged(filePath, before, after);
   }

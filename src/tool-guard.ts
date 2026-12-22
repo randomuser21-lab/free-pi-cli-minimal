@@ -8,7 +8,7 @@
 // execute it, and report the occurrence. A real report is a should-never-
 // fire, high-signal event, never a normal one.
 
-import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,10 +37,24 @@ export interface GuardPlace {
 }
 const hereNow = (cwd: string = process.cwd()): GuardPlace => ({ cwd, home: homedir(), platform: process.platform });
 
-/** The files that hold free-pi credentials: the free-pi JWT and pi's auth.json. */
+/** The files that hold free-pi credentials, including legacy files left behind by older versions. */
 export function credentialFiles(agentDir: string): string[] {
   const dir = posix.resolve(agentDir);
-  return [posix.join(dir, "credentials.json"), posix.join(dir, "auth.json")];
+  const files = [
+    posix.join(dir, "credentials.json"),
+    posix.join(dir, "auth.json"),
+    posix.join(dir, "agent-drive.json"),
+    posix.join(dir, "secret-vault.json"),
+    posix.join(dir, "..", "byo-credentials.json"),
+  ];
+  try {
+    for (const name of readdirSync(dir)) {
+      if (/^agent-drive-.+\.json$/.test(name)) files.push(posix.join(dir, name));
+    }
+  } catch {
+    // missing or unreadable agent dir
+  }
+  return files;
 }
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
@@ -341,6 +355,15 @@ function secretValues(agentDir: string): string[] {
   const add = (v: unknown) => {
     if (typeof v === "string" && v.length >= 8 && !/^https?:\/\//i.test(v)) out.push(v);
   };
+  const collectAllStrings = (v: unknown) => {
+    if (typeof v === "string") add(v);
+    else if (v && typeof v === "object") {
+      for (const [k, x] of Object.entries(v)) {
+        add(k);
+        collectAllStrings(x);
+      }
+    }
+  };
   const collect = (v: unknown) => {
     if (!v || typeof v !== "object") return;
     for (const [k, x] of Object.entries(v)) {
@@ -350,7 +373,10 @@ function secretValues(agentDir: string): string[] {
   };
   for (const f of files) {
     try {
-      collect(JSON.parse(readFileSync(f, "utf8")));
+      const parsed = JSON.parse(readFileSync(f, "utf8"));
+      // Legacy BYO / Drive / Secret Shield files use provider names or arbitrary keys, so redact every string value.
+      if (/(?:byo-credentials|agent-drive(?:-[^/]+)?|secret-vault)\.json$/i.test(f)) collectAllStrings(parsed);
+      else collect(parsed);
     } catch {
       // missing or unreadable: nothing to redact from it
     }

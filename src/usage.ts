@@ -38,6 +38,14 @@ export interface UsageStats {
   premium_expires_at?: string;
   regular_wallet_credits?: number;
   premium_get_line?: string;
+  subscription?: {
+    plan_id?: string;
+    plan_name?: string;
+    source?: string;
+    period_end?: string;
+    cancel_at_period_end?: boolean;
+    ad_free?: boolean;
+  } | null;
   prompt_tokens_today?: number;
   completion_tokens_today?: number;
   lifetime?: { prompt_tokens?: number; completion_tokens?: number };
@@ -78,6 +86,18 @@ function formatAccountLine(stats: UsageStats): string | undefined {
   return undefined;
 }
 
+function formatSubscriptionLine(sub: NonNullable<UsageStats["subscription"]>): string {
+  const raw = sub.period_end ?? "";
+  const endDate = new Date(raw);
+  const dateLabel = Number.isNaN(endDate.getTime())
+    ? raw
+    : endDate.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  const verb = sub.source === "stripe_sub" && !sub.cancel_at_period_end ? "renews" : "ends";
+  const adFree = sub.ad_free ?? (sub.plan_id === "pro" || sub.plan_id === "max");
+  const details = adFree ? `ad-free, ${verb} ${dateLabel}` : `${verb} ${dateLabel}`;
+  return `plan: ${sub.plan_name ?? sub.plan_id ?? "subscription"} (${details})`;
+}
+
 function formatDailyLine(stats: UsageStats): string | undefined {
   const remaining = stats.remaining_credits_today;
   const allowance = stats.allowance_credits;
@@ -114,6 +134,7 @@ export function formatUsage(stats: UsageStats): string {
   const account = formatAccountLine(stats);
   if (account) lines.push(account);
   if (typeof stats.tier === "string" && stats.tier) lines.push(`tier: ${stats.tier}`);
+  if (stats.subscription) lines.push(formatSubscriptionLine(stats.subscription));
 
   const daily = formatDailyLine(stats);
   if (daily) lines.push(daily);

@@ -71,6 +71,7 @@ import { createGuestNotesExtension } from "./guest-handoff";
 import { createHeaderExtension, FREE_LABEL, freeModelBase } from "./header";
 import { createLoopGuardExtension } from "./loop-guard";
 import { ensureManagedToolsBinaries } from "./managed-tools";
+import { brandMcpSignIn } from "./mcp-command";
 import { seedModelHealthCache } from "./model-health-cache";
 import { installModelPicker, orderPicker, setPickerEntries } from "./model-picker";
 import { createFreePiModelRuntime } from "./model-runtime";
@@ -102,7 +103,7 @@ import {
   suppressCardOnAllowanceMismatch,
 } from "./refill-card";
 import { patchResumeLine } from "./resume-line";
-import { installRetryErrorCollapse, installRetryFailedLine } from "./retry-failed-line";
+import { installPiWording, installRetryErrorCollapse, installRetryFailedLine } from "./retry-failed-line";
 import { createRtkRewriteExtension } from "./rtk";
 import { installSafeUrlOpen } from "./safe-url-open";
 import { createSavedCreditsGuard, fetchSavedCreditBalances, type SavedCreditsGuard } from "./saved-credits";
@@ -653,6 +654,10 @@ export function buildRuntimeOptions(
     deferSkillBigTurn: true,
     freeModels: () => freeCatalogModels(opts).filter((m) => !m.unavailable),
     savedCredits: opts.savedCredits,
+    spendMode: {
+      read: () => readSpendBonusCredits(getConfigPath()),
+      write: (auto) => writeSpendBonusCredits(getConfigPath(), auto),
+    },
   });
   const guestLoginExtension: InlineExtension | undefined = opts.guest
     ? createGuestLoginExtension(loginOptions(opts, auth, onLogin))
@@ -860,7 +865,41 @@ function readSessionHeaderSummary(filePath: string): SessionHeaderSummary | unde
   }
 }
 
-/** Header-only discovery of the most recently modified session for a cwd. */
+/** Timestamp of the last recorded entry in a transcript, read from its tail only. */
+function readLastSessionActivityMs(filePath: string): number | undefined {
+  let fd: number | undefined;
+  try {
+    const size = statSync(filePath).size;
+    if (size === 0) return undefined;
+    const window = Math.min(size, 64 * 1024);
+    const buffer = Buffer.allocUnsafe(window);
+    fd = openSync(filePath, "r");
+    const n = readSync(fd, buffer, 0, window, size - window);
+    const lines = buffer.subarray(0, n).toString("utf8").split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i]!.trim();
+      if (!line.endsWith("}")) continue;
+      try {
+        const entry = JSON.parse(line) as { timestamp?: unknown; message?: { timestamp?: unknown } };
+        const raw = entry.timestamp ?? entry.message?.timestamp;
+        if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+        if (typeof raw === "string") {
+          const parsed = Date.parse(raw);
+          if (Number.isFinite(parsed)) return parsed;
+        }
+      } catch {
+        // partial first line of the tail window
+      }
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** Header-only discovery of the session with the most recent message activity for a cwd. */
 function findMostRecentSessionPath(sessionDir: string, cwd?: string): string | null {
   try {
     const resolvedCwd = cwd ? resolve(cwd) : undefined;
@@ -868,15 +907,16 @@ function findMostRecentSessionPath(sessionDir: string, cwd?: string): string | n
       .filter((file) => file.endsWith(".jsonl"))
       .map((file) => join(sessionDir, file))
       .map((path) => ({ path, mtime: statSync(path).mtimeMs }))
-      .sort((a, b) => b.mtime - a.mtime)
-      .map((item) => item.path);
-    for (const path of files) {
-      const header = readSessionHeaderSummary(path);
+      .sort((a, b) => b.mtime - a.mtime);
+    let best: { path: string; activity: number } | undefined;
+    for (const item of files) {
+      const header = readSessionHeaderSummary(item.path);
       if (!header) continue;
       if (resolvedCwd && header.cwd && resolve(header.cwd) !== resolvedCwd) continue;
-      return path;
+      const activity = readLastSessionActivityMs(item.path) ?? item.mtime;
+      if (!best || activity > best.activity) best = { path: item.path, activity };
     }
-    return null;
+    return best?.path ?? null;
   } catch {
     return null;
   }
@@ -900,7 +940,8 @@ export async function findLatestSession(
     if (!header) return undefined;
     let modified = new Date();
     try {
-      modified = statSync(path).mtime;
+      const activity = readLastSessionActivityMs(path);
+      modified = activity !== undefined ? new Date(activity) : statSync(path).mtime;
     } catch {
       // fall back to current time if the file vanished between discovery and stat
     }
@@ -1288,11 +1329,13 @@ export function installPiPatches(mode: object, p: InstallPiPatchesOptions): { mo
     onNotice: (msg) => (mode as { showWarning?: (m: string) => void }).showWarning?.(msg),
   });
   if (p.bottomPin) installBottomPin(mode);
+  installPiWording(mode);
   return { modelAllowanceInstalled };
 }
 
 export async function launchPi(opts: LaunchOptions): Promise<string> {
   process.env.PI_CODING_AGENT_DIR = opts.agentDir;
+  await brandMcpSignIn();
   ensureManagedToolsBinaries(opts.agentDir);
   installSessionResilience();
   const cwd = process.cwd();

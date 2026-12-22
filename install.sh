@@ -3,6 +3,7 @@
 # Usage: curl -fsSL https://raw.githubusercontent.com/randomuser21-lab/free-pi-cli-minimal/main/install.sh | bash
 set -euo pipefail
 
+main() {
 REPO_URL="${FREEPI_REPO_URL:-https://github.com/randomuser21-lab/free-pi-cli-minimal.git}"
 BRANCH="${FREEPI_BRANCH:-main}"
 SRC_DIR="${FREEPI_SRC_DIR:-$HOME/.cache/free-pi-cli-src}"
@@ -22,14 +23,19 @@ command -v git >/dev/null 2>&1 || die "git is required"
 command -v curl >/dev/null 2>&1 || die "curl is required"
 
 # Bun is only needed to build; the installed free-pi-cli is a standalone binary.
+BUN_VERSION="${FREEPI_BUN_VERSION:-1.5.0}"
 if ! command -v bun >/dev/null 2>&1; then
   if [ ! -x "$HOME/.bun/bin/bun" ]; then
-    echo "Installing Bun..."
-    curl -fsSL https://bun.sh/install | bash || die "could not install Bun"
+    echo "Installing Bun v$BUN_VERSION..."
+    curl -fsSL https://bun.sh/install | bash -s "bun-v$BUN_VERSION" || die "could not install Bun v$BUN_VERSION"
   fi
   export PATH="$HOME/.bun/bin:$PATH"
 fi
 command -v bun >/dev/null 2>&1 || die "bun is not on PATH after install"
+bun_version="$(bun --version 2>/dev/null || true)"
+if [ -n "$bun_version" ] && ! BUNVER="$bun_version" bun -e 'const v = process.env.BUNVER.split(".").map(Number); const ok = v[0] > 1 || (v[0] === 1 && (v[1] > 3 || (v[1] === 3 && v[2] >= 14))); process.exit(ok ? 0 : 1);' 2>/dev/null; then
+  die "bun $bun_version is too old (need >= 1.3.14; set FREEPI_BUN_VERSION to install a newer release)"
+fi
 
 build_help="$(bun build --help 2>&1 || true)"
 autoload_flags=""
@@ -62,13 +68,22 @@ fi
 [ -w "$dir" ] || die "cannot write to $dir (set FREEPI_INSTALL_DIR to a writable folder on your PATH)"
 
 echo "Fetching source ($REPO_URL)..."
-if [ -d "$SRC_DIR/.git" ]; then
+SRC_MARKER="$SRC_DIR/.free-pi-cli-src"
+if [ -e "$SRC_DIR" ] || [ -L "$SRC_DIR" ]; then
+  # Only ever update a source folder this installer created. An arbitrary existing folder is never removed or reset.
+  [ -d "$SRC_DIR/.git" ] || die "refusing to use $SRC_DIR: it exists but is not a free-pi-cli git checkout (set FREEPI_SRC_DIR to another folder)"
+  origin_url="$(git -C "$SRC_DIR" remote get-url origin 2>/dev/null || true)"
+  if [ ! -f "$SRC_MARKER" ] && [ "$origin_url" != "$REPO_URL" ]; then
+    die "refusing to reset $SRC_DIR: it was not installed by this script (no $SRC_MARKER) and its origin is $origin_url, not $REPO_URL"
+  fi
+  git -C "$SRC_DIR" remote set-url origin "$REPO_URL"
   git -C "$SRC_DIR" fetch --depth 1 origin "$BRANCH" >/dev/null 2>&1 \
-    && git -C "$SRC_DIR" reset --hard --quiet FETCH_HEAD \
-    || { rm -rf "$SRC_DIR"; git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$SRC_DIR"; }
+    || die "could not fetch $BRANCH from $REPO_URL in $SRC_DIR"
+  git -C "$SRC_DIR" reset --hard --quiet FETCH_HEAD || die "could not reset $SRC_DIR to FETCH_HEAD"
+  printf '%s\n' "$REPO_URL" > "$SRC_MARKER"
 else
-  rm -rf "$SRC_DIR"
-  git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$SRC_DIR"
+  git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$SRC_DIR" || die "git clone failed for $REPO_URL"
+  printf '%s\n' "$REPO_URL" > "$SRC_MARKER"
 fi
 
 arch_str=""
@@ -87,7 +102,7 @@ esac
 # The default build uses Bun --aot (faster startup, lower CPU/RAM); set FREEPI_FAST=1
 # (or FREEPI_AOT=0) to force the fast --minify --splitting fallback build.
 # Bump CACHE_VERSION when the SDK patches or the cached runtime layout change.
-CACHE_VERSION=14
+CACHE_VERSION=16
 commit="$(git -C "$SRC_DIR" rev-parse --short=12 HEAD)"
 build_kind="aot"
 if [ "${FREEPI_FAST:-0}" = "1" ] || [ "${FREEPI_AOT:-1}" = "0" ]; then
@@ -109,7 +124,8 @@ cache_ok() {
   [ -x "$cache_dir/free-pi-cli" ] && [ -f "$cache_dir/photon_rs_bg.wasm" ] && [ -d "$cache_dir/runtime" ] \
     && [ -f "$cache_dir/runtime/theme/dark.json" ] && [ -f "$cache_dir/runtime/package.json" ] \
     && [ -f "$cache_dir/runtime/quickjs.wasm" ] && [ -f "$cache_dir/runtime/codemode-worker.js" ] \
-    && [ -f "$cache_dir/runtime/providers-data/deepseek.json" ]
+    && [ -f "$cache_dir/runtime/providers-data/deepseek.json" ] \
+    && { [ -f "$cache_dir/runtime/libfff_c.so" ] || [ -f "$cache_dir/runtime/libfff_c.dylib" ]; }
 }
 
 target="$dir/free-pi-cli"
@@ -130,19 +146,27 @@ release_cache_lock() {
 }
 
 acquire_cache_lock() {
-  local tries=0 stale
+  local tries=0 owner
   mkdir -p "$cache_root"
   lock_dir="$cache_root/.lock-${commit}-${cache_tag}-v${CACHE_VERSION}"
   while ! mkdir "$lock_dir" 2>/dev/null; do
-    stale="$(find "$lock_dir" -maxdepth 0 -mmin +2 -print -quit 2>/dev/null || true)"
-    if [ -n "$stale" ]; then
+    owner="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
       rm -rf "$lock_dir"
       continue
     fi
+    if [ -z "$owner" ]; then
+      # Old lock without a pid: only consider it stale after two minutes.
+      if [ -n "$(find "$lock_dir" -maxdepth 0 -mmin +2 -print -quit 2>/dev/null || true)" ]; then
+        rm -rf "$lock_dir"
+        continue
+      fi
+    fi
     tries=$((tries + 1))
-    [ "$tries" -lt 300 ] || die "timed out waiting for the build cache lock: $lock_dir"
+    [ "$tries" -lt 600 ] || die "timed out waiting for the build cache lock: $lock_dir"
     sleep 1
   done
+  printf '%s\n' "$$" > "$lock_dir/pid" 2>/dev/null || true
   lock_owned=1
 }
 
@@ -217,14 +241,17 @@ else
 fi
 
 runtime="${XDG_DATA_HOME:-$HOME/.local/share}/free-pi-cli/runtime"
+runtime_tmp="${runtime}.tmp.$$"
 mkdir -p "$(dirname "$runtime")"
-rm -rf "$runtime"
-cp -a "$cache_dir/runtime" "$runtime"
+rm -rf "$runtime_tmp"
+cp -a "$cache_dir/runtime" "$runtime_tmp"
 cp "$cache_dir/photon_rs_bg.wasm" "$dir/photon_rs_bg.wasm"
 cp "$cache_dir/free-pi-cli" "$tmp"
 chmod 755 "$tmp"
 # Verify the staged binary starts before replacing an existing installation.
-"$tmp" --version >/dev/null 2>&1 || die "installed binary failed its startup check"
+"$tmp" --version >/dev/null 2>&1 || { rm -rf "$runtime_tmp"; die "installed binary failed its startup check"; }
+rm -rf "$runtime"
+mv "$runtime_tmp" "$runtime"
 mv -f "$tmp" "$target"
 trap - EXIT
 prune_build_cache
@@ -263,12 +290,23 @@ install_rust_tool() {
   local tool="$1" repo="$2" candidates="$3" tag="$4" expected_sha="$5"
   local asset="${repo##*/}"
   local dest="$tools_bin/$tool"
-  if [ -x "$dest" ]; then return 0; fi
+  local marker="$tools_bin/.$tool.installed"
+  if [ -x "$dest" ]; then
+    local installed
+    installed="$(cat "$marker" 2>/dev/null || true)"
+    if [ "$installed" = "asset:$tag" ]; then return 0; fi
+    case "$installed" in
+      linked:*)
+        if [ -x "${installed#linked:}" ]; then return 0; fi
+        ;;
+    esac
+  fi
   local candidate system
   for candidate in $candidates; do
     if system="$(command -v "$candidate" 2>/dev/null)"; then
       [ -n "$system" ] || continue
       if ln -sf "$system" "$dest"; then
+        printf '%s\n' "linked:$system" > "$marker"
         echo "Linked $tool -> $system"
         return 0
       fi
@@ -307,6 +345,7 @@ install_rust_tool() {
     return 1
   fi
   rm -rf "$tmpdir"
+  printf '%s\n' "asset:$tag" > "$marker"
   echo "Installed $tool -> $dest"
 }
 
@@ -328,10 +367,20 @@ rtk_sha() {
 }
 
 install_rtk_tool() {
-  local dest="$tools_bin/rtk" url tmpdir found dest_tmp actual_sha expected_sha system
-  if [ -x "$dest" ]; then return 0; fi
+  local dest="$tools_bin/rtk" url tmpdir found dest_tmp actual_sha expected_sha system marker installed
+  marker="$tools_bin/.rtk.installed"
+  if [ -x "$dest" ]; then
+    installed="$(cat "$marker" 2>/dev/null || true)"
+    if [ "$installed" = "asset:v1.4.0" ]; then return 0; fi
+    case "$installed" in
+      linked:*)
+        if [ -x "${installed#linked:}" ]; then return 0; fi
+        ;;
+    esac
+  fi
   if system="$(command -v rtk 2>/dev/null)" && "$system" gain --help >/dev/null 2>&1; then
     if ln -sf "$system" "$dest"; then
+      printf '%s\n' "linked:$system" > "$marker"
       echo "Linked rtk -> $system"
       return 0
     fi
@@ -369,6 +418,7 @@ install_rtk_tool() {
     return 1
   fi
   rm -rf "$tmpdir"
+  printf '%s\n' "asset:v1.4.0" > "$marker"
   echo "Installed rtk -> $dest"
 }
 
@@ -379,3 +429,6 @@ case ":$PATH:" in
   *) echo "Note: add $dir to PATH: export PATH=\"$dir:\$PATH\"" ;;
 esac
 echo "Installed $target"
+}
+
+main "$@"

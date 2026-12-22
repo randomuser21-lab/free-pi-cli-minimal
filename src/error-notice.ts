@@ -19,6 +19,7 @@ import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-
 import { formatLimitNotice } from "@freepi/shared/credits";
 import { createFreeFallbackPromptComponent, type FreeFallbackChoice } from "./free-fallback-prompt";
 import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
+import { INSTALL_COMMAND } from "./update-message";
 
 export interface FreeModelCandidate {
   provider: string;
@@ -258,6 +259,14 @@ export function parseErrorEnvelope(errorMessage: unknown): ParsedEnvelope | unde
 
 /** Plain limit line from structured extras; falls back to the server's message. */
 export function formatLimitEnvelope(env: ParsedEnvelope, opts?: { timeZone?: string }): string {
+  // A stale CLI: give the working installer command and ignore any server text that may point at npx/npm.
+  if (env.code === "upgrade_required") {
+    return [
+      "This version of free-pi-cli is too old. Update it from its repository:",
+      `  ${INSTALL_COMMAND}`,
+      "Do not use npm or npx: they install the upstream CLI without the FreePi provider.",
+    ].join("\n");
+  }
   // The credit-only wall says "credit users"; say which credits and how to get them, unless the server already does.
   if (env.code === "model_requires_credits" && !/premium credit/i.test(env.message)) return PREMIUM_MODEL_NOTICE;
   // concurrent_session carries a recovery hint (/close-other-session) that the generic line would drop.

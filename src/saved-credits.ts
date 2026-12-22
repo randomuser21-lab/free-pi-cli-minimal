@@ -13,7 +13,8 @@ export const NOT_NOW = "Not now";
 export const ALWAYS_USE_THEM = "Always use them (don't ask again)";
 export const SAVED_CREDITS_OPTIONS: string[] = [USE_THEM, NOT_NOW, ALWAYS_USE_THEM];
 
-export const AUTO_NOTIFY = "Saved credits will be used without asking.";
+export const AUTO_NOTIFY =
+  "Saved credits will be used without asking. /spend-bonus-credits ask turns the question back on.";
 export const AUTO_SAVE_FAILED_NOTIFY = "Could not save that setting, so you will be asked again next time.";
 export const NOT_SENT_NOTIFY = "Not sent. Your credits are untouched and your message is back in the editor.";
 /** The /me balances the rule reads; each field is independently optional — a missing or non-number value counts as 0 for its case only. */

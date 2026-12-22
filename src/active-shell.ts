@@ -32,10 +32,6 @@ function shellBasename(exe: string): string {
   return (parts[parts.length - 1] ?? exe).toLowerCase();
 }
 
-export function detectShell(): ShellKind {
-  return "posix";
-}
-
 export function detectActiveShell(p: ActiveShellProbe = {}): ActiveShell {
   const env = p.env ?? process.env;
   const toolExe = p.shellPath ?? (p.bashPath ? p.bashPath() : defaultBashPath(p.shellPath));
@@ -64,8 +60,4 @@ export function activeShellPromptLine(shell: ActiveShell): string {
     case "posix":
       return `Environment: POSIX shell (sh${userNote}). Use POSIX syntax with forward slashes and &&/|| chaining.`;
   }
-}
-
-export function shellPromptLine(_kind: ShellKind): string | undefined {
-  return undefined;
 }

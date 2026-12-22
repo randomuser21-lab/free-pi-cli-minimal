@@ -77,6 +77,9 @@ export function fastGrepExecute(
   } catch {
     return Promise.reject(new Error(`Path not found: ${searchPath}`));
   }
+  // ripgrep's NUL-delimited fast format only carries text matches; binary-file matches and
+  // warnings are emitted as plain lines. A file path target is rare enough to use pi's parser.
+  if (!isDirectory) return runFallback();
   const rgPath = resolveManagedToolPath("rg");
   if (!rgPath) return runFallback();
 
@@ -152,25 +155,36 @@ export function fastGrepExecute(
         if (matchLimitReached) return;
         const nul = buffered.indexOf("\0");
         if (nul !== -1) {
+          const rawPathPrefix = (() => {
+            let prefix = buffered.slice(0, nul);
+            // A binary-file warning line has no NUL; strip it from the path that follows.
+            for (;;) {
+              const lastNl = prefix.lastIndexOf("\n");
+              if (lastNl === -1) return prefix;
+              const line = prefix.slice(0, lastNl);
+              if (!/: (?:WARNING: stopped searching binary file|binary file matches)/.test(line)) return prefix;
+              prefix = prefix.slice(lastNl + 1);
+            }
+          })();
           const nl = buffered.indexOf("\n", nul + 1);
           if (nl === -1) {
             if (!final) {
               // O5: a huge line (minified file/JSON) only ever shows its first 500 chars, so record it
               // as soon as the line is known to be long and skip the rest until the newline.
               if (buffered.length - nul < LONG_LINE) return;
-              const rec = parseRecordParts(buffered.slice(0, nul), buffered.slice(nul + 1));
+              const rec = parseRecordParts(rawPathPrefix, buffered.slice(nul + 1));
               if (!rec || rec.lineText.replace(/\r/g, "").length <= GREP_MAX_LINE_LENGTH) return;
               buffered = "";
               skipToNewline = true;
               recordMatch(rec);
               return;
             }
-            const rec = parseRecordParts(buffered.slice(0, nul), buffered.slice(nul + 1));
+            const rec = parseRecordParts(rawPathPrefix, buffered.slice(nul + 1));
             buffered = "";
             if (rec) recordMatch(rec);
             return;
           }
-          const rec = parseRecordParts(buffered.slice(0, nul), buffered.slice(nul + 1, nl));
+          const rec = parseRecordParts(rawPathPrefix, buffered.slice(nul + 1, nl));
           buffered = buffered.slice(nl + 1);
           if (rec) recordMatch(rec);
           continue;

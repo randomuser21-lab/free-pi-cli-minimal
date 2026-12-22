@@ -76,8 +76,19 @@ function destroyFinder(state: FinderState | null): void {
   }
 }
 
+/** Point fff at the native library bundled in the installed runtime, not the build tree. */
+function ensureFffNativeLib(): void {
+  if (process.env.FFF_C_LIB) return;
+  const libName = process.platform === "darwin" ? "libfff_c.dylib" : "libfff_c.so";
+  const runtimeDir = process.env.PI_PACKAGE_DIR;
+  if (!runtimeDir) return;
+  const candidate = join(runtimeDir, libName);
+  if (existsSync(candidate)) process.env.FFF_C_LIB = candidate;
+}
+
 async function loadModule(): Promise<FffModule | null> {
   if (!modulePromise) {
+    ensureFffNativeLib();
     modulePromise = import("@ff-labs/fff-node").catch(() => null);
   }
   return modulePromise;
@@ -245,7 +256,9 @@ export async function fffGrep(
   const matchLimitReached = rawItems.length >= effectiveLimit || result.value.nextCursor !== null;
   const selected = rawItems.slice(0, effectiveLimit);
   if (selected.length === 0) {
-    return { content: [{ type: "text", text: "No matches found" }], details: undefined };
+    // The fast index skips files larger than 10 MiB, UTF-16 files and very recent writes;
+    // let ripgrep confirm an empty result instead of reporting a false "No matches found".
+    return undefined;
   }
   let linesTruncated = false;
   const outputLines: string[] = [];
@@ -275,6 +288,9 @@ export async function fffGrep(
     notices.push(`Some lines truncated to ${GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines`);
     details.linesTruncated = true;
   }
+  notices.push(
+    "Fast index used: files larger than 10 MiB and UTF-16 files were not searched; use bash with rg for those",
+  );
   if (notices.length > 0) output += `\n\n[${notices.join(". ")}]`;
   return {
     content: [{ type: "text", text: output }],
@@ -300,6 +316,11 @@ export async function fffGlob(
   }
   const firstSegment = pattern.split("/", 1)[0] ?? "";
   if (!firstSegment || /[*?[\]{}]/.test(firstSegment)) return undefined;
+  // fff's glob is case-sensitive and does not expand `dir/*` to subdirectories like fd does.
+  // Only use it for explicitly cased file globs (uppercase present, not a bare directory wildcard);
+  // everything else goes through fd's smart-case semantics.
+  const lastSegment = pattern.split("/").at(-1) ?? "";
+  if (!/[A-Z]/.test(pattern) || !lastSegment || ["*", "**"].includes(lastSegment)) return undefined;
   const basePath = resolve(ctx?.cwd || cwd);
   const searchPath = resolveLikePi(params.path || ".", ctx?.cwd || cwd);
   if (searchPath !== basePath) return undefined;
@@ -325,7 +346,8 @@ export async function fffGlob(
 
   const items = result.value.items;
   if (items.length === 0) {
-    return { content: [{ type: "text", text: "No files found matching pattern" }], details: undefined };
+    // Fall back to fd: the index can lag a fresh write or skip ignored/edge-case entries.
+    return undefined;
   }
   const relativized = items.map((item) => item.relativePath.replace(/\\/g, "/"));
   const resultLimitReached = relativized.length >= effectiveLimit;

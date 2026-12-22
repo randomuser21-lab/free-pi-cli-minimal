@@ -3,6 +3,9 @@
 // daily allowance; this file only POSTs with the user's JWT and returns text.
 // Errors come back as text, never thrown. cost_usd stays in `details`, out of
 // model context.
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ExtensionAPI, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { MICROS_PER_CREDIT } from "@freepi/shared/credits";
@@ -115,6 +118,24 @@ const unmark = (v: string) =>
 
 const done = (o: Out) => ({ content: [{ type: "text" as const, text: o.text }], details: o.details });
 
+/** Persist the uncapped result so truncation never discards paid-for text. */
+function saveFullToolText(prefix: string, fullText: string): string | undefined {
+  try {
+    const dir = mkdtempSync(join(tmpdir(), `freepi-${prefix}-`));
+    const file = join(dir, "full.txt");
+    writeFileSync(file, fullText, { mode: 0o600 });
+    return file;
+  } catch {
+    return undefined;
+  }
+}
+
+function truncationNotice(label: string, fullText: string, hint: string): string {
+  const saved =
+    Buffer.byteLength(fullText, "utf8") > WEB_TOOL_MAX_BYTES ? saveFullToolText(label, fullText) : undefined;
+  return `\n\n[${label} truncated at ${WEB_TOOL_MAX_KB}KB;${saved ? ` full text saved to ${saved};` : ""} ${hint}]`;
+}
+
 interface RenderedResult {
   content?: Array<{ type: string; text?: string }>;
 }
@@ -207,7 +228,7 @@ export function createWebToolsExtension(opts: CreateWebToolsOptions): InlineExte
           );
           const capped = capToolText(rawText, {
             maxBytes: WEB_TOOL_MAX_BYTES,
-            notice: `\n\n[Web results truncated at ${WEB_TOOL_MAX_KB}KB; narrow the query or open a result URL for more.]`,
+            notice: truncationNotice("Web results", rawText, "narrow the query or open a result URL for more."),
           });
           const text = capped.text;
           // The agent sees one delimited, sanitized line after the results, and the CLI renders the clickable link directly in tool output.
@@ -227,7 +248,7 @@ export function createWebToolsExtension(opts: CreateWebToolsOptions): InlineExte
             details: {
               ok: true,
               cost_usd: r.data.cost_usd,
-              ...(capped.truncated ? { truncated: true } : {}),
+              ...(capped.truncated ? { truncated: true, truncation: { truncated: true } } : {}),
               ...(sponsored ? { sponsored } : {}),
             },
           });
@@ -269,13 +290,18 @@ export function createWebToolsExtension(opts: CreateWebToolsOptions): InlineExte
           const r = await post(opts, "/tools/docs", params, params.library, signal);
           if (!r.ok) return done({ text: r.text, details: { ok: false } });
           const d = r.data as { library_id: string; title: string; docs: string; cost_usd: string };
-          const capped = capToolText(`${d.title} (library_id: ${d.library_id})\n\n${d.docs}`, {
+          const fullDocs = `${d.title} (library_id: ${d.library_id})\n\n${d.docs}`;
+          const capped = capToolText(fullDocs, {
             maxBytes: WEB_TOOL_MAX_BYTES,
-            notice: `\n\n[Docs truncated at ${WEB_TOOL_MAX_KB}KB; ask a more specific query or reuse library_id.]`,
+            notice: truncationNotice("Docs", fullDocs, "ask a more specific query or reuse library_id."),
           });
           return done({
             text: capped.text,
-            details: { ok: true, cost_usd: d.cost_usd, ...(capped.truncated ? { truncated: true } : {}) },
+            details: {
+              ok: true,
+              cost_usd: d.cost_usd,
+              ...(capped.truncated ? { truncated: true, truncation: { truncated: true } } : {}),
+            },
           });
         },
       });

@@ -24,9 +24,10 @@ complete, verified and efficient installed runtime.
   `free-pi-cli` on `PATH`, else `/usr/local/bin` if writable, else
   `~/.local/bin`.
 - Supported: Linux and macOS (x64 and arm64).
-- Preinstalled tools: `rg` and `fd` are linked into `~/.free-pi/agent/bin` when
-  the system has them; otherwise pinned GitHub releases are downloaded and
-  checked against SHA-256 digests before use.
+- Preinstalled tools: `rg`, `fd` and `rtk` are linked into `~/.free-pi/agent/bin`
+  when the system has them; otherwise pinned GitHub releases are downloaded and
+  checked against SHA-256 digests before use. `rtk` rewrites common bash commands
+  for shorter output (disable with `FREEPI_RTK=0` or `RTK_DISABLED=1`).
 
 ## Usage
 
@@ -58,13 +59,15 @@ remaining allowance and credits.
 - Theme selection: the CLI always uses the built-in `dark.json` theme (`Theme` is gone from `/settings`)
 - `/undo` checkpoints (shadow git refs)
 - `/todos` task list tool and widget
+- Personal API keys (`/connect`), Hive/sub-agents, Agent Drive, mobile, media/vision tools, Freepi Sites, Telegram, `/goal`, `/invite`, `/referrals`, `/gift`, `/dashboard`, `/tos`, `/privacy-policy`, `/copy-code` and Windows support
+- Secret-storage leftovers from older versions (`~/.free-pi/byo-credentials.json`, `agent-drive*.json`, `secret-vault.json`) stay on disk but remain blocked from model tools and redacted from tool output; remove them manually if you no longer need them
 
 ## Development
 
 ```sh
 bun install
 bun run lint
-bun test --parallel
+bun run test
 bun run typecheck
 bun run build
 ```

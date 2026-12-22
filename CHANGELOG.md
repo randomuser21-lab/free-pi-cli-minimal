@@ -6,8 +6,25 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 ## Review fixes
 
 - fff search now stays on ripgrep outside the root of a git repository, whenever a `.rgignore`/`.ignore` override exists on the path, and for patterns containing whitespace or `type:` tokens; it cannot skip parent `.gitignore` rules or hidden files anymore.
-- The SDK bash backpressure grace timer ignores destroyed/ended streams, so a background process holding one pipe no longer blocks the tool call (SDK patch revision 14, cache version 14).
+- The SDK bash backpressure grace timer ignores destroyed/ended streams, so a background process holding one pipe no longer blocks the tool call; SDK patch state now records a hash of `patch-sdk.ts` so stale patches are rejected (SDK patch revision 16, cache version 16).
+- The bash tool no longer hangs on temp-file write errors (permanent stream error listener + `closeTempFile` rejection).
+- `fff` search falls back to `rg`/`fd` on empty results (fresh writes, >10 MiB or UTF-16 files), and `find` only uses it for explicitly cased file globs; the grep fast path explicitly notes the 10 MiB/UTF-16 index limits, and fast-grep falls back for binary file targets and strips binary warnings cleanly.
+- RTK rewriting is skipped for background jobs, output redirections and commands touching `.free-pi`, and the bash prompt explains how to get raw output with `RTK_DISABLED=1`.
+- `web_search` and `docs_lookup` save the full uncapped text to a temporary file when truncated and report `details.truncation` to telemetry.
+- Background shells send SIGKILL to the whole process group after the grace delay, force-close jobs whose detached descendant keeps pipes open, expose the shell exit code when only descendants remain, and no longer split UTF-8 characters across incremental `bg_output` reads.
+- Session sidecars are invalidated on deletion and removed with deleted sessions, carry a chained checksum, and `--continue` picks the transcript with the newest recorded activity instead of file mtime.
+- The launch ad is awaited briefly on the first message (bounded to 1.5 s), late `/me` responses are ignored when newer requests or a token switch supersede them, a failed `/me` is no longer cached for 2 s, and the compiled runtime bundles `libfff_c` with `FFF_C_LIB` pointing at it.
+- `install.sh` wraps its body in `main`, pins/checks Bun, tracks downloaded tool versions, and copies this repository's `CHANGELOG.md` for `/changelog`; remaining runtime "pi" wording is rewritten.
+- `edit` no longer loops forever when a fuzzy `oldText` normalizes to an empty string, and its diff line numbers stay correct when a blank line opens the context window.
+- Compaction after the transcript file is deleted or replaced reads the new inode instead of a stale descriptor.
 - Users migrating from Secret Shield get a one-time startup warning when `secretShield: true` or a legacy `secret-vault.json` is present, and `/secret-shield` is intercepted with a removal notice instead of being sent to the model as text. README documents that secrets are no longer redacted.
+- Legacy `byo-credentials.json`, `agent-drive*.json` and `secret-vault.json` files are blocked from model tools and redacted from tool output again; `/connect` removal is documented.
+- Version blocks and `upgrade_required` responses now print the working installer command and warn against npm/npx (upstream CLI without the FreePi provider).
+- `/spend-bonus-credits ask|auto` restores control over saved-credit spending; `/btw` now uses the current JWT after `/login`, gates saved credits/large turns, refreshes the allowance and skips orphaned tool results after aborts.
+- Skill helpers: every helper file (including `report-schema.json`) is extracted in the compiled binary, unknown helpers no longer make a whole guide unavailable, and the validators reject `:`/`\` in relative paths.
+- `install.sh` never deletes an arbitrary `FREEPI_SRC_DIR` (marker + origin check), honors a changed `FREEPI_REPO_URL`, keeps the build lock while its PID is alive, and swaps the runtime only after the staged binary passes its check.
+- Transcript windowing preserves OSC 133;A prompt markers (Ctrl+Up/Down works in long sessions), clamps scroll position after collapses, and keeps pinned error/sponsor rows when `/compact` is cancelled or fails.
+- Added regression tests for credential/crypto detection, the slash-command/extension/tool allowlist contract, and the new SDK patches.
 
 ## Cleanup follow-up (0.6.44)
 
@@ -171,4 +188,4 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   128 lines when scanning, while the sidecar path resumes without scanning), compaction
   releases old tool-row closures/pins, and live append offsets + memoized lazy getters avoid
   rescanning and re-reading transcript rows. The default AOT binary is also minified and
-  verified with a startup check before replacing an existing install. `CACHE_VERSION` is now 12.
+  verified with a startup check before replacing an existing install. `CACHE_VERSION` is now 16.

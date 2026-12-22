@@ -9,3 +9,9 @@ declare module "@freepi/pi-mcp-cli" {
   }
   export function runMcpCommand(args: string[], options: McpCommandOptions): Promise<number>;
 }
+
+declare module "@freepi/pi-mcp-runtime" {
+  export const McpServerConnection: {
+    prototype: { oauthSettings(): { clientName?: string; clientRegistration?: string }; branded?: boolean };
+  };
+}

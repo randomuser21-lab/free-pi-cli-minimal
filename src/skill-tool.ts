@@ -143,15 +143,19 @@ async function localHelpers(content: string): Promise<string> {
     data = (await import("./skill-helper-data")).SKILL_HELPER_DATA;
   }
   return content.replace(/\{\{helper:([^{}]+)\}\}/g, (_, name) => {
-    if (!SKILL_HELPERS.includes(name)) throw Error("Unsupported helper");
+    if (!SKILL_HELPERS.includes(name)) return `[unavailable helper: ${name}]`;
     let path: string;
     if (compiled) {
-      // Single-file binary: no files next to the module, so write the embedded copy once to the agent dir.
+      // Single-file binary: no files next to the module, so write the embedded copies once to the agent dir
+      // (validators load report-schema.json from their own folder even when the guide only cites the validator).
       const dir = join(getFreePiAgentDir(), "skill-helpers");
       path = join(dir, name);
       try {
         mkdirSync(dir, { recursive: true });
-        writeFileSync(path, data![name]!, { mode: 0o600 });
+        for (const helper of SKILL_HELPERS) {
+          const embedded = data?.[helper];
+          if (embedded !== undefined) writeFileSync(join(dir, helper), embedded, { mode: 0o600 });
+        }
       } catch {
         // An existing readable copy is enough; the token below still resolves to its path.
       }

@@ -3,7 +3,7 @@
 // (free-pi-commands) registers them.
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import type { ExperimentVariant } from "@freepi/shared";
-import { notifyAllowance } from "./allowance-counter";
+import { notifyAllowance, updateAllowanceCache } from "./allowance-counter";
 import { fetchMe, LoginDeniedError, LoginTimeoutError } from "./auth-flow";
 import { type BigTurnGuard, COMPACT_OFFER_MIN_TOKENS, roughTokens } from "./big-turn";
 import { openBrowser } from "./browser";
@@ -56,6 +56,8 @@ export interface CreateCommandsOptions {
   deferSkillBigTurn?: boolean;
   /** Asks before a message would spend the bought-or-given credits (saved-credits.ts). Absent = no gate. */
   savedCredits?: SavedCreditsGuard;
+  /** Reads/writes the spendBonusCredits config key for /spend-bonus-credits. Absent = command not registered. */
+  spendMode?: { read: () => boolean; write: (auto: boolean) => boolean };
   /** /login uses the GitHub device code. Defaults to the startup --device-login flag (FREEPI_DEVICE_LOGIN is read by runLoginAuto). */
   forceDevice?: boolean;
 }
@@ -581,12 +583,91 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
       });
       pi.registerCommand("btw", {
         description: BTW_DESCRIPTION,
-        handler: (args, ctx) => handleBtwCommand(args, ctx, btwState),
+        handler: async (args, ctx) => {
+          const question = args.trim();
+          if (question && ctx.model) {
+            if (opts.savedCredits) {
+              let result: SavedCreditsCheck;
+              try {
+                result = await opts.savedCredits.check({
+                  model: ctx.model,
+                  select: (title, options) => ctx.ui.select(title, options),
+                });
+              } catch {
+                result = { decision: "send" };
+              }
+              if (result.decision !== "send") {
+                if (result.savedAlways === false) ctx.ui.notify(AUTO_SAVE_FAILED_NOTIFY, "error");
+                else ctx.ui.notify(NOT_SENT_NOTIFY, "info");
+                return;
+              }
+              if (result.savedAlways === true) ctx.ui.notify(AUTO_NOTIFY, "info");
+              else if (result.savedAlways === false) ctx.ui.notify(AUTO_SAVE_FAILED_NOTIFY, "error");
+            }
+            if (opts.bigTurn) {
+              const handled = await checkBigTurnInput(opts.bigTurn, opts.freeModels, pi, ctx, question);
+              if (handled) return;
+            }
+          }
+          return handleBtwCommand(args, ctx, btwState, {
+            getToken: () => opts.getToken(),
+            onAnswered: async () => {
+              try {
+                const me = await fetchMe(opts.baseUrl, await opts.getToken());
+                if (me) updateAllowanceCache(me as unknown as Parameters<typeof updateAllowanceCache>[0]);
+              } catch {
+                // allowance refresh is best-effort
+              }
+            },
+          });
+        },
       });
       pi.registerCommand("usage", {
         description: "Show your allowance and credits.",
         handler: (_args, ctx) => showUsage(opts, ctx),
       });
+      if (opts.spendMode) {
+        const spendMode = opts.spendMode;
+        pi.registerCommand("spend-bonus-credits", {
+          description: "Control whether saved credits are spent without asking (ask | auto).",
+          handler: async (args, ctx) => {
+            const arg = args.trim().toLowerCase();
+            if (!arg) {
+              let auto = false;
+              try {
+                auto = spendMode.read();
+              } catch {
+                // unreadable config means ask
+              }
+              ctx.ui.notify(
+                auto
+                  ? "Saved credits are used without asking. Run /spend-bonus-credits ask to turn the question back on."
+                  : "Saved credits ask before spending. Run /spend-bonus-credits auto to use them without asking.",
+                "info",
+              );
+              return;
+            }
+            if (arg !== "ask" && arg !== "auto") {
+              ctx.ui.notify("Usage: /spend-bonus-credits ask|auto", "warning");
+              return;
+            }
+            let ok = false;
+            try {
+              ok = spendMode.write(arg === "auto") === true;
+            } catch {
+              ok = false;
+            }
+            ctx.ui.notify(
+              ok
+                ? arg === "auto"
+                  ? AUTO_NOTIFY
+                  : "Saved credits will ask before spending again."
+                : AUTO_SAVE_FAILED_NOTIFY,
+              ok ? "info" : "error",
+            );
+          },
+        });
+      }
       // /secret-shield was removed with Secret Shield: catch it before pi sends it to the model as text.
       pi.on("input", (event, ctx) => {
         const e = event as { source?: string; text?: string };

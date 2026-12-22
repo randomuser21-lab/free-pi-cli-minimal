@@ -60,6 +60,9 @@ export async function copyRuntimeAssets(root: string, runtimeDir: string): Promi
     const src = join(piPkg, rel);
     if (existsSync(src)) copyFileSync(src, join(runtimeDir, rel));
   }
+  // `/changelog` reads the runtime CHANGELOG.md; show this fork's changelog, not upstream pi's.
+  const repoChangelog = join(root, "CHANGELOG.md");
+  if (existsSync(repoChangelog)) copyFileSync(repoChangelog, join(runtimeDir, "CHANGELOG.md"));
   for (const dir of ["docs", "examples"]) {
     const src = join(piPkg, dir);
     if (existsSync(src)) cpSync(src, join(runtimeDir, dir), { recursive: true });
@@ -81,6 +84,25 @@ export async function copyRuntimeAssets(root: string, runtimeDir: string): Promi
 
   const photonWasm = join(root, "node_modules", "@silvia-odwyer", "photon-node", "photon_rs_bg.wasm");
   if (existsSync(photonWasm)) copyFileSync(photonWasm, join(runtimeDir, "photon_rs_bg.wasm"));
+
+  // fff's native library must travel with the runtime: @ff-labs/fff-node resolves it from
+  // its package path under node_modules, which is deleted after install. fff-search points
+  // FFF_C_LIB at this copied file before importing the binding.
+  const fffRoot = join(root, "node_modules", "@ff-labs");
+  const fffLibName = process.platform === "darwin" ? "libfff_c.dylib" : "libfff_c.so";
+  let copiedFff = false;
+  if (existsSync(fffRoot)) {
+    for (const entry of readdirSync(fffRoot)) {
+      if (!entry.startsWith("fff-bin-")) continue;
+      const lib = join(fffRoot, entry, fffLibName);
+      if (existsSync(lib)) {
+        copyFileSync(lib, join(runtimeDir, fffLibName));
+        copiedFff = true;
+        break;
+      }
+    }
+  }
+  if (!copiedFff) throw new Error(`fff native library not found under ${fffRoot} (${fffLibName})`);
 
   await buildCodemodeWorker(root, join(runtimeDir, "codemode-worker.js"));
 }

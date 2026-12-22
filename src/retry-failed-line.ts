@@ -52,6 +52,35 @@ function reword(text: string): string {
   return text.replace(/restart pi\./, `restart ${PRODUCT}.`);
 }
 
+/** Rewords remaining upstream "pi" wording in runtime notices (13-7). */
+export function installPiWording(mode: object): void {
+  const m = mode as {
+    showStatus?: (msg: string) => void;
+    showWarning?: (msg: string) => void;
+    getCrashExtensionHint?: (error: unknown) => string | undefined;
+  };
+  const polish = (text: string): string =>
+    text
+      .replace(/\bThe pi installation\b/g, `The ${PRODUCT} installation`)
+      .replace(/\bpi was updated to\b/g, `${PRODUCT} was updated to`)
+      .replace(/\bRestart pi\./g, `Restart ${PRODUCT}.`)
+      .replace(/\bPi works best with csi-u\b/g, `${PRODUCT} works best with csi-u`)
+      .replace(/`pi config`/g, `\`${PRODUCT} --help\``)
+      .replace(/`pi -ne`/g, `\`${PRODUCT} -ne\``);
+  for (const name of ["showStatus", "showWarning"] as const) {
+    const orig = m[name];
+    if (typeof orig !== "function") continue;
+    m[name] = (msg: string) => orig.call(mode, typeof msg === "string" ? polish(msg) : msg);
+  }
+  const hint = m.getCrashExtensionHint;
+  if (typeof hint === "function") {
+    m.getCrashExtensionHint = (error: unknown) => {
+      const text = hint.call(mode, error);
+      return typeof text === "string" ? polish(text) : text;
+    };
+  }
+}
+
 // pi prints one "Error: <cause>" row per failed attempt while it retries, so one outage shows the same line four
 // times. Display only: the chat keeps every message, and pi's retry decisions are untouched. A run of failed
 // assistant messages with the same error (nothing else between them but blank spacers) is drawn once, as its last
@@ -197,6 +226,18 @@ export function installRetryErrorCollapse(
   let drawn = new WeakMap<object, { key: unknown[]; count: number; lines: string[] }>();
   let metrics = new WeakMap<object, ChildMetric>();
   let renderedChildren = new WeakSet<object>();
+  // Row offsets of OSC 133;A prompt-start markers per rendered child, so windowed blank rows keep Ctrl+Up/Down navigation.
+  const promptRows = new WeakMap<object, number[]>();
+  const PROMPT_MARKER = "\x1b]133;A\x07";
+  const PROMPT_START = /^\x1b\]133;A(?:\x07|\x1b\\)/;
+  const rememberPromptRows = (child: object, out: string[]) => {
+    let rows: number[] | undefined;
+    for (let i = 0; i < out.length; i++) {
+      if (PROMPT_START.test(out[i] ?? "")) (rows ??= []).push(i);
+    }
+    if (rows) promptRows.set(child, rows);
+    else promptRows.delete(child);
+  };
   let lastWidth = -1;
   let trackClean = false;
   let clean = false;
@@ -210,6 +251,11 @@ export function installRetryErrorCollapse(
   let fullDirty = true;
   let skipBefore = 0;
   let prevLayout: Array<{ component: unknown; height: number }> = [];
+  const layoutOffset = (entries: ReadonlyArray<{ height: number }>, index: number): number => {
+    let offset = 0;
+    for (let i = 0; i < index; i++) offset += entries[i]!.height;
+    return offset;
+  };
   const markDirty = (tailOnly = false) => {
     clean = false;
     if (!tailOnly) fullDirty = true;
@@ -339,6 +385,7 @@ export function installRetryErrorCollapse(
           }
           const afterKey = cache?.key(o);
           metrics.set(o, { key: afterKey, height: out.length, checkedAt: Date.now() });
+          rememberPromptRows(o, out);
         }
         layout.push({ component: child, height: out.length });
         for (const l of out) lines.push(l);
@@ -411,6 +458,7 @@ export function installRetryErrorCollapse(
         const height = raw.length;
         if (nearEnd) {
           // Likely visible at the bottom (new message, active tool): keep its lines temporarily for phase B.
+          rememberPromptRows(child, raw);
           entries.push({ child, hidden: false, count, height, beforeKey, tempLines: raw, drawnKey: cache?.key(o) });
         } else {
           // Stale offscreen row: measure its new height, then release the rendered strings immediately.
@@ -435,11 +483,25 @@ export function installRetryErrorCollapse(
       if (viewport.followEnd) {
         visTop = Math.max(0, totalHeight - viewport.height - windowMargin);
       } else {
-        visTop = Math.max(0, viewport.scrollTop - headerSlack - windowMargin);
-        visBottom = Math.min(totalHeight, viewport.scrollTop + viewport.height + windowMargin);
+        // Clamp first: after a big collapse/refold the scroll position can exceed the new total height, which used
+        // to leave the whole viewport blank until the next unrelated render.
+        const maxScrollTop = Math.max(0, totalHeight - viewport.height);
+        const scrollTop = Math.min(Math.max(0, viewport.scrollTop), maxScrollTop);
+        visTop = Math.max(0, scrollTop - headerSlack - windowMargin);
+        visBottom = Math.min(totalHeight, scrollTop + viewport.height + windowMargin);
       }
 
       lines = new Array<string>(prefixHeight).fill("");
+      // Re-emit prompt-start markers inside the unmaterialized prefix so Ctrl+Up/Down still find those prompts.
+      for (let i = 0; i < skip && i < prevLayout.length; i++) {
+        const entry = prevLayout[i]!;
+        const rows = promptRows.get(entry.component as object);
+        if (!rows) continue;
+        const base = layoutOffset(prevLayout, i);
+        for (const row of rows) {
+          if (row < entry.height) lines[base + row] = PROMPT_MARKER;
+        }
+      }
       let y = prefixHeight;
       let firstVisible = -1;
       let evicted = false;
@@ -495,6 +557,7 @@ export function installRetryErrorCollapse(
               renderedChildren.add(o);
             }
           }
+          rememberPromptRows(child, out);
           const actualHeight = out.length;
           if (actualHeight !== height) heightChanged = true;
           layout.push({ component: child, height: actualHeight });
@@ -519,7 +582,8 @@ export function installRetryErrorCollapse(
             }
           }
           layout.push({ component: child, height });
-          for (let i = 0; i < height; i++) lines.push("");
+          const markerRows = promptRows.get(child);
+          for (let i = 0; i < height; i++) lines.push(markerRows?.includes(i) ? PROMPT_MARKER : "");
           y += height;
         }
       }

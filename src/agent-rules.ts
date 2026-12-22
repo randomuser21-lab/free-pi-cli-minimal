@@ -18,7 +18,8 @@ export const AGENT_RULES = `## Working rules
 - End every turn with a short visible status: done, blocked and why, or the exact step that
   failed. Never an empty reply.
 - For questions about Freepi itself (model, credits, limits, commands, restart), answer
-  directly instead of searching files. Credits are Freepi's usage unit, not model tokens.
+  directly instead of searching files, and if you are unsure point to /usage, /model or
+  freepi.ai rather than guessing. Credits are Freepi's usage unit, not model tokens.
   To restart, run free-pi-cli.
 - This CLI is Freepi, not pi. For MCP, tell users to run /mcp login <server> in the session
   or free-pi-cli mcp login <server> in a shell, and name ~/.free-pi/agent/mcp.json. Never write "pi mcp".

@@ -46,6 +46,10 @@ export function rewriteBashCommand(command: string, opts: RtkRewriteOptions): Pr
   if (command.startsWith("rtk ")) return Promise.resolve(undefined);
   if (command.includes("\0")) return Promise.resolve(undefined);
   if (command.includes("<<")) return Promise.resolve(undefined);
+  // Never rewrite commands reading the credential store, or shell redirections to a file
+  // (the compressed/filtered output could end up in the redirected file).
+  if (command.includes(".free-pi")) return Promise.resolve(undefined);
+  if (/(?:^|[^0-9&])>>?(?!&)/.test(command)) return Promise.resolve(undefined);
   const cacheKey = `${opts.rtkPath}\0${command}`;
   const cached = rewriteCache.get(cacheKey);
   if (cached !== undefined) return Promise.resolve(cached ?? undefined);
@@ -129,7 +133,8 @@ export function createRtkRewriteExtension(opts: RtkExtensionOptions = {}): Inlin
       if (!rtkPath) return;
       pi.on("tool_call", async (event, ctx) => {
         if ((event as { toolName?: string }).toolName !== "bash") return;
-        const input = (event as { input?: { command?: unknown } }).input;
+        const input = (event as { input?: { command?: unknown; background?: unknown } }).input;
+        if (input?.background === true) return;
         const command = input?.command;
         if (typeof command !== "string") return;
         const signal = (ctx as { signal?: AbortSignal } | undefined)?.signal;

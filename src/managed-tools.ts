@@ -16,7 +16,7 @@ import {
   symlinkSync,
   unlinkSync,
 } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
 import { getFreePiAgentDir } from "./paths";
 
 export const MANAGED_TOOLS = [
@@ -33,9 +33,14 @@ export interface ManagedToolsOptions {
 /** First executable file matching one of `candidates` on PATH, without spawning a process. */
 export function findExecutableOnPath(candidates: readonly string[], envPath: string | undefined): string | undefined {
   if (!envPath) return undefined;
+  const cwd = resolve(process.cwd());
   for (const rawDir of envPath.split(delimiter)) {
     const dir = rawDir.trim().replace(/^"|"$/g, "");
-    if (!dir) continue;
+    if (!dir || !isAbsolute(dir)) continue;
+    const absDir = resolve(dir);
+    // Never adopt a binary from the current project's tree (node_modules/.bin, ., ...): it would be linked
+    // permanently and reused in every future session from another folder.
+    if (absDir === cwd || absDir.startsWith(cwd + sep)) continue;
     for (const candidate of candidates) {
       const full = resolve(dir, candidate);
       try {

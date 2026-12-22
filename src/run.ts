@@ -61,6 +61,7 @@ import {
   starterShownBefore,
 } from "./starter";
 import type { ClientVersionCheck } from "./update-check";
+import { INSTALL_COMMAND } from "./update-message";
 import { CLI_VERSION } from "./version";
 
 interface RecentSession {
@@ -256,7 +257,12 @@ async function handleVersionAction(deps: RunDeps, versionCheck: ClientVersionChe
   if (versionCheck.action !== "block") return {};
   const required = versionCheck.min ?? versionCheck.latest ?? "a newer version";
   deps.log(
-    `This version of free-pi-cli is too old (running ${CLI_VERSION}, required ${required}). Update free-pi-cli and try again.`,
+    [
+      `This version of free-pi-cli is too old (running ${CLI_VERSION}, required ${required}).`,
+      "Update it from its repository (the fork may need to be synced with upstream first):",
+      `  ${INSTALL_COMMAND}`,
+      "Do not use npm or npx: they install the upstream CLI without the FreePi provider.",
+    ].join("\n"),
   );
   return { code: 1 };
 }

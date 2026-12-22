@@ -25,7 +25,7 @@ here stay here.
 ```bash
 bun install
 bun run lint
-bun test
+bun run test
 bun run typecheck
 bun run build
 ```

@@ -22,6 +22,10 @@ export function createSharedMeFetcher<T>(opts: {
       promise = Promise.resolve(undefined);
     }
     cached = { token, at, promise };
+    // A transient failure must not silence the credit guards for the whole TTL; retry on the next call.
+    void promise.then((value) => {
+      if (value === undefined && cached?.promise === promise) cached = undefined;
+    });
     return promise;
   };
 }
