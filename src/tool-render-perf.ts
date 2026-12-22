@@ -4,8 +4,11 @@
 // render (and re-highlights the first lines on every streamed delta). While a large write streams
 // this is O(n²) and can cost seconds of CPU. Here only the visible lines are processed, syntax
 // highlighting is deferred until the call is complete, and line counts are updated incrementally.
+import { homedir } from "node:os";
+import { resolve as resolvePath } from "node:path";
+import { pathToFileURL } from "node:url";
 import { getLanguageFromPath, highlightCode } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { getCapabilities, hyperlink, Text } from "@earendil-works/pi-tui";
 
 const COLLAPSED_LINES = 10;
 
@@ -84,11 +87,22 @@ function firstLines(text: string, maxLines: number): string[] {
   return out;
 }
 
-function pathDisplay(args: Record<string, unknown>, theme: WriteThemeLike): string {
+function pathDisplay(args: Record<string, unknown>, theme: WriteThemeLike, cwd?: string): string {
   const raw = args.file_path !== undefined ? args.file_path : args.path;
   if (raw !== undefined && raw !== null && typeof raw !== "string") return theme.fg("error", "[invalid arg]");
   const path = typeof raw === "string" ? raw : "";
-  return path ? theme.fg("accent", path) : theme.fg("toolOutput", "...");
+  if (!path) return theme.fg("toolOutput", "...");
+  const home = homedir();
+  const shortened = home && path.startsWith(home) ? `~${path.slice(home.length)}` : path;
+  const styled = theme.fg("accent", shortened);
+  try {
+    if (getCapabilities().hyperlinks) {
+      return hyperlink(styled, pathToFileURL(resolvePath(path, cwd ?? process.cwd())).href);
+    }
+  } catch {
+    // hyperlinks are best-effort; keep the styled path
+  }
+  return styled;
 }
 
 function formatWriteCall(
@@ -97,7 +111,7 @@ function formatWriteCall(
   theme: WriteThemeLike,
   context: WriteRenderContext,
 ): string {
-  let text = `${theme.fg("toolTitle", theme.bold("write"))} ${pathDisplay(args, theme)}`;
+  let text = `${theme.fg("toolTitle", theme.bold("write"))} ${pathDisplay(args, theme, context.cwd)}`;
   const rawContentArg = args.content;
   if (rawContentArg !== undefined && rawContentArg !== null && typeof rawContentArg !== "string") {
     return `${text}\n\n${theme.fg("error", "[invalid content arg - expected string]")}`;

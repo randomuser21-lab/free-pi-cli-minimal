@@ -115,12 +115,24 @@ function renderWithMarkdown(text: string, source: MarkdownLike, width: number): 
   return md.render(width);
 }
 
+const themeIds = new WeakMap<object, number>();
+let nextThemeId = 1;
+function themeKey(theme: MarkdownLike["theme"]): string {
+  if (!theme || typeof theme !== "object") return "";
+  let id = themeIds.get(theme as object);
+  if (id === undefined) {
+    id = nextThemeId++;
+    themeIds.set(theme as object, id);
+  }
+  return String(id);
+}
+
 function styleKey(source: MarkdownLike): string {
   const ds = source.defaultTextStyle;
   const dsKey = ds
-    ? `${ds.color ? ds.color("x") : ""}${ds.bold ? "b" : ""}${ds.italic ? "i" : ""}${ds.strikethrough ? "s" : ""}${ds.underline ? "u" : ""}`
+    ? `${ds.color ? ds.color("x") : ""}${ds.bold ? "b" : ""}${ds.italic ? "i" : ""}${ds.strikethrough ? "s" : ""}${ds.underline ? "u" : ""}${ds.bgColor ? ds.bgColor("x") : ""}`
     : "-";
-  return `${source.paddingX}|${source.paddingY}|${dsKey}|${source.options?.renderLatex === false ? "0" : "1"}`;
+  return `${source.paddingX}|${source.paddingY}|${dsKey}|${themeKey(source.theme)}|${source.options?.renderLatex === false ? "0" : "1"}`;
 }
 
 function padLine(line: string, source: MarkdownLike, width: number): string {

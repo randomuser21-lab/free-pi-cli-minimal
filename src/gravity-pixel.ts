@@ -44,7 +44,7 @@ function dropPixelSignalHandlers(): () => void {
 
 export interface GravityContextGetter {
   (): string | undefined;
-  /** Load the SDK/pixel if it has not started yet; resolves once SDK setup ran (start() keeps running in the background). */
+  /** Load the SDK/pixel if it has not started yet; resolves once the pixel session is available (start() keeps running in the background). */
   whenReady?: () => Promise<void>;
 }
 
@@ -74,6 +74,34 @@ export function startGravityPixel(
   let sdk: GravitySdk | undefined;
   let pixel: ReturnType<GravitySdk["gravityPixel"]> | undefined;
   let ready: Promise<void> | undefined;
+  // start() sets the Gravity session before its initial network POST, but the POST itself has no
+  // timeout. Wait briefly for the session so the first /ads/next carries the real Gravity ids,
+  // without ever waiting for the network request to finish.
+  const PIXEL_SESSION_WAIT_MS = 250;
+  const waitForPixelSession = (p: ReturnType<GravitySdk["gravityPixel"]>, started: Promise<unknown>) =>
+    new Promise<void>((resolve) => {
+      let done = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const deadline = Date.now() + PIXEL_SESSION_WAIT_MS;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        resolve();
+      };
+      const check = () => {
+        if (done) return;
+        try {
+          if (p.getSessionId()) return finish();
+        } catch {
+          return finish();
+        }
+        if (Date.now() >= deadline) return finish();
+        timer = setTimeout(check, 5);
+      };
+      void started.then(finish, finish);
+      check();
+    });
   const begin = (): Promise<void> => {
     if (ready) return ready;
     ready = (async () => {
@@ -96,6 +124,7 @@ export function startGravityPixel(
             pixel = undefined;
           })
           .finally(stopWatching);
+        await waitForPixelSession(p, started);
       } catch {
         pixel = undefined;
       }

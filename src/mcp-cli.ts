@@ -3,4 +3,4 @@
 // here makes Bun bundle it into a lazy chunk that works in every build mode.
 // The on-disk `piMcpCliPath()` fallback remains in mcp-command.ts for older or
 // custom installs.
-export { runMcpCommand } from "../node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/cli.js";
+export { runMcpCommand } from "@freepi/pi-mcp-cli";

@@ -179,6 +179,34 @@ describe("startGravityPixel", () => {
     expect(other()).toBeString();
   });
 
+  test("deferred whenReady waits for the pixel session set early in start()", async () => {
+    let session: string | undefined;
+    const seen: { ctx?: any } = {};
+    const sdk = {
+      gravityPixel: () => ({
+        start: async () => {
+          await new Promise((r) => setTimeout(r, 10));
+          session = "gr_late_session";
+          // Simulate the SDK's network session update after loadSession().
+          await new Promise((r) => setTimeout(r, 200));
+        },
+        getSessionId: () => session,
+        getVisitorId: () => "gruid_1",
+        getClickId: () => "grclid_1",
+        getGraid: () => "graid_1",
+      }),
+      gravityContext: (a: any) => {
+        seen.ctx = a;
+        return { sessionId: a.sessionId, user: a.user };
+      },
+    } as any;
+    const get = startGravityPixel(jwtFor("u"), "/x", {}, async () => sdk, { defer: true })!;
+    await get.whenReady!();
+    const decoded = JSON.parse(Buffer.from(get()!, "base64url").toString());
+    expect(decoded.sessionId).toBe("gr_late_session");
+    expect(seen.ctx.user).toMatchObject({ gruid: "gruid_1", grclid: "grclid_1", graid: "graid_1" });
+  });
+
   test("a JWT without a sub does not start", () => {
     expect(startGravityPixel("garbage", "/x", {}, async () => fakeSdk().sdk)).toBeUndefined();
   });

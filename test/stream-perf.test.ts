@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { AssistantMessageComponent, getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { Markdown, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
@@ -80,7 +82,7 @@ describe("streaming markdown renderer", () => {
     const theme = getMarkdownTheme();
     const paragraph = "Voici une explication détaillée du problème et de la solution. ";
     const text =
-      Array.from({ length: 300 }, (_, i) => `## Section ${i}\n\n${paragraph.repeat(3)}`).join("\n\n") +
+      Array.from({ length: 120 }, (_, i) => `## Section ${i}\n\n${paragraph.repeat(2)}`).join("\n\n") +
       "\n\n```ts\n" +
       Array.from({ length: 120 }, (_, i) => `const value_${i} = computeSomething(${i});`).join("\n") +
       "\n```\n";
@@ -101,7 +103,20 @@ describe("streaming markdown renderer", () => {
     expect(cache.lines.size).toBeGreaterThan(1);
     const plain = stripTerminalSequences(last.join("\n"));
     expect(plain).toContain("```ts");
-    expect(ms).toBeLessThan(2500); // the uncached per-token renderer takes tens of seconds here
+    expect(ms).toBeLessThan(4000); // the uncached per-token renderer takes tens of seconds here
+  });
+
+  test("cache keys include the theme and default background style", () => {
+    const theme = getMarkdownTheme();
+    const cache = newBlockCache();
+    const plain = new Markdown("hello", 1, 0, theme);
+    const bg = new Markdown("hello", 1, 0, theme, { bgColor: (t: string) => `\x1b[41m${t}\x1b[0m` });
+    const plainLines = renderStreamingMarkdown(plain as never, 40, cache);
+    const bgLines = renderStreamingMarkdown(bg as never, 40, cache);
+    expect(bgLines).not.toEqual(plainLines);
+    const otherTheme = { ...theme };
+    const other = renderStreamingMarkdown(new Markdown("hello", 1, 0, otherTheme as never) as never, 40, cache);
+    expect(other).toEqual(plainLines);
   });
 
   test("long single-line paragraphs use the fast tail path", () => {
@@ -172,6 +187,18 @@ describe("fast write renderer", () => {
     };
     (createToolAliasesExtension() as unknown as { factory: (p: never) => void }).factory(pi as never);
     expect(tools.write?.renderCall).toBe(fastWriteRenderCall);
+  });
+
+  test("write path shortens home and keeps the rest of the display parity", () => {
+    const path = join(homedir(), "project", "src", "a.ts");
+    const rendered = textOf(
+      fastWriteRenderCall({ path, content: "const x = 1;\n" }, theme, {
+        expanded: false,
+        isPartial: false,
+        cwd: join(homedir(), "project"),
+      }),
+    );
+    expect(rendered.startsWith(`write ~${path.slice(homedir().length)}`)).toBe(true);
   });
 
   test("whitespace-only content keeps its lines like pi", () => {

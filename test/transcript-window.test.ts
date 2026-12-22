@@ -117,6 +117,41 @@ describe("windowed transcript rendering", () => {
     expect(cached(rows[199]!)).toBeDefined();
   });
 
+  test("a visible uncached row whose height changed keeps lines and layout aligned", () => {
+    const dynamic = {
+      n: 1,
+      render() {
+        return Array.from({ length: this.n }, (_, i) => `dyn-${i}`);
+      },
+    };
+    const rows = Array.from({ length: 50 }, (_, i) => new Text(`row-${i}`, 0, 0));
+    const chat = new Container();
+    chat.addChild(dynamic as never);
+    for (const row of rows) chat.addChild(row as never);
+    const scrollView = { currentViewportHeight: 5, currentScrollTop: 0, followingEnd: true };
+    const mode = {
+      chatContainer: chat,
+      transcriptScrollView: scrollView,
+      ui: { terminal: { rows: 5 } },
+    };
+    installRetryErrorCollapse(
+      mode as never,
+      () => false,
+      visibleWidth,
+      { key: chatCacheKey, same: sameKey },
+      { window: true, margin: 0, headerSlack: 0 },
+    );
+    expect(chat.render(20).length).toBe(51);
+
+    scrollView.followingEnd = false;
+    scrollView.currentScrollTop = 0;
+    dynamic.n = 2;
+    const second = chat.render(20);
+    expect(second.slice(0, 3).map(plain)).toEqual(["dyn-0", "dyn-1", "row-0"]);
+    const layout = (chat as unknown as { mouseLayout?: { children: Array<{ height: number }> } }).mouseLayout!;
+    expect(layout.children[0]!.height).toBe(2);
+  });
+
   test("evicting an offscreen renderer drops its internal cache too", () => {
     const custom = {
       cache: {

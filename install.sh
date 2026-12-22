@@ -74,7 +74,16 @@ esac
 # Bump CACHE_VERSION when the SDK patches or the cached runtime layout change.
 CACHE_VERSION=2
 commit="$(git -C "$SRC_DIR" rev-parse --short=12 HEAD)"
-if [ "${FREEPI_AOT:-0}" = "1" ]; then build_kind="aot"; else build_kind="fast"; fi
+if [ "${FREEPI_AOT:-0}" = "1" ]; then
+  if bun build --help 2>&1 | grep -- '--aot' >/dev/null; then
+    build_kind="aot"
+  else
+    echo "install.sh: this Bun does not support --aot; using the fast build." >&2
+    build_kind="fast"
+  fi
+else
+  build_kind="fast"
+fi
 cache_root="${FREEPI_BUILD_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/free-pi-cli-build}"
 cache_tag="${os}-${arch_str}-bun$(bun --version)-${build_kind}"
 cache_dir="$cache_root/${commit}-${cache_tag}-v${CACHE_VERSION}"
@@ -87,19 +96,25 @@ target="$dir/free-pi-cli"
 tmp="$dir/.free-pi-cli.$$.tmp"
 build_dir=""
 lock_dir=""
+lock_owned=0
 cleanup() {
   rm -f "$tmp"
   if [ -n "$build_dir" ]; then rm -rf "$build_dir"; fi
-  if [ -n "$lock_dir" ]; then rm -rf "$lock_dir"; fi
+  if [ "$lock_owned" = "1" ] && [ -n "$lock_dir" ]; then rm -rf "$lock_dir"; fi
 }
 trap cleanup EXIT
+
+release_cache_lock() {
+  if [ "$lock_owned" = "1" ] && [ -n "$lock_dir" ]; then rm -rf "$lock_dir"; fi
+  lock_owned=0
+}
 
 acquire_cache_lock() {
   local tries=0 stale
   mkdir -p "$cache_root"
-  lock_dir="$cache_root/.lock-$cache_tag-v$CACHE_VERSION"
+  lock_dir="$cache_root/.lock-${commit}-${cache_tag}-v${CACHE_VERSION}"
   while ! mkdir "$lock_dir" 2>/dev/null; do
-    stale="$(find "$lock_dir" -maxdepth 0 -mmin +30 -print -quit 2>/dev/null || true)"
+    stale="$(find "$lock_dir" -maxdepth 0 -mmin +2 -print -quit 2>/dev/null || true)"
     if [ -n "$stale" ]; then
       rm -rf "$lock_dir"
       continue
@@ -108,6 +123,7 @@ acquire_cache_lock() {
     [ "$tries" -lt 300 ] || die "timed out waiting for the build cache lock: $lock_dir"
     sleep 1
   done
+  lock_owned=1
 }
 
 prune_build_cache() {
@@ -125,8 +141,7 @@ else
   if cache_ok; then
     echo "Using cached build ($commit, $build_kind)..."
     touch "$cache_dir" 2>/dev/null || true
-    rm -rf "$lock_dir"
-    lock_dir=""
+    release_cache_lock
   else
     echo "Installing build dependencies..."
     (cd "$SRC_DIR" && bun install >/dev/null)
@@ -135,7 +150,13 @@ else
     # built-in so only dark.json is needed and listed.
     pi_dist_dir="$SRC_DIR/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive"
     theme_js="$pi_dist_dir/theme/theme.js"
-    sed -i '/const lightPath = path.join(themesDir, "light.json");/d; /light: JSON.parse(stripBom(fs.readFileSync(lightPath, "utf-8"))),/d' "$theme_js"
+    bun -e '
+  const fs = require("fs");
+  const p = process.argv[1];
+  const s = fs.readFileSync(p, "utf8");
+  const kept = s.split("\n").filter((line) => !line.includes("const lightPath = path.join(themesDir, \"light.json\");") && !line.includes("light: JSON.parse(stripBom(fs.readFileSync(lightPath, \"utf-8\"))),") );
+  fs.writeFileSync(p, kept.join("\n"));
+  ' "$theme_js"
     # Remove the Theme row from the /settings menu (theme switching is disabled).
     selector_js="$pi_dist_dir/components/settings-selector.js"
     bun -e '
@@ -189,9 +210,14 @@ else
     echo "Building standalone binary ($build_kind)..."
     if [ "$build_kind" = "aot" ]; then
       # --aot compiles to machine code at build time: startup drops from ~400 ms to ~30 ms,
-      # but the compile takes ~18 s.
-      (cd "$SRC_DIR" && bun build src/index.ts --compile --aot --outfile "$build_dir/free-pi-cli" >/dev/null) \
-        || die "build failed"
+      # but the compile takes ~18 s. Fall back to the fast build if it still fails.
+      if ! (cd "$SRC_DIR" && bun build src/index.ts --compile --aot --outfile "$build_dir/free-pi-cli" >/dev/null); then
+        echo "install.sh: AOT build failed; falling back to the fast build." >&2
+        if ! (cd "$SRC_DIR" && bun build src/index.ts --compile --minify --outfile "$build_dir/free-pi-cli" >/dev/null); then
+          (cd "$SRC_DIR" && bun build src/index.ts --compile --outfile "$build_dir/free-pi-cli" >/dev/null) \
+            || die "build failed"
+        fi
+      fi
     else
       # Fast default: minified compile takes ~0.5 s. Older Bun without --minify falls back to plain compile.
       if ! (cd "$SRC_DIR" && bun build src/index.ts --compile --minify --outfile "$build_dir/free-pi-cli" >/dev/null); then
@@ -214,8 +240,7 @@ else
     mkdir -p "$cache_root"
     mv "$build_dir" "$cache_dir"
     build_dir=""
-    rm -rf "$lock_dir"
-    lock_dir=""
+    release_cache_lock
   fi
 fi
 
@@ -235,8 +260,33 @@ prune_build_cache
 tools_bin="$HOME/.free-pi/agent/bin"
 mkdir -p "$tools_bin"
 
+# Pinned release assets and their SHA-256 digests (Linux musl / macOS, x86_64 / arm64).
+# Update both the tag and every digest together when bumping a tool version.
+rust_tool_sha() {
+  case "$1:${arch_str}-${platform_suffix}" in
+    rg:x86_64-unknown-linux-musl) printf '%s' '54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0' ;;
+    rg:aarch64-unknown-linux-musl) printf '%s' '374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110' ;;
+    rg:x86_64-apple-darwin) printf '%s' 'aa9183b0e0bfac03c5818895ad18b75001c402d230063898abfe5a58cd413caa' ;;
+    rg:aarch64-apple-darwin) printf '%s' '5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1' ;;
+    fd:x86_64-unknown-linux-musl) printf '%s' '7e2d07fa2b8807642aaec67b7e2972a9fbe4db26fcb340a7372392db42b26694' ;;
+    fd:aarch64-unknown-linux-musl) printf '%s' '63ea52cb31586e6d98efa2f06d73d542f16c7d0c4af0f07b579aaf9714cf907a' ;;
+    fd:x86_64-apple-darwin) printf '%s' '0f02e6000a8c896cd254cf4dccc7da1e604e77a32c6783609eed5e4cb07785e3' ;;
+    fd:aarch64-apple-darwin) printf '%s' '81bf98a16d3d7230e4a9123fcede243d71ea31a577113476ed43f1cdf4773162' ;;
+  esac
+}
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    bun -e 'const c = require("node:crypto"), fs = require("node:fs"); process.stdout.write(c.createHash("sha256").update(fs.readFileSync(process.argv[1])).digest("hex"));' "$1"
+  fi
+}
+
 install_rust_tool() {
-  local tool="$1" repo="$2" candidates="$3"
+  local tool="$1" repo="$2" candidates="$3" tag="$4" expected_sha="$5"
   local asset="${repo##*/}"
   local dest="$tools_bin/$tool"
   if [ -x "$dest" ]; then return 0; fi
@@ -250,16 +300,20 @@ install_rust_tool() {
       fi
     fi
   done
-  if [ -z "$arch_str" ] || [ -z "$platform_suffix" ]; then
+  if [ -z "$arch_str" ] || [ -z "$platform_suffix" ] || [ -z "$expected_sha" ]; then
     return 1
   fi
-  local tag url tmpdir found dest_tmp
+  local url tmpdir found dest_tmp actual_sha
   dest_tmp="$dest.$$.tmp"
-  tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest" 2>/dev/null | sed -n 's#.*/tag/##p')" || true
-  [ -n "$tag" ] || return 1
   url="https://github.com/$repo/releases/download/$tag/${asset}-${tag}-${arch_str}-${platform_suffix}.tar.gz"
   tmpdir="$(mktemp -d)"
   if ! curl -fsSL -o "$tmpdir/archive.tar.gz" "$url" 2>/dev/null; then
+    rm -rf "$tmpdir"
+    return 1
+  fi
+  actual_sha="$(sha256_file "$tmpdir/archive.tar.gz" || true)"
+  if [ "$actual_sha" != "$expected_sha" ]; then
+    echo "install.sh: checksum mismatch for $tool; skipping preinstall." >&2
     rm -rf "$tmpdir"
     return 1
   fi
@@ -282,9 +336,9 @@ install_rust_tool() {
   echo "Installed $tool -> $dest"
 }
 
-install_rust_tool rg BurntSushi/ripgrep "rg" \
+install_rust_tool rg BurntSushi/ripgrep "rg" "16.0.0" "$(rust_tool_sha rg)" \
   || echo "Note: could not preinstall rg; free-pi-cli will download it on first use."
-install_rust_tool fd sharkdp/fd "fd fdfind" \
+install_rust_tool fd sharkdp/fd "fd fdfind" "v10.5.2" "$(rust_tool_sha fd)" \
   || echo "Note: could not preinstall fd; free-pi-cli will download it on first use."
 
 case ":$PATH:" in

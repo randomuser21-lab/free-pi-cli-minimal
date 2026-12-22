@@ -379,13 +379,15 @@ export function installRetryErrorCollapse(
         visBottom = Math.min(totalHeight, viewport.scrollTop + viewport.height + windowMargin);
       }
 
-      lines = new Array<string>(totalHeight).fill("");
+      lines = [];
       let y = 0;
       let evicted = false;
+      let heightChanged = false;
       for (const e of entries) {
-        const { child, height, count, hidden: isHidden } = e;
-        layout.push({ component: child, height });
+        const { child, count, hidden: isHidden } = e;
+        const height = e.height;
         if (isHidden) {
+          layout.push({ component: child, height: 0 });
           if (drawn.has(child)) drawn.delete(child);
           if (renderedChildren.has(child)) {
             dropRenderCaches(child);
@@ -430,26 +432,34 @@ export function installRetryErrorCollapse(
               renderedChildren.add(o);
             }
           }
-          const writeLen = Math.min(out.length, totalHeight - y);
-          for (let i = 0; i < writeLen; i++) lines[y + i] = out[i]!;
-        } else if (e.tempLines || drawn.has(child) || renderedChildren.has(child)) {
-          // Offscreen: drop the rendered lines and component line caches; height stays cached for scrolling.
-          if (drawn.has(child)) drawn.delete(child);
-          dropRenderCaches(child);
-          renderedChildren.delete(child);
-          evicted = true;
-          const metric = metrics.get(child);
-          if (metric) {
-            metric.height = height;
-            metric.checkedAt = nowMs;
-            if (cache) metric.key = cache.key(child);
-          } else {
-            metrics.set(child, { key: cache?.key(child), height, checkedAt: nowMs });
+          const actualHeight = out.length;
+          if (actualHeight !== height) heightChanged = true;
+          layout.push({ component: child, height: actualHeight });
+          for (let i = 0; i < actualHeight; i++) lines.push(out[i]!);
+          y += actualHeight;
+        } else {
+          if (e.tempLines || drawn.has(child) || renderedChildren.has(child)) {
+            // Offscreen: drop the rendered lines and component line caches; height stays cached for scrolling.
+            if (drawn.has(child)) drawn.delete(child);
+            dropRenderCaches(child);
+            renderedChildren.delete(child);
+            evicted = true;
+            const metric = metrics.get(child);
+            if (metric) {
+              metric.height = height;
+              metric.checkedAt = nowMs;
+              if (cache) metric.key = cache.key(child);
+            } else {
+              metrics.set(child, { key: cache?.key(child), height, checkedAt: nowMs });
+            }
           }
+          layout.push({ component: child, height });
+          for (let i = 0; i < height; i++) lines.push("");
+          y += height;
         }
-        y += height;
       }
       if (evicted) clearClamp();
+      if (heightChanged) clean = false;
     }
 
     c.mouseLayout = { width: w, children: layout };

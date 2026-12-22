@@ -277,21 +277,15 @@ export const AdNextResponseSchema = z.object({
 });
 export type AdNextResponse = z.infer<typeof AdNextResponseSchema>;
 
-// Request header carrying the client's Gravity context (gravityContext() from
-// @gravity-ai/api: pixel session/visitor ids + device signals), base64url JSON.
-export const GRAVITY_CONTEXT_HEADER = "x-gravity-context";
-/** Completion header: the click_token of the ad the client just rendered; the server records that impression first (#1931). */
-export const AD_TOKEN_HEADER = "x-freepi-ad-token";
-export const GRAVITY_CONTEXT_MAX_BYTES = 8192;
-
-// Request header carrying the session's latest user message and latest assistant reply (text only, <= 1000 chars each),
-// base64url JSON {"user"?: string, "assistant"?: string}. Sent on /ads/next only, and only after the user accepted consent.
-export const AD_CONTEXT_HEADER = "x-ad-context";
-export const AD_CONTEXT_MAX_CHARS = 1000;
-// Value of x-ad-context meaning "this user opted out of conversation text for ads" (FREEPI_NO_GRAVITY_PIXEL=1 or no current
-// consent). The CLI sends it on /ads/next and on every completion. The server then keeps no copy of the conversation and sends
-// Gravity only the generic placeholder message.
-export const AD_CONTEXT_OPT_OUT = "none";
+// Header constants live in the zod-free ./constants module; re-exported here for API compatibility.
+export {
+  AD_CONTEXT_HEADER,
+  AD_CONTEXT_MAX_CHARS,
+  AD_CONTEXT_OPT_OUT,
+  AD_TOKEN_HEADER,
+  GRAVITY_CONTEXT_HEADER,
+  GRAVITY_CONTEXT_MAX_BYTES,
+} from "./constants";
 
 // ---- GET /client-version ----
 

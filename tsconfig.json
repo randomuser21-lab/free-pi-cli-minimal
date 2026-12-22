@@ -15,7 +15,8 @@
     "paths": {
       "@freepi/shared": ["./src/vendor/shared/index.ts"],
       "@freepi/shared/*": ["./src/vendor/shared/*.ts"],
-      "@freepi/pi-ads": ["./src/vendor/pi-ads/index.ts"]
+      "@freepi/pi-ads": ["./src/vendor/pi-ads/index.ts"],
+      "@freepi/pi-mcp-cli": ["./node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/cli.js"]
     }
   },
   "include": ["src/**/*.ts", "test/**/*.ts"]

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { checkClientVersion } from "../src/update-check";
+import { ClientVersionResponseSchema } from "../src/vendor/shared/api";
 
 function fakeFetch(handler: () => Response | Promise<Response>): typeof fetch {
   return (async () => handler()) as unknown as typeof fetch;
@@ -62,6 +63,85 @@ describe("checkClientVersion failures", () => {
         fakeFetch(() => infiniteExperiment),
       ),
     ).toEqual({ action: "ok", failed: true });
+  });
+
+  test("manual parser matches the zod schema on full model catalogs and rejects the same bad fields", async () => {
+    const payload = {
+      min: "0.1.0",
+      latest: "0.3.0",
+      model: "Default",
+      default_model: "default-id",
+      notice: "hello",
+      models: [
+        {
+          id: "m1",
+          name: "Model 1",
+          section: "main",
+          tier: "premium",
+          input_credits_per_mtok: 100,
+          output_credits_per_mtok: 0,
+          display_name: "M1",
+          free: false,
+          access: "free_unlimited",
+          usage_x: "0.5",
+          note: null,
+          unavailable: false,
+          healthy: true,
+          vision: true,
+          checkpoint: "1214",
+          stats_id: "stats-1",
+          prompt_cache: {
+            supported: true,
+            short: 300,
+            long: 3600,
+            supports_long_retention: true,
+            refreshes_on_hit: null,
+          },
+        },
+      ],
+      experiments: { resume_on_launch: { variant: "treatment", recent_hours: 12, extra: "kept" } },
+      min_desktop_version: "1.0.0",
+      latest_web_version: "2.0.0",
+      desktop_download_url: "https://example.test/app",
+      unknown_top_level: { ignored: true },
+    };
+    const zod = ClientVersionResponseSchema.safeParse(payload);
+    expect(zod.success).toBe(true);
+    if (!zod.success) return;
+    const expected = {
+      action: "block" as const,
+      latest: zod.data.latest,
+      min: zod.data.min,
+      ...(zod.data.model !== undefined ? { model: zod.data.model } : {}),
+      ...(zod.data.models !== undefined ? { models: zod.data.models } : {}),
+      ...(zod.data.notice !== undefined ? { notice: zod.data.notice } : {}),
+      ...(zod.data.experiments !== undefined ? { experiments: zod.data.experiments } : {}),
+    };
+    expect(
+      await checkClientVersion(
+        "https://api.test",
+        "0.0.1",
+        fakeFetch(() => Response.json(payload)),
+      ),
+    ).toEqual(expected);
+
+    for (const bad of [
+      { ...payload, models: [{ id: "m1", name: "M1", prompt_cache: { supported: true, short: 0 } }] },
+      { ...payload, models: [{ id: "m1", name: "M1", access: "other" }] },
+      { ...payload, experiments: { x: { variant: "treatment", recent_hours: "12" } } },
+    ]) {
+      expect(ClientVersionResponseSchema.safeParse(bad).success).toBe(false);
+      expect(
+        await checkClientVersion(
+          "https://api.test",
+          "0.3.0",
+          fakeFetch(() => Response.json(bad)),
+        ),
+      ).toEqual({
+        action: "ok",
+        failed: true,
+      });
+    }
   });
 
   test("a hung server times out (short injected timeout)", async () => {

@@ -32,7 +32,8 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 
 - `install.sh`: one-line install that clones the repo and builds a standalone
   binary with Bun (no npm, no Node at runtime) and preinstalls `rg`/`fd` in
-  `~/.free-pi/agent/bin`. Builds are cached in `~/.cache/free-pi-cli-build` by
+  `~/.free-pi/agent/bin` (system links first; downloads use pinned releases with
+  SHA-256 verification). Builds are cached in `~/.cache/free-pi-cli-build` by
   commit/platform/Bun/build mode/patch version; repeat installs reuse the
   cached binary and runtime assets. The default fast `--minify` build takes
   ~0.5 s (fresh local install ~1.6 s, cached ~0.3 s) instead of ~18 s for
@@ -67,9 +68,10 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   searches still use pi's implementation). Same output/notices, ~2× faster
   on 100-match searches (69 ms → 33 ms locally).
 - Gravity startup: the Gravity pixel SDK load is deferred until launch/TUI init
-  and awaited only before `/ads/next`; the compiled installer also stubs the
-  SDK's unused `axios` import (pixel uses fetch), removing the axios module
-  graph from startup while keeping the Gravity SDK pixel and headers intact.
+  and awaited only before `/ads/next` (including its session id, with a bounded
+  wait); the compiled installer also stubs the SDK's unused `axios` import
+  (pixel uses fetch), removing the axios module graph from startup while keeping
+  the Gravity SDK pixel and headers intact.
 - Tooling/tests: Biome 2.6.11 lint+format (`bun run lint`, `bun run lint:fix`)
   with zero diagnostics; typecheck and lint run through Bun; test theme fixtures
   no longer depend on `PI_PACKAGE_DIR`; the shell-sandbox unit tests use a

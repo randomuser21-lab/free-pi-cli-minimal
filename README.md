@@ -29,6 +29,9 @@ Then run `free-pi-cli`.
   `free-pi-cli` on `PATH`, else `/usr/local/bin` if writable, else
   `~/.local/bin`.
 - Supported: Linux and macOS (x64 and arm64).
+- Preinstalled tools: `rg` and `fd` are linked into `~/.free-pi/agent/bin` when
+  the system has them; otherwise pinned GitHub releases are downloaded and
+  checked against SHA-256 digests before use.
 
 ## Usage
 
