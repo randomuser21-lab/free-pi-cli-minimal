@@ -231,6 +231,31 @@ describe("renderer by mode", () => {
     expect(redraws).toBe(2);
   });
 
+  test("session compaction releases pre-compaction row redraw closures and pinned ids", () => {
+    const s = setup();
+    const r = s.resolver("bash", () => undefined);
+    r.renderCall({}, theme, rctx({ toolCallId: "t1", invalidate: () => {} }));
+    r.renderResult(
+      out("boom"),
+      { expanded: false, isPartial: false },
+      theme,
+      rctx({ toolCallId: "t2", isError: true, invalidate: () => {} }),
+    );
+    expect(s.view.redraws.size).toBe(2);
+    expect(s.view.isPinned("t2")).toBe(true);
+    s.handlers.get("session_before_compact")!({}, s.ctx);
+    expect(s.view.redraws.size).toBe(0);
+    expect(s.view.isPinned("t2")).toBe(false);
+    // Rows re-rendered after compaction register fresh closures.
+    r.renderResult(
+      out("ok"),
+      { expanded: false, isPartial: false },
+      theme,
+      rctx({ toolCallId: "t3", invalidate: () => {} }),
+    );
+    expect(s.view.redraws.size).toBe(1);
+  });
+
   test("session shutdown releases row redraw closures and pinned ids", () => {
     const s = setup();
     const r = s.resolver("bash", () => undefined);

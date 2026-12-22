@@ -570,6 +570,8 @@ export function registerToolView(
     pinned.clear();
   };
   pi.on("session_start", clearSessionRows);
+  // Compaction rebuilds the chat; release the old rows' components (and args/output) before that.
+  pi.on("session_before_compact", clearSessionRows);
   pi.on("session_shutdown", () => {
     stopTimer();
     clearSessionRows();

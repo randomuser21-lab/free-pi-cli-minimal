@@ -150,4 +150,7 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   session resumes use a sidecar byte-offset index (`.jsonl.idx`) updated on append/rewrite
   (50 MB / 5 000-entry session: ~270 ms → ~50 ms on resume, ~15 MB RSS delta); and
   `buildSessionProjection` reuses the previous projection incrementally for append-only
-  message turns. `CACHE_VERSION` is now 9.
+  message turns. Session open is now cooperative (`freePiOpenAsync` yields to the TUI every
+  128 lines when scanning, while the sidecar path resumes without scanning), compaction
+  releases old tool-row closures/pins, and live append offsets + memoized lazy getters avoid
+  rescanning and re-reading transcript rows. `CACHE_VERSION` is now 9.

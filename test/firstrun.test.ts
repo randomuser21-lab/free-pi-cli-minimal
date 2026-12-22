@@ -464,6 +464,36 @@ describe("session manager resolution", () => {
     expect(calls).toEqual([`findById:${cwd}:session-1:${sessionDir}`, `open:/tmp/session-1.jsonl:${sessionDir}`]);
   });
 
+  test("prefers the cooperative freePiOpenAsync open when the patched SDK provides it", async () => {
+    const cwd = tempDir();
+    const sessionDir = join(cwd, "sessions");
+    const calls: string[] = [];
+    const opened = {} as Awaited<ReturnType<typeof createSessionManager>>;
+    const api = {
+      findById: (listedCwd: string, id: string, listedSessionDir?: string) => {
+        calls.push(`findById:${listedCwd}:${id}:${listedSessionDir}`);
+        return "/tmp/session-async.jsonl";
+      },
+      freePiOpenAsync: async (path: string, openedSessionDir?: string) => {
+        calls.push(`openAsync:${path}:${openedSessionDir}`);
+        return opened;
+      },
+      open: () => {
+        throw new Error("must not use sync open when freePiOpenAsync exists");
+      },
+      create: () => {
+        throw new Error("must not create");
+      },
+    };
+
+    const result = await createSessionManager(cwd, sessionDir, "session-1", api);
+    expect(result).toBe(opened);
+    expect(calls).toEqual([
+      `findById:${cwd}:session-1:${sessionDir}`,
+      `openAsync:/tmp/session-async.jsonl:${sessionDir}`,
+    ]);
+  });
+
   test("rejects a missing session id without listing or creating a session", async () => {
     const cwd = tempDir();
     const sessionDir = join(cwd, "sessions");

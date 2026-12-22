@@ -753,8 +753,227 @@ function patchLazySessionLoading(piDist: string): void {
     "}",
     "",
   ].join("\n");
-  const after = before.slice(0, start) + code + before.slice(end);
+  const asyncCode = `
+// freePiLazyLoadAsync: cooperative scanner for large transcripts so /resume keeps the TUI responsive.
+async function freePiScanJsonlLinesAsync(filePath, onLine, yieldEvery) {
+    const fd = openSync(filePath, "r");
+    let unterminatedTail = false;
+    try {
+        const buffer = Buffer.allocUnsafe(SESSION_READ_BUFFER_SIZE);
+        let pending = null;
+        let pendingStart = 0;
+        let fileOffset = 0;
+        let lineCount = 0;
+        const yieldNow = () => new Promise((resolve) => setImmediate(resolve));
+        while (true) {
+            const bytesRead = readSync(fd, buffer, 0, buffer.length, null);
+            if (bytesRead === 0)
+                break;
+            let lineStart = 0;
+            let newlineIndex = buffer.indexOf(10, lineStart);
+            while (newlineIndex !== -1 && newlineIndex < bytesRead) {
+                if (pending) {
+                    const bytes = Buffer.concat([pending, buffer.subarray(lineStart, newlineIndex)]);
+                    onLine(bytes, pendingStart);
+                }
+                else {
+                    onLine(buffer.subarray(lineStart, newlineIndex), fileOffset + lineStart);
+                }
+                pending = null;
+                lineStart = newlineIndex + 1;
+                newlineIndex = buffer.indexOf(10, lineStart);
+                lineCount++;
+                if (yieldEvery > 0 && lineCount % yieldEvery === 0)
+                    await yieldNow();
+            }
+            if (lineStart < bytesRead) {
+                const tail = buffer.subarray(lineStart, bytesRead);
+                if (!pending) {
+                    pendingStart = fileOffset + lineStart;
+                    pending = Buffer.from(tail);
+                }
+                else {
+                    pending = Buffer.concat([pending, tail]);
+                }
+            }
+            fileOffset += bytesRead;
+        }
+        if (pending) {
+            unterminatedTail = true;
+            onLine(pending, pendingStart);
+        }
+    }
+    finally {
+        closeSync(fd);
+    }
+    return unterminatedTail;
+}
+async function freePiFindLastCompactionStartAsync(filePath, yieldEvery) {
+    let lastCompactionStart = -1;
+    await freePiScanJsonlLinesAsync(filePath, (bytes, start) => {
+        if (bytes.indexOf(FREE_PI_COMPACTION_MARKER) === -1)
+            return;
+        const raw = bytes.toString("utf8");
+        if (!raw.includes('"type":"compaction"'))
+            return;
+        try {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.type === "compaction")
+                lastCompactionStart = start;
+        }
+        catch {
+        }
+    }, yieldEvery);
+    return lastCompactionStart;
+}
+function freePiCreateLoaderState(resolvedFilePath) {
+    return {
+        filePath: resolvedFilePath,
+        fd: undefined,
+        offsets: new Map(),
+        read(offset, length) {
+            try {
+                if (this.fd === undefined)
+                    this.fd = openSync(this.filePath, "r");
+                const buffer = Buffer.allocUnsafe(length);
+                let read = 0;
+                while (read < length) {
+                    const n = readSync(this.fd, buffer, read, length - read, offset + read);
+                    if (n <= 0)
+                        return null;
+                    read += n;
+                }
+                return buffer.toString("utf8");
+            }
+            catch {
+                return null;
+            }
+        },
+    };
+}
+async function freePiLoadEntriesFromFileAsync(filePath, options = {}) {
+    const resolvedFilePath = normalizePath(filePath);
+    if (!existsSync(resolvedFilePath))
+        return [];
+    const yieldEvery = options && typeof options.yieldEvery === "number" && options.yieldEvery >= 0 ? Math.floor(options.yieldEvery) : 128;
+    const lastCompactionStart = await freePiFindLastCompactionStartAsync(resolvedFilePath, yieldEvery);
+    const entries = [];
+    const state = freePiCreateLoaderState(resolvedFilePath);
+    let hasLazyStubs = false;
+    const unterminatedTail = await freePiScanJsonlLinesAsync(resolvedFilePath, (bytes, start) => {
+        const length = bytes.length;
+        if (length === 0)
+            return;
+        const raw = bytes.toString("utf8");
+        if (!raw.trim())
+            return;
+        let entry;
+        if (lastCompactionStart >= 0 && start < lastCompactionStart) {
+            const redacted = freePiRedactMessageEntry(raw);
+            if (redacted) {
+                try {
+                    const parsed = JSON.parse(redacted.text);
+                    if (parsed && parsed.type === "message" && parsed.message && typeof parsed.message === "object") {
+                        entry = parsed;
+                        if (redacted.hasContent || redacted.hasDetails)
+                            hasLazyStubs = true;
+                        if (redacted.hasContent)
+                            freePiDefineLazyField(parsed.message, "content", state, start, length);
+                        if (redacted.hasDetails)
+                            freePiDefineLazyField(parsed.message, "details", state, start, length);
+                    }
+                }
+                catch {
+                }
+            }
+        }
+        if (!entry)
+            entry = parseSessionEntryLine(raw);
+        if (entry) {
+            entries.push(entry);
+            if (typeof entry.id === "string")
+                state.offsets.set(entry.id, { offset: start, length });
+        }
+    }, yieldEvery);
+    if (entries.length === 0)
+        return entries;
+    const header = entries[0];
+    if (header.type !== "session" || typeof header.id !== "string")
+        return [];
+    if (unterminatedTail)
+        appendFileSync(resolvedFilePath, "\\n");
+    if (hasLazyStubs) {
+        try {
+            if (state.fd === undefined)
+                state.fd = openSync(resolvedFilePath, "r");
+        }
+        catch {
+        }
+    }
+    Object.defineProperty(entries, FREE_PI_LAZY_LOAD_STATE, { value: state, enumerable: false, configurable: true });
+    return entries;
+}
+async function freePiOpenSessionManagerAsync(path, sessionDir, cwdOverride, options = {}) {
+    const resolvedPath = resolvePath(path);
+    let header = null;
+    let preloadedFileEntries;
+    if (existsSync(resolvedPath)) {
+        if (typeof SessionManager.freePiLoadEntriesFromSidecar === "function")
+            preloadedFileEntries = SessionManager.freePiLoadEntriesFromSidecar(resolvedPath);
+        if (!preloadedFileEntries)
+            preloadedFileEntries = await freePiLoadEntriesFromFileAsync(resolvedPath, options);
+        const firstEntry = preloadedFileEntries[0];
+        if (firstEntry && firstEntry.type === "session")
+            header = firstEntry;
+        else if (cwdOverride === undefined) {
+            try {
+                header = readSessionHeader(resolvedPath);
+            }
+            catch (error) {
+                if (!(error instanceof SessionHeaderScanLimitError))
+                    throw error;
+            }
+        }
+    }
+    const cwd = cwdOverride ?? (header ? getSessionHeaderCwd(header) : undefined) ?? process.cwd();
+    const dir = sessionDir ? normalizePath(sessionDir) : resolve(resolvedPath, "..");
+    return new SessionManager(cwd, dir, resolvedPath, true, undefined, preloadedFileEntries);
+}
+`;
+  let after = before.slice(0, start) + code + asyncCode + before.slice(end);
+  const classMarker = "export class SessionManager {";
+  if (after.includes(classMarker) && !after.includes("static freePiOpenAsync(")) {
+    after = after.replace(
+      classMarker,
+      () => `${classMarker}
+    static freePiLoadEntriesAsync(filePath, options) {
+        return freePiLoadEntriesFromFileAsync(filePath, options);
+    }
+    static freePiOpenAsync(path, sessionDir, cwdOverride, options) {
+        return freePiOpenSessionManagerAsync(path, sessionDir, cwdOverride, options);
+    }`,
+    );
+  }
   writeIfChanged(sessionManagerPath, before, after);
+
+  // /resume switches the live TUI session through this runtime method: await the cooperative open
+  // so the TUI keeps rendering while a large transcript loads.
+  const runtimePath = join(piDist, "core", "agent-session-runtime.js");
+  if (existsSync(runtimePath)) {
+    const runtimeBefore = read(runtimePath);
+    if (!runtimeBefore.includes("freePiOpenAsync")) {
+      const target =
+        "        const sessionManager = SessionManager.open(sessionPath, undefined, options?.cwdOverride);";
+      if (runtimeBefore.includes(target)) {
+        const replacement = [
+          '        const sessionManager = typeof SessionManager.freePiOpenAsync === "function"',
+          "            ? await SessionManager.freePiOpenAsync(sessionPath, undefined, options?.cwdOverride)",
+          "            : SessionManager.open(sessionPath, undefined, options?.cwdOverride);",
+        ].join("\n");
+        writeIfChanged(runtimePath, runtimeBefore, runtimeBefore.replace(target, replacement));
+      }
+    }
+  }
 }
 
 export function patchSurrogateSanitizer(modules: string): void {

@@ -36,7 +36,52 @@ const EXTENSION_RUNNER_PATCHED = Symbol.for("free-pi.extension-runner-resilience
 const BOUNDARY_PATCHED = Symbol.for("free-pi.agent-session-boundary-lazy");
 const PROJECTION_PATCHED = Symbol.for("free-pi.session-manager-projection-memo");
 const MEMORY_PATCHED = Symbol.for("free-pi.session-manager-memory-release");
+const LAZY_LOAD_STATE = Symbol.for("free-pi.lazy-load-state");
+const SIDECAR_LOADED = Symbol.for("free-pi.sidecar-loaded");
 const LAZY_ENTRIES = new WeakSet<object>();
+
+interface EntryOffset {
+  offset: number;
+  length: number;
+}
+
+// Offsets of lines appended during this session, so a compaction can release live
+// history without re-reading and re-parsing the whole transcript file.
+const appendedOffsets = new WeakMap<object, Map<string, EntryOffset>>();
+
+function entryIdOf(entry: unknown): string | undefined {
+  if (typeof entry !== "object" || entry === null) return undefined;
+  const id = (entry as { id?: unknown }).id;
+  return typeof id === "string" ? id : undefined;
+}
+
+function fileSize(file: string): number | undefined {
+  try {
+    return statSync(file).size;
+  } catch {
+    return undefined;
+  }
+}
+
+function hasCompactionEntry(entries: unknown): boolean {
+  return (
+    Array.isArray(entries) &&
+    entries.some(
+      (entry) => typeof entry === "object" && entry !== null && (entry as { type?: unknown }).type === "compaction",
+    )
+  );
+}
+
+function offsetsMapFromFile(file: string, entries: unknown[]): Map<string, EntryOffset> {
+  const offsetList = lineOffsetsOfFile(file);
+  const offsets = new Map<string, EntryOffset>();
+  if (!offsetList || offsetList.length !== entries.length) return offsets;
+  for (let i = 0; i < entries.length; i++) {
+    const id = entryIdOf(entries[i]);
+    if (id !== undefined) offsets.set(id, offsetList[i]!);
+  }
+  return offsets;
+}
 
 type NoticeSink = (message: string) => void;
 
@@ -194,7 +239,12 @@ function sidecarStub(entry: unknown): { json: string; flags: number } {
     if (Object.hasOwn(message, "details")) flags |= 2;
     const stubMessage: Record<string, unknown> = {};
     for (const key of Object.keys(message)) {
-      if (key !== "content" && key !== "details") stubMessage[key] = message[key];
+      // Keep property order stable while avoiding reads of lazy fields.
+      if (key === "content" || key === "details") {
+        stubMessage[key] = null;
+        continue;
+      }
+      stubMessage[key] = message[key];
     }
     return { json: JSON.stringify({ ...record, message: stubMessage }), flags };
   }
@@ -203,7 +253,7 @@ function sidecarStub(entry: unknown): { json: string; flags: number } {
 
 function writeSidecarFromEntries(file: string, entries: unknown[]): void {
   try {
-    if (!Array.isArray(entries) || entries.length === 0) return;
+    if (!Array.isArray(entries) || entries.length === 0 || !hasCompactionEntry(entries)) return;
     const resolved = resolve(file);
     const offsets = lineOffsetsOfFile(resolved);
     if (!offsets || offsets.length !== entries.length) return;
@@ -323,6 +373,7 @@ function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
     const needsReadFd = records.slice(0, lastCompactionIndex).some((record) => record.flags !== 0);
     fd = openSync(file, "r");
     const entries: unknown[] = [];
+    const offsets = new Map<string, EntryOffset>();
     for (let i = 0; i < lastCompactionIndex; i++) {
       const record = records[i]!;
       let entry: Record<string, unknown>;
@@ -343,6 +394,7 @@ function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
         if (record.flags & 2) attachSidecarLazyField(message, "details", fd, record.offset, record.length);
         LAZY_ENTRIES.add(entry);
       }
+      if (typeof entry.id === "string") offsets.set(entry.id, { offset: record.offset, length: record.length });
       entries.push(entry);
     }
     // Parse entries from the last compaction onward in one read so the live tail is fully hydrated.
@@ -366,11 +418,17 @@ function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
       } catch {
         return undefined;
       }
+      const record = records[lastCompactionIndex + parsedCount];
+      if (record && typeof entry.id === "string") {
+        offsets.set(entry.id, { offset: record.offset, length: record.length });
+      }
       entries.push(entry);
       parsedCount++;
     }
     if (parsedCount !== expected) return undefined;
     if (entries.length !== records.length) return undefined;
+    Object.defineProperty(entries, LAZY_LOAD_STATE, { value: { offsets }, enumerable: false, configurable: true });
+    Object.defineProperty(entries, SIDECAR_LOADED, { value: true, enumerable: false, configurable: true });
     if (!needsReadFd) {
       closeSync(fd);
       fd = undefined;
@@ -415,9 +473,13 @@ function readSidecarLastEnd(idxFile: string): number | undefined {
   }
 }
 
-function appendSidecarEntry(file: string, entry: unknown, startOffset: number): void {
+function appendSidecarEntry(file: string, entry: unknown, startOffset: number, entries: unknown[]): void {
   const idxFile = sidecarPathFor(resolve(file));
-  if (!existsSync(idxFile)) return;
+  if (!existsSync(idxFile)) {
+    // Sidecars are only useful once a compaction exists; create one when the first compaction lands.
+    if (hasCompactionEntry(entries)) writeSidecarFromEntries(file, entries);
+    return;
+  }
   if (readSidecarLastEnd(idxFile) !== startOffset) {
     removeSidecar(file);
     return;
@@ -437,16 +499,69 @@ function appendSidecarEntry(file: string, entry: unknown, startOffset: number): 
   }
 }
 
-function writeEntriesAtomicallyTo(sessionFile: string, entries: unknown[]): void {
+function writeEntriesAtomicallyTo(sessionFile: string, entries: unknown[]): Map<string, EntryOffset> {
+  const offsets = new Map<string, EntryOffset>();
+  // Materialize cached lazy values before truncating the file the lazy reader points at.
+  materializeLazyFields(entries);
   mkdirSync(dirname(sessionFile), { recursive: true });
   const fd = openSync(sessionFile, "w");
   try {
+    let offset = 0;
     for (const entry of entries) {
-      writeFileSync(fd, `${JSON.stringify(entry)}\n`);
+      const line = `${JSON.stringify(entry)}\n`;
+      writeFileSync(fd, line);
+      const length = Buffer.byteLength(line, "utf8");
+      const id = entryIdOf(entry);
+      if (id !== undefined) offsets.set(id, { offset, length });
+      offset += length;
     }
   } finally {
     closeSync(fd);
   }
+  return offsets;
+}
+
+function trackAppendedEntry(
+  sm: object,
+  entry: unknown,
+  beforeSize: number | undefined,
+  afterSize: number | undefined,
+): void {
+  if (beforeSize === undefined || afterSize === undefined || afterSize <= beforeSize) return;
+  const id = entryIdOf(entry);
+  if (id === undefined) return;
+  let offsets = appendedOffsets.get(sm);
+  if (!offsets) {
+    offsets = new Map();
+    appendedOffsets.set(sm, offsets);
+  }
+  offsets.set(id, { offset: beforeSize, length: afterSize - beforeSize });
+}
+
+function materializeLazyFields(entries: unknown): void {
+  if (!Array.isArray(entries)) return;
+  for (const raw of entries) {
+    const entry = raw as { type?: unknown; message?: Record<string, unknown> } | null;
+    if (entry?.type !== "message" || !entry.message || typeof entry.message !== "object") continue;
+    for (const key of ["content", "details"]) {
+      const desc = Object.getOwnPropertyDescriptor(entry.message, key);
+      if (desc && typeof desc.get === "function") {
+        try {
+          void entry.message[key];
+        } catch {
+          // best effort: rewriting must not be stopped by a broken lazy entry
+        }
+      }
+    }
+  }
+}
+
+function syncSidecarFromEntries(file: string, entries: unknown[]): void {
+  if (!hasCompactionEntry(entries)) {
+    removeSidecar(file);
+    return;
+  }
+  writeSidecarFromEntries(file, entries);
 }
 
 function noticeKeyFor(sm: SessionManagerLike): string {
@@ -478,26 +593,38 @@ export function patchSessionManagerPrototype(
     if (!this.persist || !this.sessionFile) return;
     try {
       mkdirSync(dirname(this.sessionFile), { recursive: true });
+      // _rewriteFile truncates the transcript in place: materialize lazy fields before that.
+      materializeLazyFields(this.fileEntries);
       origRewrite.call(this);
       removeSidecar(this.sessionFile);
+      appendedOffsets.delete(this);
+      if (Array.isArray(this.fileEntries)) {
+        appendedOffsets.set(this, offsetsMapFromFile(this.sessionFile, this.fileEntries));
+        writeSidecarFromEntries(this.sessionFile, this.fileEntries);
+      }
     } catch (err) {
       removeSidecar(this.sessionFile);
+      appendedOffsets.delete(this);
       notifyPersistFailure(this, err);
     }
   };
 
   if (typeof origSetSessionFile === "function") {
     p._setSessionFile = function (this: SessionManagerLike, sessionFile: string, preloadedFileEntries?: unknown[]) {
-      if (preloadedFileEntries === undefined && this.persist && typeof sessionFile === "string") {
+      let entriesToLoad = preloadedFileEntries;
+      let loadedFromSidecar = false;
+      if (entriesToLoad === undefined && this.persist && typeof sessionFile === "string") {
         const fromSidecar = loadEntriesFromSidecar(sessionFile);
         if (fromSidecar) {
-          origSetSessionFile.call(this, sessionFile, fromSidecar);
-          return;
+          entriesToLoad = fromSidecar;
+          loadedFromSidecar = true;
         }
+      } else if (entriesToLoad !== undefined && typeof entriesToLoad === "object") {
+        loadedFromSidecar = (entriesToLoad as unknown as Record<symbol, unknown>)[SIDECAR_LOADED] === true;
       }
-      origSetSessionFile.call(this, sessionFile, preloadedFileEntries);
-      if (preloadedFileEntries === undefined && this.persist && this.sessionFile && Array.isArray(this.fileEntries)) {
-        writeSidecarFromEntries(this.sessionFile, this.fileEntries);
+      origSetSessionFile.call(this, sessionFile, entriesToLoad);
+      if (!loadedFromSidecar && this.persist && this.sessionFile && Array.isArray(this.fileEntries)) {
+        syncSidecarFromEntries(this.sessionFile, this.fileEntries);
       }
     };
   }
@@ -515,27 +642,31 @@ export function patchSessionManagerPrototype(
           // If an empty placeholder file exists before first flush, populate it cleanly rather than failing on O_EXCL ("wx").
           const size = statSync(file).size;
           if (size === 0) {
-            writeEntriesAtomicallyTo(file, entries);
+            appendedOffsets.set(this, writeEntriesAtomicallyTo(file, entries));
             this.flushed = true;
-            writeSidecarFromEntries(file, entries);
+            syncSidecarFromEntries(file, entries);
             return;
           }
         }
+        const beforeSize = fileSize(file);
         origPersist.call(this, entry);
-        writeSidecarFromEntries(file, entries);
+        trackAppendedEntry(this, entry, beforeSize, fileSize(file));
+        appendedOffsets.set(this, offsetsMapFromFile(file, entries));
+        syncSidecarFromEntries(file, entries);
         return;
       }
 
       if (!existsSync(file)) {
         // Transcript file or directory was removed mid-session: recreate directory and full header+history cleanly.
-        writeEntriesAtomicallyTo(file, entries);
-        writeSidecarFromEntries(file, entries);
+        appendedOffsets.set(this, writeEntriesAtomicallyTo(file, entries));
+        syncSidecarFromEntries(file, entries);
         return;
       }
 
-      const startOffset = statSync(file).size;
+      const startOffset = fileSize(file);
       origPersist.call(this, entry);
-      appendSidecarEntry(file, entry, startOffset);
+      trackAppendedEntry(this, entry, startOffset, fileSize(file));
+      appendSidecarEntry(file, entry, startOffset ?? 0, entries);
     } catch (err) {
       const code = errorCode(err);
       const canOverwriteEmpty =
@@ -550,9 +681,9 @@ export function patchSessionManagerPrototype(
         })();
       if (code === "ENOENT" || canOverwriteEmpty) {
         try {
-          writeEntriesAtomicallyTo(file, entries);
+          appendedOffsets.set(this, writeEntriesAtomicallyTo(file, entries));
           this.flushed = true;
-          writeSidecarFromEntries(file, entries);
+          syncSidecarFromEntries(file, entries);
           return;
         } catch (recoveryErr) {
           notifyPersistFailure(this, recoveryErr);
@@ -825,6 +956,15 @@ function compactedPathEntries(sm: {
   return path.slice(0, end).filter((entry) => entry.type === "message");
 }
 
+function hasLazyField(message: Record<string, unknown> | undefined): boolean {
+  if (!message) return false;
+  for (const key of ["content", "details"]) {
+    const desc = Object.getOwnPropertyDescriptor(message, key);
+    if (desc && typeof desc.get === "function") return true;
+  }
+  return false;
+}
+
 function releaseCompactedHistory(sm: {
   persist?: boolean;
   sessionFile?: string;
@@ -833,7 +973,7 @@ function releaseCompactedHistory(sm: {
   byId?: Map<string, unknown>;
 }): void {
   if (!sm.persist || !sm.sessionFile || !Array.isArray(sm.fileEntries)) return;
-  const oldEntries = compactedPathEntries(sm).filter(
+  const candidates = compactedPathEntries(sm).filter(
     (entry) =>
       !LAZY_ENTRIES.has(entry) &&
       entry.message &&
@@ -841,14 +981,20 @@ function releaseCompactedHistory(sm: {
       typeof entry.id === "string" &&
       typeof sm.sessionFile === "string",
   );
+  // Entries the transcript loader or sidecar already installed lazy getters for need no second reader.
+  const oldEntries: LazyEntry[] = [];
+  for (const entry of candidates) {
+    if (hasLazyField(entry.message)) {
+      LAZY_ENTRIES.add(entry);
+      continue;
+    }
+    oldEntries.push(entry);
+  }
   if (oldEntries.length === 0) return;
   const file = sm.sessionFile;
-  const loadState = (
-    sm.fileEntries as unknown as Record<
-      symbol,
-      { offsets?: Map<string, { offset: number; length: number }> } | undefined
-    >
-  )[Symbol.for("free-pi.lazy-load-state")];
+  const loadState = (sm.fileEntries as unknown as Record<symbol, { offsets?: Map<string, EntryOffset> } | undefined>)[
+    LAZY_LOAD_STATE
+  ];
   let state = lazyFileStates.get(sm);
   if (!state || state.file !== file) {
     let fd: number;
@@ -857,9 +1003,13 @@ function releaseCompactedHistory(sm: {
     } catch {
       return;
     }
-    const offsets = new Map<string, { offset: number; length: number }>();
+    const offsets = new Map<string, EntryOffset>();
     if (loadState?.offsets instanceof Map) {
       for (const [id, pos] of loadState.offsets) offsets.set(id, pos);
+    }
+    const appended = appendedOffsets.get(sm);
+    if (appended) {
+      for (const [id, pos] of appended) offsets.set(id, pos);
     }
     state = { file, fd, offsets };
     lazyFileStates.set(sm, state);
@@ -888,15 +1038,26 @@ function releaseCompactedHistory(sm: {
       pick: (entry: { message?: Record<string, unknown> }) => unknown,
     ) => {
       if (!Object.hasOwn(target, key)) return;
+      let loaded = false;
+      let value: unknown;
       let overridden = false;
       let override: unknown;
       Object.defineProperty(target, key, {
         enumerable: true,
         configurable: true,
-        get: () => (overridden ? override : pick(readEntry() ?? {})),
-        set: (value: unknown) => {
+        get: () => {
+          if (overridden) return override;
+          if (loaded) return value;
+          const parsed = readEntry();
+          if (parsed) {
+            value = pick(parsed);
+            loaded = true;
+          }
+          return value;
+        },
+        set: (next: unknown) => {
           overridden = true;
-          override = value;
+          override = next;
         },
       });
     };
@@ -942,6 +1103,12 @@ export function patchSessionManagerMemoryRelease(proto: object): void {
 export function installSessionResilience(opts?: { onNotice?: NoticeSink }): void {
   if (opts?.onNotice) {
     defaultNotifier.setNoticeSink(opts.onNotice);
+  }
+  const sessionManagerCtor = SessionManager as unknown as {
+    freePiLoadEntriesFromSidecar?: (path: string) => unknown[] | undefined;
+  };
+  if (typeof sessionManagerCtor.freePiLoadEntriesFromSidecar !== "function") {
+    sessionManagerCtor.freePiLoadEntriesFromSidecar = loadEntriesFromSidecar;
   }
   patchSessionManagerPrototype(SessionManager.prototype, defaultNotifier);
   patchSessionManagerMemoryRelease(SessionManager.prototype);

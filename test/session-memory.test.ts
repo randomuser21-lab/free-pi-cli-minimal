@@ -366,4 +366,61 @@ describe("M1 lazy compacted history", () => {
     expect(roundTrip).toContain("old result");
     expect(roundTrip).toContain("d".repeat(4000));
   });
+
+  test("M2b cooperative async open yields while loading and matches the sync loader", async () => {
+    const cwd = tempDir("freepi-async-cwd-");
+    const sessionDir = join(tempDir("freepi-async-root-"), "sessions");
+    const sm = SessionManager.create(cwd, sessionDir);
+    const file = sm.getSessionFile()!;
+    let keptId = "";
+    for (let i = 0; i < 160; i++) {
+      keptId = sm.appendMessage({
+        role: i % 2 === 0 ? "user" : "assistant",
+        content: [{ type: "text", text: `message ${i} \u2026 ${i === 80 ? "\ud83d\ude80" : "x".repeat(80)}` }],
+        timestamp: i,
+      } as never);
+    }
+    sm.appendCompaction("async summary", keptId, 999, undefined, false);
+    sm.appendMessage({ role: "user", content: "after async compaction", timestamp: 999 } as never);
+
+    const syncOpened = SessionManager.open(file, sessionDir);
+    type AsyncOpen = (
+      path: string,
+      dir?: string,
+      cwdOverride?: string,
+      opts?: { yieldEvery?: number },
+    ) => Promise<SessionManager>;
+    const freePiOpenAsync = (SessionManager as unknown as { freePiOpenAsync?: AsyncOpen }).freePiOpenAsync;
+    expect(typeof freePiOpenAsync).toBe("function");
+    // Force the scanning path (the sidecar fast path intentionally does not yield).
+    rmSync(`${file}.idx`, { force: true });
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks++;
+    }, 0);
+    try {
+      const asyncOpened = await freePiOpenAsync!(file, sessionDir, undefined, { yieldEvery: 8 });
+      expect(ticks).toBeGreaterThan(0);
+      expect(JSON.stringify(asyncOpened.buildSessionContext().messages)).toBe(
+        JSON.stringify(syncOpened.buildSessionContext().messages),
+      );
+      const asyncEntries = asyncOpened.getEntries() as Array<{
+        id: string;
+        message?: Record<string, unknown>;
+      }>;
+      const oldEntry = asyncEntries.find((e) => e.id === keptId)!;
+      expect(typeof Object.getOwnPropertyDescriptor(oldEntry.message!, "content")?.get).toBe("function");
+      const lastEntry = asyncEntries[asyncEntries.length - 1]!;
+      expect(Object.getOwnPropertyDescriptor(lastEntry.message!, "content")?.get).toBeUndefined();
+      expect(lastEntry.message!.content).toBe("after async compaction");
+      // The scan path rebuilds the sidecar, and the next async open uses it directly.
+      expect(existsSync(`${file}.idx`)).toBe(true);
+      const fromSidecar = await freePiOpenAsync!(file, sessionDir, undefined, { yieldEvery: 8 });
+      expect(JSON.stringify(fromSidecar.buildSessionContext().messages)).toBe(
+        JSON.stringify(syncOpened.buildSessionContext().messages),
+      );
+    } finally {
+      clearInterval(timer);
+    }
+  });
 });

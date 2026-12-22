@@ -962,6 +962,13 @@ export interface SessionManagerApi {
   findById?: typeof SessionManager.findById;
   findMostRecentSession?: (sessionDir: string, cwd?: string) => string | null;
   list?: typeof SessionManager.list;
+  /** Patched SDK hook: loads the transcript cooperatively before constructing the manager. */
+  freePiOpenAsync?: (
+    path: string,
+    sessionDir?: string,
+    cwdOverride?: string,
+    options?: { yieldEvery?: number },
+  ) => Promise<SessionManager>;
 }
 
 /** Resolves the requested logical session using one explicit session directory. */
@@ -972,12 +979,18 @@ export async function createSessionManager(
   api: SessionManagerApi = SessionManager,
 ): Promise<SessionManager> {
   if (sessionId) {
+    const openSession = async (path: string): Promise<SessionManager> => {
+      if (typeof api.freePiOpenAsync === "function") {
+        return api.freePiOpenAsync(path, sessionDir);
+      }
+      return api.open(path, sessionDir);
+    };
     if (typeof api.findById === "function") {
       const path = api.findById(cwd, sessionId, sessionDir);
       if (!path) {
         throw new Error(`No session found matching '${sessionId}' in this directory`);
       }
-      return api.open(path, sessionDir);
+      return openSession(path);
     }
     if (typeof api.list === "function") {
       const infos = await api.list(cwd, sessionDir);
@@ -985,7 +998,7 @@ export async function createSessionManager(
       if (!info) {
         throw new Error(`No session found matching '${sessionId}' in this directory`);
       }
-      return api.open(info.path, sessionDir);
+      return openSession(info.path);
     }
     throw new Error(`No session found matching '${sessionId}' in this directory`);
   }

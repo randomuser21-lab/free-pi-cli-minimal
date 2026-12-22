@@ -39,6 +39,7 @@ function copySdkFixture(root: string): void {
     "core/tools/bash.js",
     "core/tools/read.js",
     "core/session-manager.js",
+    "core/agent-session-runtime.js",
     "core/tools/truncate.js",
     "utils/child-process.js",
     "config.js",
@@ -128,6 +129,8 @@ describe("SDK patch script", () => {
     expect(readTool).toContain("freePiReadWindow");
     const sessionManager = readFileSync(join(piDist, "core/session-manager.js"), "utf8");
     expect(sessionManager).toContain("freePiLazyLoad");
+    expect(sessionManager).toContain("freePiOpenAsync(");
+    expect(readFileSync(join(piDist, "core/agent-session-runtime.js"), "utf8")).toContain("freePiOpenAsync");
     expect(readFileSync(join(piDist, "core/tools/truncate.js"), "utf8")).toContain("freePiDefaultMaxBytes");
     expect(sessionManager).not.toContain("pending += decoder.write");
     const config = readFileSync(join(piDist, "config.js"), "utf8");
@@ -166,6 +169,7 @@ describe("SDK patch script", () => {
       "core/tools/bash.js",
       "core/tools/read.js",
       "core/session-manager.js",
+      "core/agent-session-runtime.js",
       "core/tools/truncate.js",
       "utils/child-process.js",
       "config.js",
