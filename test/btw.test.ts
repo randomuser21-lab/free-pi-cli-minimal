@@ -7,6 +7,7 @@ import {
   BTW_HISTORY_LIMIT,
   BTW_INSTRUCTIONS,
   BTW_PENDING_TOOL_RESULT,
+  BTW_RENDER_THROTTLE_MS,
   BTW_USAGE_HINT,
   btwErrorText,
   btwQuestionText,
@@ -168,6 +169,7 @@ describe("/btw context", () => {
     const text = btwQuestionText("what </btw> and <btw>");
     expect(text).toContain("Question: what <\\/btw> and <\\btw>");
     expect(text.match(/<\/btw>/g)).toHaveLength(1);
+    expect(btwQuestionText("<BTW> x </BTW>")).toContain("Question: <\\BTW> x <\\/BTW>");
   });
 
   test("closes pending tool calls even when the tool call id is not a string", () => {
@@ -449,6 +451,26 @@ describe("btw errors and history", () => {
     expect(total).toBeLessThanOrEqual(BTW_HISTORY_CHAR_LIMIT);
   });
 
+  test("rememberBtw caps answers without splitting grapheme clusters and allows re-adding after eviction", () => {
+    const state = createBtwState();
+    rememberBtw(state, { question: "emoji", answer: `${"a".repeat(BTW_ANSWER_CHAR_LIMIT - 2)}😀z`, done: true });
+    const stored = state.history[0]!.answer;
+    expect(stored.length).toBeLessThanOrEqual(BTW_ANSWER_CHAR_LIMIT);
+    expect(stored.endsWith("…")).toBe(true);
+    const beforeEllipsis = stored.charCodeAt(stored.length - 2);
+    expect(beforeEllipsis >= 0xd800 && beforeEllipsis <= 0xdbff).toBe(false);
+
+    const first = { question: "first", answer: "a", done: true };
+    const history = createBtwState();
+    rememberBtw(history, first);
+    for (let i = 0; i < BTW_HISTORY_LIMIT; i++) {
+      rememberBtw(history, { question: `q${i}`, answer: "a", done: true });
+    }
+    expect(history.history.includes(first)).toBe(false);
+    rememberBtw(history, first);
+    expect(history.history.includes(first)).toBe(true);
+  });
+
   test("formatBtwExchange includes the question and answer/error", () => {
     expect(formatBtwExchange({ question: "q", answer: "a", done: true })).toBe("btw: q\n\na");
     expect(formatBtwExchange({ question: "q", answer: "", error: "bad", done: true })).toBe("btw: q\n\nbad");
@@ -613,8 +635,28 @@ describe("btw overlay", () => {
     );
     expect(keys).toEqual([entry]);
     for (const line of result.lines) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
-    expect(result.lines.join("\n")).toContain("…");
-    expect(result.lines.join("\n")).toContain("Home/End");
+    const text = result.lines.join("\n");
+    expect(text).toContain("…");
+    expect(text).not.toContain("...…");
+    expect(text).toContain("Home/End");
+  });
+
+  test("truncates wide-character questions by visible width without splitting graphemes", () => {
+    const entry: BtwViewEntry = {
+      question: `${"漢".repeat(15)}😀${"a".repeat(100)}`,
+      answer: "answer",
+      done: true,
+    };
+    const result = renderBtwOverlay(
+      { entries: [entry], index: 0, scroll: 0, followEnd: false },
+      20,
+      24,
+      plainStyle,
+      plainAnswer,
+    );
+    for (const line of result.lines) expect(visibleWidth(line)).toBeLessThanOrEqual(20);
+    expect(result.lines.join("\n")).not.toContain("\uFFFD");
+    expect((result.lines.join("\n").match(/…/g) ?? []).length).toBe(1);
   });
 
   test("shows a loading line then scrolls long answers within the viewport", () => {
@@ -785,5 +827,79 @@ describe("/btw TUI flow", () => {
     component!.handleInput(" ");
     await promise;
     expect(finished).toBe(true);
+  });
+
+  test("throttles stream refreshes and flushes the final answer immediately", async () => {
+    let component: ReturnType<typeof createBtwOverlayComponent> | undefined;
+    let renders = 0;
+    let resolveStream: ((r: { text: string }) => void) | undefined;
+    const ctx = {
+      mode: "tui",
+      hasUI: true,
+      model,
+      ui: {
+        notify: () => {},
+        custom: (factory: (tui: unknown, theme: unknown, kb: unknown, done: (r: undefined) => void) => unknown) =>
+          new Promise((resolve) => {
+            const built = factory({ requestRender: () => renders++, terminal: { rows: 30 } }, fakeTheme, {}, (r) =>
+              resolve(r),
+            );
+            component = built as ReturnType<typeof createBtwOverlayComponent>;
+          }),
+      },
+    };
+    const state = createBtwState();
+    const promise = handleBtwCommand("q", ctx as never, state, {
+      streamAnswer: ({ onUpdate }) =>
+        new Promise((resolve) => {
+          resolveStream = resolve;
+          onUpdate?.("a");
+          onUpdate?.("ab");
+        }),
+    });
+    await Promise.resolve();
+    expect(renders).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, BTW_RENDER_THROTTLE_MS + 20));
+    expect(renders).toBe(1);
+    expect(component!.render(60).join("\n")).toContain("ab");
+    resolveStream?.({ text: "ab done" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(renders).toBe(2);
+    expect(state.history[0]?.answer).toBe("ab done");
+    component!.handleInput(" ");
+    await promise;
+  });
+
+  test("keeps partial streamed text when the request is aborted before the refresh timer", async () => {
+    let component: ReturnType<typeof createBtwOverlayComponent> | undefined;
+    const ctx = {
+      mode: "tui",
+      hasUI: true,
+      model,
+      ui: {
+        notify: () => {},
+        custom: (factory: (tui: unknown, theme: unknown, kb: unknown, done: (r: undefined) => void) => unknown) =>
+          new Promise((resolve) => {
+            const built = factory({ requestRender: () => {}, terminal: { rows: 30 } }, fakeTheme, {}, (r) =>
+              resolve(r),
+            );
+            component = built as ReturnType<typeof createBtwOverlayComponent>;
+          }),
+      },
+    };
+    const state = createBtwState();
+    const promise = handleBtwCommand("q", ctx as never, state, {
+      streamAnswer: ({ onUpdate }) => {
+        onUpdate?.("partial");
+        return Promise.resolve({ text: "partial", aborted: true });
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const screen = component!.render(60).join("\n");
+    expect(screen).toContain("partial");
+    expect(screen).not.toContain("Cancelled.");
+    expect(state.history).toHaveLength(0);
+    component!.handleInput(" ");
+    await promise;
   });
 });

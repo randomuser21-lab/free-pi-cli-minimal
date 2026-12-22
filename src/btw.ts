@@ -39,12 +39,28 @@ export type { BtwViewEntry };
 
 export interface BtwState {
   history: BtwHistoryEntry[];
-  /** Identity set so a capped copy is still deduplicated against its source entry. */
+  /** Identities currently deduplicated in history (source entries and their capped copies). */
   seen?: WeakSet<BtwHistoryEntry>;
+  /** Maps a capped history copy back to its source entry so eviction forgets both. */
+  origins?: WeakMap<BtwHistoryEntry, BtwHistoryEntry>;
 }
 
 export function createBtwState(): BtwState {
-  return { history: [], seen: new WeakSet() };
+  return { history: [], seen: new WeakSet(), origins: new WeakMap() };
+}
+
+const btwGraphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function truncateBtwText(text: string, maxLength: number): string {
+  if (maxLength <= 0) return "";
+  if (text.length <= maxLength) return text;
+  const budget = maxLength - 1;
+  let out = "";
+  for (const { segment } of btwGraphemeSegmenter.segment(text)) {
+    if (out.length + segment.length > budget) break;
+    out += segment;
+  }
+  return `${out}…`;
 }
 
 function btwEntryChars(entry: BtwHistoryEntry): number {
@@ -52,29 +68,39 @@ function btwEntryChars(entry: BtwHistoryEntry): number {
 }
 
 export function rememberBtw(state: BtwState, exchange: BtwHistoryEntry): void {
-  state.seen ??= new WeakSet();
-  if (state.seen.has(exchange) || state.history.includes(exchange)) return;
-  state.seen.add(exchange);
-  const answer =
-    exchange.answer.length > BTW_ANSWER_CHAR_LIMIT
-      ? `${exchange.answer.slice(0, BTW_ANSWER_CHAR_LIMIT - 1)}…`
-      : exchange.answer;
+  const seen = (state.seen ??= new WeakSet());
+  const origins = (state.origins ??= new WeakMap());
+  if (seen.has(exchange) || state.history.includes(exchange)) return;
+  const answer = truncateBtwText(exchange.answer, BTW_ANSWER_CHAR_LIMIT);
   const stored = answer === exchange.answer ? exchange : { ...exchange, answer };
+  seen.add(exchange);
+  seen.add(stored);
+  if (stored !== exchange) origins.set(stored, exchange);
   state.history.push(stored);
+  const forget = (removed: BtwHistoryEntry) => {
+    const source = origins.get(removed);
+    origins.delete(removed);
+    seen.delete(removed);
+    if (source) seen.delete(source);
+  };
   let totalChars = 0;
   for (const entry of state.history) totalChars += btwEntryChars(entry);
   while (state.history.length > BTW_HISTORY_LIMIT) {
     const removed = state.history.shift()!;
     totalChars -= btwEntryChars(removed);
+    forget(removed);
   }
   while (state.history.length > 1 && totalChars > BTW_HISTORY_CHAR_LIMIT) {
     const removed = state.history.shift()!;
     totalChars -= btwEntryChars(removed);
+    forget(removed);
   }
 }
 
 export function btwQuestionText(question: string): string {
-  const safe = question.trim().replace(/<(\/?)btw/gi, "<\\$1btw");
+  const safe = question
+    .trim()
+    .replace(/<(\/?)btw/gi, (match, slash: string) => `<\\${slash}${match.slice(1 + slash.length)}`);
   return `<btw>\n${BTW_INSTRUCTIONS}\n\nQuestion: ${safe}\n</btw>`;
 }
 
@@ -345,10 +371,13 @@ async function showBtwOverlay(
             },
           })
           .then((result) => {
+            const pending = pendingAnswer;
             clearUpdateTimer();
             if (closed) return;
             entry.done = true;
             if (result.aborted) {
+              const partial = pending?.trim() ? pending : result.text;
+              if (partial.trim()) entry.answer = partial;
               if (!entry.answer.trim()) entry.answer = "Cancelled.";
             } else if (result.error) {
               entry.error = result.error;

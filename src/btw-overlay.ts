@@ -64,13 +64,13 @@ export function renderBtwOverlay(
   if (!entry) return { lines: [], maxScroll: 0, viewport: 1, scroll: 0 };
 
   const questionBudget = Math.max(1, contentWidth * 2 + 1);
-  const questionTruncated = entry.question.length > questionBudget;
-  const question = questionTruncated ? entry.question.slice(0, questionBudget) : entry.question;
+  const question = truncateToWidth(entry.question, questionBudget, "");
+  const questionTruncated = question !== entry.question;
   const headAll = wrapTextWithAnsi(`${st.accent(st.bold("/btw"))} ${st.text(question)}`, contentWidth);
   const head = headAll.slice(0, 2);
   if (head.length > 0 && (questionTruncated || headAll.length > 2)) {
     const last = head.length - 1;
-    head[last] = `${truncateToWidth(head[last] ?? "", Math.max(1, contentWidth - 1))}…`;
+    head[last] = `${truncateToWidth(head[last] ?? "", Math.max(1, contentWidth - 1), "")}…`;
   }
 
   let body: string[];
