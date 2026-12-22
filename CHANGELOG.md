@@ -17,13 +17,13 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 - Dead `fetchExactLatestVersion` helper and stale test references.
 - Theme choice and `light.json`: the CLI always uses `dark.json`, and `/settings` has no Theme row.
 - `/undo` checkpoints and `/todos` task list tool/widget.
+- Loop-guard circuit breaker and its 40-turn/3-compaction "Continue?" prompts.
 - Dead remnants of earlier removals: `npm-cli`, obsolete path helpers, unused media/visual helpers, and unused `@freepi/shared` contracts (hive, changelog, plans, video, tweets, send-to-computer).
 
 ### Kept
 
 - Sign-in, consent, credentials, provider, model picker, ads and credit allowance.
 - `ask_user` choice tools.
-- Loop guard (stops runaway tool loops).
 - Background shell (`/jobs`).
 - Startup version check; a version below the server minimum prints a short
   message and exits 1.

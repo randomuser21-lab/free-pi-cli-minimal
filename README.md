@@ -57,6 +57,7 @@ sign-in live in `~/.free-pi/agent`.
 - Theme selection: the CLI always uses the built-in `dark.json` theme (`Theme` is gone from `/settings`)
 - `/undo` checkpoints (shadow git refs)
 - `/todos` task list tool and widget
+- Loop-guard circuit breaker and its 40-turn/3-compaction "Continue?" prompts
 
 ## Development
 
