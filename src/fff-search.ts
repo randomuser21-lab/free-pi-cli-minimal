@@ -1,0 +1,332 @@
+// Hybrid resident-search backend: fff (Rust index, SIMD content search) for the
+// cases where its warm index beats spawning rg/fd, with an async, non-blocking
+// setup so the first call falls back and later calls use the ready index.
+//
+// - grep: no context, no glob filter, case-sensitive, search root == cwd.
+// - find: path-bearing glob patterns only (broad patterns stay on fd).
+//
+// Everything here returns undefined to mean "use the normal rg/fd fallback".
+// The native module is imported lazily so a session that never searches pays nothing.
+import { statSync } from "node:fs";
+import { resolve } from "node:path";
+import { DEFAULT_MAX_BYTES, formatSize, truncateHead } from "@earendil-works/pi-coding-agent";
+import type { FileFinder } from "@ff-labs/fff-node";
+import type { FastGrepContext, FastGrepParams, FastGrepResult } from "./fast-grep";
+import { resolveLikePi } from "./tool-guard";
+import { withoutTruncationContent } from "./truncation-details";
+
+const DEFAULT_GREP_LIMIT = 100;
+const DEFAULT_FIND_LIMIT = 1000;
+const GREP_MAX_LINE_LENGTH = 500; // matches pi-coding-agent 1.2.0 truncate.js
+const SCAN_TIMEOUT_MS = 30_000;
+const MAX_INDEXED_FILE_SIZE = 1024 * 1024 * 1024;
+
+export interface FastFindParams {
+  pattern: string;
+  path?: string;
+  limit?: number;
+}
+
+export interface FastFindContext {
+  cwd?: string;
+}
+
+export interface FastFindResult {
+  content: Array<{ type: "text"; text: string }>;
+  details?: Record<string, unknown>;
+}
+
+type FffModule = typeof import("@ff-labs/fff-node");
+
+interface FinderState {
+  basePath: string;
+  finder: FileFinder | null;
+  ready: boolean;
+  failed: boolean;
+  readyPromise: Promise<boolean>;
+}
+
+let modulePromise: Promise<FffModule | null> | null = null;
+let current: FinderState | null = null;
+
+/** Whether the fff backend is enabled (FREEPI_FFF=0/false/no/off opts out). */
+export function fffEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const flag = env.FREEPI_FFF?.trim().toLowerCase();
+  return !(flag === "0" || flag === "false" || flag === "no" || flag === "off");
+}
+
+function truncateLine(line: string): { text: string; wasTruncated: boolean } {
+  if (line.length <= GREP_MAX_LINE_LENGTH) return { text: line, wasTruncated: false };
+  return { text: `${line.slice(0, GREP_MAX_LINE_LENGTH)}... [truncated]`, wasTruncated: true };
+}
+
+function destroyFinder(state: FinderState | null): void {
+  if (!state) return;
+  const finder = state.finder;
+  state.finder = null;
+  state.ready = false;
+  try {
+    finder?.destroy();
+  } catch {
+    // best effort cleanup
+  }
+}
+
+async function loadModule(): Promise<FffModule | null> {
+  if (!modulePromise) {
+    modulePromise = import("@ff-labs/fff-node").catch(() => null);
+  }
+  return modulePromise;
+}
+
+function startFinder(basePath: string): FinderState {
+  const state: FinderState = {
+    basePath,
+    finder: null,
+    ready: false,
+    failed: false,
+    readyPromise: Promise.resolve(false),
+  };
+  current = state;
+  if (!fffEnabled()) {
+    state.failed = true;
+    return state;
+  }
+  state.readyPromise = (async () => {
+    const mod = await loadModule();
+    if (!mod || current !== state) {
+      state.failed = true;
+      return false;
+    }
+    let created: ReturnType<FffModule["FileFinder"]["create"]>;
+    try {
+      created = mod.FileFinder.create({ basePath });
+    } catch {
+      state.failed = true;
+      return false;
+    }
+    if (!created.ok) {
+      state.failed = true;
+      return false;
+    }
+    const finder = created.value;
+    if (current !== state) {
+      try {
+        finder.destroy();
+      } catch {}
+      return false;
+    }
+    state.finder = finder;
+    try {
+      const scan = await finder.waitForScan(SCAN_TIMEOUT_MS);
+      if (!scan.ok || !scan.value) {
+        if (current === state) state.failed = true;
+        destroyFinder(state);
+        return false;
+      }
+      try {
+        await finder.waitForIndexReady();
+      } catch {
+        // Scan completed; index warmup is an optimization, keep the finder usable.
+      }
+      if (current !== state) {
+        try {
+          finder.destroy();
+        } catch {}
+        return false;
+      }
+      state.ready = true;
+      return true;
+    } catch {
+      if (current === state) state.failed = true;
+      destroyFinder(state);
+      return false;
+    }
+  })();
+  return state;
+}
+
+/** Non-blocking: starts indexing on the first call, returns null until the index is ready. */
+function getReadyFinder(basePath: string): FileFinder | null {
+  if (!fffEnabled()) return null;
+  if (!current || current.basePath !== basePath) {
+    destroyFinder(current);
+    current = null;
+    startFinder(basePath);
+    return null;
+  }
+  if (current.failed) return null;
+  return current.ready && current.finder ? current.finder : null;
+}
+
+/** Test/helper seam: start indexing and wait until the finder is ready. */
+export async function warmFff(basePath: string): Promise<boolean> {
+  const resolved = resolve(basePath);
+  let state = current && current.basePath === resolved ? current : null;
+  if (!state) {
+    destroyFinder(current);
+    current = null;
+    state = startFinder(resolved);
+  }
+  return state.readyPromise;
+}
+
+/** Destroy the active finder and clear cached module state (used between tests). */
+export function resetFffForTests(): void {
+  destroyFinder(current);
+  current = null;
+  modulePromise = null;
+}
+
+function canUseFffGrep(params: FastGrepParams): boolean {
+  if (params.context && params.context > 0) return false;
+  if (params.glob) return false;
+  if (params.ignoreCase) return false;
+  if (!params.pattern || params.pattern.includes("\n") || params.pattern.includes("\r")) return false;
+  return true;
+}
+
+export async function fffGrep(
+  cwd: string,
+  params: FastGrepParams,
+  signal: AbortSignal | undefined,
+  ctx: FastGrepContext | undefined,
+): Promise<FastGrepResult | undefined> {
+  if (signal?.aborted) throw new Error("Operation aborted");
+  if (!fffEnabled() || !canUseFffGrep(params)) return undefined;
+  const basePath = resolve(ctx?.cwd || cwd);
+  const searchPath = resolveLikePi(params.path || ".", ctx?.cwd || cwd);
+  if (searchPath !== basePath) return undefined;
+  try {
+    if (!statSync(searchPath).isDirectory()) return undefined;
+  } catch {
+    return undefined;
+  }
+  const finder = getReadyFinder(basePath);
+  if (!finder) return undefined;
+
+  const effectiveLimit = Math.max(1, params.limit ?? DEFAULT_GREP_LIMIT);
+  let result: ReturnType<FileFinder["grep"]>;
+  try {
+    result = finder.grep(params.pattern, {
+      mode: params.literal ? "plain" : "regex",
+      pageSize: effectiveLimit,
+      maxMatchesPerFile: Math.max(effectiveLimit, 200),
+      maxFileSize: MAX_INDEXED_FILE_SIZE,
+      smartCase: false,
+    });
+  } catch {
+    return undefined;
+  }
+  if (signal?.aborted) throw new Error("Operation aborted");
+  if (!result.ok || result.value.regexFallbackError) return undefined;
+
+  const rawItems = result.value.items;
+  const matchLimitReached = rawItems.length >= effectiveLimit || result.value.nextCursor !== null;
+  const selected = rawItems.slice(0, effectiveLimit);
+  if (selected.length === 0) {
+    return { content: [{ type: "text", text: "No matches found" }], details: undefined };
+  }
+  let linesTruncated = false;
+  const outputLines: string[] = [];
+  for (const item of selected) {
+    const rel = item.relativePath.replace(/\\/g, "/");
+    const sanitized = (item.lineContent ?? "").replace(/\r/g, "");
+    const { text, wasTruncated } = truncateLine(sanitized);
+    if (wasTruncated) linesTruncated = true;
+    outputLines.push(`${rel}:${item.lineNumber}: ${text}`);
+  }
+  const rawOutput = outputLines.join("\n");
+  const truncation = truncateHead(rawOutput, { maxLines: Number.MAX_SAFE_INTEGER });
+  let output = truncation.content;
+  const details: Record<string, unknown> = {};
+  const notices: string[] = [];
+  if (matchLimitReached) {
+    notices.push(
+      `${effectiveLimit} matches limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`,
+    );
+    details.matchLimitReached = effectiveLimit;
+  }
+  if (truncation.truncated) {
+    notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`);
+    details.truncation = withoutTruncationContent(truncation);
+  }
+  if (linesTruncated) {
+    notices.push(`Some lines truncated to ${GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines`);
+    details.linesTruncated = true;
+  }
+  if (notices.length > 0) output += `\n\n[${notices.join(". ")}]`;
+  return {
+    content: [{ type: "text", text: output }],
+    details: Object.keys(details).length > 0 ? details : undefined,
+  };
+}
+
+export async function fffGlob(
+  cwd: string,
+  params: FastFindParams,
+  signal: AbortSignal | undefined,
+  ctx: FastFindContext | undefined,
+): Promise<FastFindResult | undefined> {
+  if (signal?.aborted) throw new Error("Operation aborted");
+  if (!fffEnabled()) return undefined;
+  let pattern = params.pattern;
+  if (!pattern) return undefined;
+  if (pattern.startsWith("./")) pattern = pattern.slice(2);
+  // Narrow path globs (literal first directory segment) are where the warm index wins;
+  // broad basename/leading-wildcard globs are faster on fd.
+  if (!pattern.includes("/") || pattern.startsWith("/") || pattern.startsWith("~") || pattern.includes("\\")) {
+    return undefined;
+  }
+  const firstSegment = pattern.split("/", 1)[0] ?? "";
+  if (!firstSegment || /[*?[\]{}]/.test(firstSegment)) return undefined;
+  const basePath = resolve(ctx?.cwd || cwd);
+  const searchPath = resolveLikePi(params.path || ".", ctx?.cwd || cwd);
+  if (searchPath !== basePath) return undefined;
+  try {
+    if (!statSync(searchPath).isDirectory()) return undefined;
+  } catch {
+    return undefined;
+  }
+  const finder = getReadyFinder(basePath);
+  if (!finder) return undefined;
+
+  const effectiveLimit = Math.max(1, params.limit ?? DEFAULT_FIND_LIMIT);
+  let effectivePattern = pattern;
+  if (!pattern.startsWith("**/") && pattern !== "**") effectivePattern = `**/${pattern}`;
+  let result: ReturnType<FileFinder["glob"]>;
+  try {
+    result = finder.glob(effectivePattern, { pageSize: effectiveLimit });
+  } catch {
+    return undefined;
+  }
+  if (signal?.aborted) throw new Error("Operation aborted");
+  if (!result.ok) return undefined;
+
+  const items = result.value.items;
+  if (items.length === 0) {
+    return { content: [{ type: "text", text: "No files found matching pattern" }], details: undefined };
+  }
+  const relativized = items.map((item) => item.relativePath.replace(/\\/g, "/"));
+  const resultLimitReached = relativized.length >= effectiveLimit;
+  const rawOutput = relativized.join("\n");
+  const truncation = truncateHead(rawOutput, { maxLines: Number.MAX_SAFE_INTEGER });
+  let output = truncation.content;
+  const details: Record<string, unknown> = {};
+  const notices: string[] = [];
+  if (resultLimitReached) {
+    notices.push(
+      `${effectiveLimit} results limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`,
+    );
+    details.resultLimitReached = effectiveLimit;
+  }
+  if (truncation.truncated) {
+    notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`);
+    details.truncation = truncation;
+  }
+  if (notices.length > 0) output += `\n\n[${notices.join(". ")}]`;
+  return {
+    content: [{ type: "text", text: output }],
+    details: Object.keys(details).length > 0 ? details : undefined,
+  };
+}

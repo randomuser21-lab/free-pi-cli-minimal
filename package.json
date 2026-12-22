@@ -44,6 +44,7 @@
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.2.0",
+    "@ff-labs/fff-node": "0.12.1",
     "@earendil-works/pi-coding-agent": "1.2.0",
     "@earendil-works/pi-tui": "1.2.0",
     "@gravity-ai/api": "1.4.0"

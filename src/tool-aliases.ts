@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   createBashToolDefinition,
+  createFindToolDefinition,
   createGrepToolDefinition,
   createReadToolDefinition,
   createWriteToolDefinition,
@@ -29,6 +30,7 @@ import {
   registerBackgroundShellToolsAndCommands,
 } from "./bg-shell";
 import { type FastGrepParams, fastGrepExecute } from "./fast-grep";
+import { type FastFindParams, fffGlob, fffGrep } from "./fff-search";
 import type { ShellSandbox } from "./shell-sandbox";
 import { fastWriteRenderCall } from "./tool-render-perf";
 
@@ -89,6 +91,7 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
       const read = createReadToolDefinition(cwd);
       const write = createWriteToolDefinition(cwd);
       const grep = createGrepToolDefinition(cwd);
+      const find = createFindToolDefinition(cwd);
       const baseDescription = bash.description;
       const bgDescription = backgroundEnabled
         ? `${baseDescription} Set background: true for long-running commands (servers, watchers) to return a job_id immediately instead of waiting.`
@@ -223,10 +226,21 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
       });
       pi.registerTool({
         ...grep,
-        execute: (id, params, signal, onUpdate, ctx) =>
-          fastGrepExecute(cwd, params as FastGrepParams, signal, ctx, () =>
+        execute: async (id, params, signal, onUpdate, ctx) => {
+          const fff = await fffGrep(cwd, params as FastGrepParams, signal, ctx);
+          if (fff) return fff as unknown as Awaited<ReturnType<typeof grep.execute>>;
+          return fastGrepExecute(cwd, params as FastGrepParams, signal, ctx, () =>
             grep.execute(id, params, signal, onUpdate, ctx),
-          ) as ReturnType<typeof grep.execute>,
+          ) as ReturnType<typeof grep.execute>;
+        },
+      });
+      pi.registerTool({
+        ...find,
+        execute: async (id, params, signal, onUpdate, ctx) => {
+          const fff = await fffGlob(cwd, params as FastFindParams, signal, ctx);
+          if (fff) return fff as unknown as Awaited<ReturnType<typeof find.execute>>;
+          return find.execute(id, params, signal, onUpdate, ctx);
+        },
       });
     },
   };
