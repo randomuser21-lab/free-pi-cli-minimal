@@ -25,14 +25,7 @@ export { BYO_INPUT_ENTRY, BYO_SUMMARY_ENTRY, latestPairIsPrivate, privateMessage
 export { BYO_PROVIDER_IDS, freePiRequestScope, isByoModel, isByoProvider, isFreePiRequest } from "./byo";
 export { createTurnHeaderExtension };
 
-/**
- * Owner decision 2026-11-11: ads are requested only when a person sends a message (plus the launch ad). Set true to bring back
- * 0.6.18's banner refresh on turn_end (per model turn, throttled below), which refreshes a long autonomous run about once a minute.
- */
-export const REFRESH_ON_TURN_END = false;
-// A turn_end banner refresh is capped at one per BANNER_MIN_REFRESH_MS (measured from the last render, as in 0.6.18).
-const BANNER_MIN_REFRESH_MS = 60 * 1000;
-
+/** Owner decision 2026-11-11: ads are requested only when a person sends a message (plus the launch ad). */
 export interface CreateAdsExtensionOptions {
   baseUrl: string;
   /** Reads the current JWT from the cli's credential store. May be async. */
@@ -64,8 +57,6 @@ export interface CreateAdsExtensionOptions {
    * call to one of these starts the ad fetch for that turn. Without them, a BYO-only turn never fetches.
    */
   freePiTools?: readonly string[];
-  /** Called once per run (a user message, its queued follow-ups and retries) that ran only on the user's own key. Provider id only. */
-  onByoTurn?: (provider: string) => void;
 }
 
 /** Init function the cli calls with baseUrl + a token getter, decoupled from any credential-store detail. */
@@ -135,35 +126,19 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
       const banner = createBannerRenderer({ onBannerAd: opts.onBannerAd, isActive: () => !stopped, screen });
       const inline = createInlineRenderer(screen);
       // Cadence: one /ads/next request per new user message (Gravity: "call this for each user query"), never awaited by the model
-      // call. No idle timer, no inline-card request, and (REFRESH_ON_TURN_END off) no refresh during a run. With the flag on, turn_end
-      // refreshes at most once a minute and a user-message request restarts that minute. The launch ad is the first message's ad.
+      // call. No idle timer, no inline-card request, and no refresh during a run. The launch ad is the first message's ad.
       let launchTurnUnused = false;
       let launchToken: string | undefined;
       let launchAt = 0;
-      let lastBannerAt = 0;
-      let bannerInFlight = false;
       // The current run (from a user message until pi settles: queued follow-ups and retries included) started on the user's own key.
-      // `escalated`: it has since used something free-pi serves, so it shows an ad. Counted once, when the run settles.
-      let byoRun: { provider: string; escalated: boolean } | undefined;
-      const renderBanner = async (
-        ctx: ExtensionContext,
-        trigger: AdTrigger,
-        force = false,
-        prompt?: string,
-        noContext = false,
-      ) => {
+      // `escalated`: it has since used something free-pi serves, so it shows an ad.
+      let byoRun: { escalated: boolean } | undefined;
+      const renderBanner = async (ctx: ExtensionContext, trigger: AdTrigger, prompt?: string, noContext = false) => {
         if (stopped) return;
-        if (!force && (bannerInFlight || Date.now() - lastBannerAt < BANNER_MIN_REFRESH_MS)) return;
-        bannerInFlight = true;
         // The response paints only while it still belongs to the turn that asked for it and that turn still shows ads.
         const turn = currentTurnId();
         const isCurrent = () => currentTurnId() === turn && !(byoRun && !byoRun.escalated);
-        try {
-          await banner.render(deps, ctx, config, trigger, prompt, { noContext, isCurrent });
-        } finally {
-          bannerInFlight = false;
-          lastBannerAt = Date.now();
-        }
+        await banner.render(deps, ctx, config, trigger, prompt, { noContext, isCurrent });
       };
 
       // Every free-pi model request of this session carries the current turn's id. isFreePiRequest() is true only for a request that
@@ -187,7 +162,7 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
         if (!byoRun || byoRun.escalated) return;
         byoRun.escalated = true;
         startTurn();
-        void renderBanner(ctx, "user_message", true, undefined, true);
+        void renderBanner(ctx, "user_message", undefined, true);
         if (explained) return;
         explained = true;
         try {
@@ -226,7 +201,7 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
           void refreshMeter(ctx, generation);
         }
         // Not awaited: launch network (Gravity can take seconds) must not delay the TUI or MCP setup.
-        void renderBanner(ctx, "launch", true).catch(() => {});
+        void renderBanner(ctx, "launch").catch(() => {});
       });
 
       // A run started by a user message (not a tool-result continuation, which is the same run).
@@ -234,7 +209,6 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
       // start, or a long wait before the first prompt, means the first message needs its own request).
       const LAUNCH_AD_MAX_AGE_MS = 60 * 60_000;
       const settleRun = () => {
-        if (byoRun && !byoRun.escalated) opts.onByoTurn?.(byoRun.provider);
         byoRun = undefined;
         setByoRun(false);
       };
@@ -252,7 +226,7 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
         }
         if (!queued && suppressAds) {
           // A run on the user's own key: no /ads/next, no banner. The launch ad is spent so the next free-pi message asks for its own.
-          byoRun = { provider: ctx.model!.provider, escalated: false };
+          byoRun = { escalated: false };
           setByoRun(true);
           launchTurnUnused = false;
           startTurn(); // drops any ad response still in flight for the previous run
@@ -267,7 +241,7 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
         }
         startTurn();
         // Not awaited: a slow /ads/next (Gravity can take seconds) must not hold up the model call.
-        void renderBanner(ctx, "user_message", true, prompt);
+        void renderBanner(ctx, "user_message", prompt);
       };
       pi.on("before_agent_start", async (event, ctx) => {
         if ((event as { messageType?: string }).messageType !== "user") return;
@@ -286,13 +260,11 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
       onToolAllowed = (toolName, ctx) => {
         if (opts.freePiTools?.includes(toolName)) escalate(ctx, toolDescription(toolName));
       };
-      // The count-only BYO ping goes out once the run has settled (after pi's retries and compaction, which come after agent_end),
-      // and only if nothing free-pi ran in it.
+      // A run's BYO state settles after pi's retries and compaction (which come after agent_end).
       pi.on("agent_settled", () => settleRun());
 
       pi.on("turn_end", (_event, ctx) => {
-        // Not awaited: a slow /ads/next or /me must not hold up the agent's next step.
-        if (REFRESH_ON_TURN_END) void renderBanner(ctx, "turn_end").catch(() => {});
+        // Not awaited: a slow /me must not hold up the agent's next step.
         void refreshMeter(ctx);
       });
 

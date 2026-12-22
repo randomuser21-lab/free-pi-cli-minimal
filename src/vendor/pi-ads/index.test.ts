@@ -43,7 +43,6 @@ async function setup(bannerGate?: () => Promise<void> | undefined, tools = ["web
       theme: { fg: (_c: string, t: string) => t, bold: (t: string) => t },
     },
   } as unknown as ExtensionContext & { model: { provider: string; id: string } };
-  const byoTurns: string[] = [];
   const notes: string[] = [];
   const widgets: unknown[] = [];
   const adRequests: Array<{
@@ -86,7 +85,6 @@ async function setup(bannerGate?: () => Promise<void> | undefined, tools = ["web
     fetchImpl,
     adContext: { redact: (x: string) => x },
     freePiTools: tools,
-    onByoTurn: (p) => byoTurns.push(p),
   }) as unknown as { factory: (pi: ExtensionAPI) => void; toolGate: { factory: (pi: ExtensionAPI) => void } };
   ext.factory(pi);
   // The main extension listens to no tool event: escalation lives in the gate, registered after every guard (see toolGate).
@@ -111,7 +109,6 @@ async function setup(bannerGate?: () => Promise<void> | undefined, tools = ["web
   };
   const completionTurn = (toFreePi = true) => completionHeaders(toFreePi)["x-turn-id"];
   return {
-    byoTurns,
     notes,
     widgets,
     branch,
@@ -121,10 +118,6 @@ async function setup(bannerGate?: () => Promise<void> | undefined, tools = ["web
     agentEnd: async () => {
       await handlers.get("agent_end")?.({ messages: [] }, ctx);
       await handlers.get("agent_settled")!({}, ctx);
-      await flush();
-    },
-    agentEndOnly: async () => {
-      await handlers.get("agent_end")?.({ messages: [] }, ctx);
       await flush();
     },
     setModel: (provider: string) => (ctx.model = { provider, id: "m" } as never),
@@ -556,16 +549,14 @@ describe("startup /me snapshot", () => {
 });
 
 describe("bring your own key: no ads on a turn that runs only on the user's key", () => {
-  test("a BYO message makes no /ads/next request; one count-only ping goes out when the turn ends", async () => {
+  test("a BYO message makes no /ads/next request", async () => {
     const t = await setup();
     t.setModel("openai");
     await t.userMessage();
-    expect(t.byoTurns).toEqual([]); // not before the turn ends
     await t.agentEnd();
     await t.userMessage();
     await t.agentEnd();
     expect(t.adRequests).toHaveLength(1); // only the launch ad
-    expect(t.byoTurns).toEqual(["openai", "openai"]);
     t.shutdown();
   });
 
@@ -597,7 +588,6 @@ describe("bring your own key: no ads on a turn that runs only on the user's key"
     expect(t.adRequests[1]!.context).toBe("none");
     expect(t.completionTurn(false)).toBeUndefined();
     await t.agentEnd();
-    expect(t.byoTurns).toEqual([]); // a mixed turn is not counted as BYO-only
     t.shutdown();
   });
 
@@ -616,7 +606,6 @@ describe("bring your own key: no ads on a turn that runs only on the user's key"
     await t.flush();
     expect(t.adRequests).toHaveLength(2);
     await t.agentEnd();
-    expect(t.byoTurns).toEqual([]);
     t.shutdown();
   });
 
@@ -642,7 +631,6 @@ describe("bring your own key: no ads on a turn that runs only on the user's key"
     expect(t.adRequests[1]!.context).not.toBe("none");
     await t.toolCall("web_search"); // free-pi model turn: tool use never adds a second fetch
     expect(t.adRequests).toHaveLength(2);
-    expect(t.byoTurns).toEqual(["opencode"]); // the earlier BYO-only message is counted once; the free-pi one is not
     t.shutdown();
   });
 
@@ -791,31 +779,17 @@ describe("BYO turns never feed the server's remembered ad context", () => {
   });
 });
 
-describe("BYO accounting is per run, not per queued message", () => {
-  test("a message queued during a BYO run joins it: a later free-pi tool call makes it an ad run, and it is not counted as BYO-only", async () => {
+describe("a message queued during a BYO run joins that run", () => {
+  test("a later free-pi tool call turns the queued run into an ad run", async () => {
     const t = await setup();
     t.setModel("openai");
     await t.userMessage("first");
     await t.queuedMessage("second, typed while it runs");
-    expect(t.byoTurns).toEqual([]); // the queued message does not end the run's accounting
     expect(t.adRequests).toHaveLength(1);
     await t.toolCall("web_search");
     expect(t.adRequests).toHaveLength(2); // the ad belongs to this run, not to the next message
     expect(t.adRequests[1]!.context).toBe("none");
     await t.agentEnd();
-    expect(t.byoTurns).toEqual([]);
-    t.shutdown();
-  });
-
-  test("agent_end alone does not count: pi may still retry; the count waits for agent_settled", async () => {
-    const t = await setup();
-    t.setModel("openai");
-    await t.userMessage();
-    await t.agentEndOnly();
-    expect(t.byoTurns).toEqual([]);
-    await t.toolCall("web_search"); // the retry used a free-pi tool
-    await t.agentEnd();
-    expect(t.byoTurns).toEqual([]);
     t.shutdown();
   });
 });
@@ -874,7 +848,6 @@ describe("third review: each queued BYO message stays private on its own, and on
     // the tool guard blocked web_search: pi stops at the blocking handler, so the gate never sees it
     await t.agentEnd();
     expect(t.adRequests).toHaveLength(1);
-    expect(t.byoTurns).toEqual(["openai"]);
     t.shutdown();
   });
 });

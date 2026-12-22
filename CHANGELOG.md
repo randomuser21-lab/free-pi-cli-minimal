@@ -11,6 +11,8 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 - Restored the local `/usage` command (allowance, credits, premium balance, refill and optional token stats).
 - Removed referral/campaign attribution plumbing (`--ref`, `--src`, `attribution.json`, `signup_src`/`referral_code` fields) and unused client `/me` fields.
 - Removed unused devDependencies (`@dennisonbertram/agent-drive`, `tweetnacl`), stale `rapports/` audit files and outdated fork metadata.
+- Removed dead ads options/paths (`REFRESH_ON_TURN_END`, `onByoTurn`), the stale `.mirror-state.json`, and unused `MeResponseSchema` fields.
+- Hardened SDK patch tests with a pre-patch fixture and refreshed fork contributing/copy tests.
 
 ## Fork cleanup
 

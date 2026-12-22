@@ -1,57 +1,24 @@
 # Contributing
 
-Thanks for looking at this. Two things are worth knowing before you start, both
-of which cost a contributor real time in August 2026.
-
-## This repo is a mirror, and it used to go stale
-
-`free-pi-cli` is developed in a private monorepo alongside the server, and
-mirrored here. From 2026-08-17 to 2026-08-28 that mirror was manual, and it
-stopped happening: this repo sat at 0.2.1 with a single commit while npm shipped
-through 0.2.8. Seven releases, no public source, no tags.
-
-Someone filed five good PRs against that stale snapshot and had to describe the
-bugs by npm version number, because the repo could not tell them what was
-actually running. They got lucky — the bugs were still there — but that was
-luck, not process.
-
-The mirror is now automatic and runs on every release, so `main` here matches
-the published version. If it ever does not, that is a bug worth reporting on its
-own.
-
-## What this means for your PR
-
-**PRs are welcome and they land here first.** Open against `main` as normal. Your
-commits stay yours — merges here are real merges, not squashes into someone
-else's name.
-
-**Merged changes are then ported into the private monorepo by a maintainer.**
-That port is the maintainer's job, not yours. You do not need access to anything
-private, and you should not have to think about it.
-
-**A release may rewrite files your PR touched.** The mirror overwrites `src/`,
-`test/`, `README.md` and `CHANGELOG.md` from the monorepo. If a change is merged
-here but not yet ported, the next release will revert it. Maintainers: port
-before releasing. This is the one sharp edge of the arrangement and the reason
-the port is a release-blocking step rather than a nice-to-have.
+Thanks for looking at this. `free-pi-cli-minimal` is the standalone fork of
+`free-pi-cli`: the provider, sign-in, ads and daily allowance are kept, while
+non-essential upstream features were removed.
 
 ## Layout
 
 ```
 src/            the CLI
-src/vendor/     copies of two internal packages the CLI depends on
+src/vendor/     local copies of the shared API contract and the ads extension
 test/           tests
+scripts/        build, runtime-asset and SDK patch scripts
 ```
 
-`src/vendor/shared` and `src/vendor/pi-ads` are mirrored from the monorepo and
-resolved through the `@freepi/*` aliases in `tsconfig.json`. Edit them if a fix
-genuinely belongs there — just say so in the PR, because those files need a
-maintainer to carry the change back by hand.
+`src/vendor/shared` and `src/vendor/pi-ads` are maintained in this fork. They
+are resolved through the `@freepi/*` aliases in `tsconfig.json`. Edit them here
+when a fix belongs in the client contract or the ads extension.
 
-`src/vendor/shared/index.ts` is deliberately **not** a copy: the private original
-carries server-owned spend caps, account tiers and rate ceilings, which do not
-ship in a client. Client-only ad display config lives in
-`src/vendor/pi-ads/config.ts`.
+The standalone fork does not mirror back to the private monorepo: changes made
+here stay here.
 
 ## Working on it
 

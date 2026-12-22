@@ -207,6 +207,101 @@ describe("SDK patch script", () => {
     ).toBe(completions);
   });
 
+  test("removes pre-patch SDK command code even when node_modules was already patched", () => {
+    const root = tempDir("freepi-patch-sdk-pristine-");
+    copySdkFixture(root);
+    const piDist = join(root, "node_modules", "@earendil-works", "pi-coding-agent", "dist");
+    const interactivePath = join(piDist, "modes/interactive/interactive-mode.js");
+    const slashCommandsPath = join(piDist, "core/slash-commands.js");
+    writeFileSync(
+      slashCommandsPath,
+      [
+        'import { APP_NAME } from "../config.js";',
+        "export const BUILTIN_SLASH_COMMANDS = [",
+        '    { name: "settings", description: "Open settings menu" },',
+        '    { name: "import", description: "Import and resume a session from a JSONL file" },',
+        '    { name: "share", description: "Share session as a secret GitHub gist" },',
+        '    { name: "bug", description: "Report a bug to the Pi developers", argumentHint: "<description>" },',
+        '    { name: "quit", description: `Quit ${APP_NAME}` },',
+        "];",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      interactivePath,
+      [
+        'import { reportBug } from "./bug-report.js";',
+        'import { shareSession } from "./session-share.js";',
+        'import { SessionImportFileNotFoundError } from "../../core/agent-session-runtime.js";',
+        "export class InteractiveMode {",
+        "    async run() {",
+        "        void loadAllHighlightLanguages().then(() => {",
+        "            return;",
+        "        });",
+        '            if (text === "/import" || text.startsWith("/import ")) {',
+        "                await this.handleImportCommand(text);",
+        '                this.editor.setText("");',
+        "                return;",
+        "            }",
+        '            if (text === "/share") {',
+        "                await this.handleShareCommand();",
+        '                this.editor.setText("");',
+        "                return;",
+        "            }",
+        '            if (text === "/bug" || text.startsWith("/bug ")) {',
+        '                const hint = text.slice("/bug".length).trim();',
+        '                this.editor.setText("");',
+        "                await this.handleBugCommand(hint ? hint : undefined);",
+        "                return;",
+        "            }",
+        '            if (text === "/copy") {',
+        "                await this.handleCopyCommand();",
+        '                this.editor.setText("");',
+        "                return;",
+        "            }",
+        "    }",
+        "    warnCrash() {",
+        "            this.showWarning(`${APP_NAME} crashed on ${when} (${crash.message}). Run /bug to report it; the crash details are attached automatically.`);",
+        "    }",
+        "    async handleImportCommand(text) {",
+        "        await this.runtimeHost.importFromJsonl(text);",
+        "    }",
+        "    async handleShareCommand() {",
+        "        await shareSession({ session: this.session });",
+        "    }",
+        "    async handleBugCommand(hint) {",
+        "        await reportBug({ session: this.session }, hint);",
+        "    }",
+        "    async handleCopyCommand(options = {}) {",
+        "        return options;",
+        "    }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+
+    patchSdk(root);
+
+    const interactive = readFileSync(interactivePath, "utf8");
+    const slashCommands = readFileSync(slashCommandsPath, "utf8");
+    expect(slashCommands).toContain('name: "settings"');
+    expect(slashCommands).toContain('name: "quit"');
+    expect(slashCommands).not.toMatch(/name: "(?:import|share|bug)"/);
+    expect(interactive).not.toContain("void loadAllHighlightLanguages()");
+    expect(interactive).not.toContain('text === "/import"');
+    expect(interactive).not.toContain('text === "/share"');
+    expect(interactive).not.toContain('text === "/bug"');
+    expect(interactive).not.toContain("handleImportCommand");
+    expect(interactive).not.toContain("handleShareCommand");
+    expect(interactive).not.toContain("handleBugCommand");
+    expect(interactive).not.toContain("./bug-report.js");
+    expect(interactive).not.toContain("./session-share.js");
+    expect(interactive).not.toContain("SessionImportFileNotFoundError");
+    expect(interactive).not.toContain("Run /bug");
+    expect(interactive).toContain("handleCopyCommand");
+    expect(interactive).toContain("The crash details were recorded locally.");
+  });
+
   test("fails when the image-resize worker patch target cannot be found", () => {
     const root = tempDir("freepi-patch-sdk-bad-");
     copySdkFixture(root);

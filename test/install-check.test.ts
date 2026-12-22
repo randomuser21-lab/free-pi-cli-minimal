@@ -205,13 +205,5 @@ describe("CLI packaging & dependency pin invariants", () => {
       expect(sw.packages[modPath]?.version).toMatch(EXACT_SEMVER);
       expect(sw.packages[modPath]?.integrity).toMatch(/^sha(1|256|384|512)-/);
     }
-
-    const syncScript = join(REPO_ROOT, "scripts/sync-public-cli.ts");
-    if (existsSync(syncScript)) {
-      const syncSrc = readFileSync(syncScript, "utf8");
-      for (const ext of ["@earendil-works/pi-coding-agent", "@earendil-works/pi-tui", "@earendil-works/pi-ai"]) {
-        expect(syncSrc).toContain(`"${ext}"`);
-      }
-    }
   });
 });
