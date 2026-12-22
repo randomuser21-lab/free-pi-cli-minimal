@@ -59,28 +59,41 @@ export function btwQuestionText(question: string): string {
  * placeholders; they only complete the transcript shape for the side request.
  */
 export function closePendingToolCalls(messages: readonly Message[], now = Date.now()): Message[] {
-  const pending = new Map<string, string>();
+  const closed: Message[] = [];
+  let pending = new Map<string, string>();
+  const flush = () => {
+    for (const [toolCallId, toolName] of pending) {
+      closed.push({
+        role: "toolResult",
+        toolCallId,
+        toolName,
+        content: [{ type: "text", text: BTW_PENDING_TOOL_RESULT }],
+        isError: false,
+        timestamp: now,
+      });
+    }
+    pending = new Map();
+  };
+
   for (const message of messages) {
     if (message.role === "assistant") {
+      // A later assistant turn means earlier tool calls never got results: close them in place.
+      flush();
+      closed.push(message);
       for (const block of message.content) {
         if (block.type === "toolCall" && typeof block.id === "string") pending.set(block.id, block.name);
       }
     } else if (message.role === "toolResult") {
+      if (pending.size > 0 && !pending.has(message.toolCallId)) flush();
       pending.delete(message.toolCallId);
+      closed.push(message);
+    } else {
+      // tool results must directly follow their assistant tool_calls, before any user/system message.
+      flush();
+      closed.push(message);
     }
   }
-  if (pending.size === 0) return [...messages];
-  const closed = [...messages];
-  for (const [toolCallId, toolName] of pending) {
-    closed.push({
-      role: "toolResult",
-      toolCallId,
-      toolName,
-      content: [{ type: "text", text: BTW_PENDING_TOOL_RESULT }],
-      isError: false,
-      timestamp: now,
-    });
-  }
+  flush();
   return closed;
 }
 
@@ -177,6 +190,7 @@ export async function streamBtwAnswer(opts: BtwStreamOptions): Promise<BtwStream
     }
   } catch (err) {
     if (signal.aborted || isAbortError(err)) return { text, aborted: true };
+    if (streamError) return { text, error: btwErrorText(streamError) };
     return { text, error: thrownBtwError(err) };
   }
   if (streamError) return { text, error: btwErrorText(streamError) };
@@ -231,7 +245,7 @@ async function showBtwOverlay(
           controller?.abort();
         },
       });
-      if (opts.live) {
+      if (opts.live && !closed) {
         const { entry, state } = opts.live;
         controller = new AbortController();
         void opts
@@ -304,6 +318,10 @@ export async function handleBtwCommand(
     const result = await streamAnswer({ ctx, question, signal: controller.signal });
     if (result.error) {
       notify(ctx, `btw: ${result.error}`, "error");
+      return;
+    }
+    if (result.aborted) {
+      notify(ctx, "btw: cancelled", "info");
       return;
     }
     const exchange: BtwHistoryEntry = { question, answer: result.text.trim() || "(no answer)", done: true };

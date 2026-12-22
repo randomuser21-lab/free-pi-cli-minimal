@@ -55,7 +55,7 @@ export function renderBtwOverlay(
   st: BtwOverlayStyle,
   renderAnswer: (answer: string, width: number) => string[],
 ): BtwOverlayRenderResult {
-  const boxWidth = Math.max(16, Math.floor(width));
+  const boxWidth = Math.max(1, Math.floor(width));
   const inner = Math.max(1, boxWidth - 2);
   const contentWidth = Math.max(1, inner - 2);
   const entry = view.entries[Math.min(Math.max(0, view.index), view.entries.length - 1)];
@@ -78,7 +78,10 @@ export function renderBtwOverlay(
   }
   if (body.length === 0) body = [st.dim("(no answer)")];
 
-  const maxBoxLines = Math.max(8, Math.min(28, Math.floor(Math.max(8, rows) * 0.7)));
+  const maxBoxLines = Math.min(
+    Math.max(6, Math.floor(rows)),
+    Math.max(8, Math.min(28, Math.floor(Math.max(8, rows) * 0.7))),
+  );
   const hintReserve = Math.max(1, Math.min(2, maxBoxLines - 2 - head.length - 2));
   const viewport = Math.max(1, maxBoxLines - 2 - head.length - hintReserve);
   const maxScroll = Math.max(0, body.length - viewport);

@@ -126,6 +126,32 @@ describe("/btw context", () => {
     );
   });
 
+  test("inserts a placeholder result before a later message, not at the end", () => {
+    const messages: Message[] = [
+      {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "c1", name: "read", arguments: {} }],
+        api: "openai-completions",
+        provider: "free-pi",
+        model: "m",
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+        stopReason: "toolUse",
+        timestamp: 1,
+      },
+      { role: "user", content: "next", timestamp: 2 },
+    ];
+    const closed = closePendingToolCalls(messages, 9);
+    expect(closed.map((m) => m.role)).toEqual(["assistant", "toolResult", "user"]);
+    expect((closed[1] as { toolCallId: string }).toolCallId).toBe("c1");
+  });
+
   test("falls back to ctx.getSystemPrompt() when the transcript has no system message", () => {
     const ctx = fakeSessionContext([{ role: "user", content: "hi", timestamp: 1 }]);
     expect(buildBtwContext(ctx as never, "q", 5).systemPrompt).toBe("FALLBACK PROMPT");
@@ -226,6 +252,27 @@ describe("streamBtwAnswer", () => {
             ],
             errorFinal,
           ),
+      },
+    };
+    const result = await streamBtwAnswer({ ctx: ctx as never, question: "q", signal: new AbortController().signal });
+    expect(result.error).toBe(CONNECTION_NOTICE);
+  });
+
+  test("keeps the stream error when result() rejects after the error event", async () => {
+    const errorFinal = finalMessage("", "error", "connection error.");
+    const ctx = {
+      model,
+      ...fakeSessionContext([{ role: "user", content: "hi", timestamp: 1 }]),
+      modelRegistry: {
+        streamSimple: () => ({
+          async *[Symbol.asyncIterator]() {
+            yield { type: "start", partial: errorFinal } as AssistantMessageEvent;
+            yield { type: "error", reason: "error", error: errorFinal } as AssistantMessageEvent;
+          },
+          result: async () => {
+            throw new Error("socket closed");
+          },
+        }),
       },
     };
     const result = await streamBtwAnswer({ ctx: ctx as never, question: "q", signal: new AbortController().signal });
@@ -348,6 +395,16 @@ describe("handleBtwCommand (non-TUI)", () => {
     expect(notes[0]?.message).toContain("No model selected");
   });
 
+  test("an aborted side request is not remembered as an answer", async () => {
+    const { ctx, notes } = notifyCtx();
+    const state = createBtwState();
+    await handleBtwCommand("q", ctx as never, state, {
+      streamAnswer: async () => ({ text: "", aborted: true }),
+    });
+    expect(notes).toEqual([{ message: "btw: cancelled", type: "info" }]);
+    expect(state.history).toHaveLength(0);
+  });
+
   test("side-request errors are shown as errors and not remembered", async () => {
     const { ctx, notes } = notifyCtx();
     const state = createBtwState();
@@ -402,6 +459,19 @@ describe("btw overlay", () => {
     expect(text).toContain("Which file owns the board?");
     expect(text).toContain("src/board.ts.");
     expect(text).toContain("Space/Enter/Esc close");
+  });
+
+  test("fits a narrow, short terminal instead of forcing a wider box", () => {
+    const entry: BtwViewEntry = { question: "q", answer: "answer", done: true };
+    const result = renderBtwOverlay(
+      { entries: [entry], index: 0, scroll: 0, followEnd: false },
+      10,
+      6,
+      plainStyle,
+      plainAnswer,
+    );
+    expect(result.lines.length).toBeLessThanOrEqual(6);
+    for (const line of result.lines) expect(visibleWidth(line)).toBeLessThanOrEqual(10);
   });
 
   test("shows a loading line then scrolls long answers within the viewport", () => {
