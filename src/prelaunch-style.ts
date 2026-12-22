@@ -36,7 +36,7 @@ export function styleConsent(text: string, on = colorOn()): string {
 
 /** Intro as two lines so the command never wraps mid-word; text is the same after the break. */
 export function styleIntro(text: string, on = colorOn()): string {
-  const i = text.indexOf("npx ");
+  const i = text.indexOf("free-pi-cli");
   if (i < 0) return text;
   return `${sgr("2", text.slice(0, i).trimEnd(), on)}\n  ${sgr(ACCENT, text.slice(i), on)}`;
 }

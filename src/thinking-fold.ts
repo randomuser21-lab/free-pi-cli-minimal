@@ -143,9 +143,6 @@ const countedFailed = new WeakSet<object>();
 const HISTORY = newTurn(0);
 const open = (): Turn | undefined => (state.current && state.current.end === undefined ? state.current : undefined);
 
-/** The turn still running, if any. */
-export const openTurn = (): object | undefined => open();
-
 /**
  * For chat-cache.ts: everything the fold wrappers below read for `c` besides its own fields and the width, as one string;
  * undefined when the output cannot be keyed (not yet adopted by a turn). An assistant row's wrapper also sets

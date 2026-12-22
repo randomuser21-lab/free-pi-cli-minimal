@@ -4,13 +4,12 @@
 // submitConsent (entirely untested), startDeviceFlow's HTTP-error and parse
 // paths, the retry-is-NETWORK-only semantic, pollForToken's 200-body
 // consent_required twin, the non-JSON-403 fallthrough, the 5s pacing floor
-// on network failures, the consecutive-failure counter RESET, and checkToken.
+// on network failures, and the consecutive-failure counter RESET.
 import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  checkToken,
   DeviceCodeExpiredError,
   fetchMe,
   GuestUnavailableError,
@@ -445,45 +444,6 @@ describe("pollForToken — network failure pacing and counter reset", () => {
   });
 });
 
-describe("checkToken", () => {
-  test("GETs /me with the stored JWT as a Bearer token", async () => {
-    const stub = startScriptedStub([{ status: 200, body: { ok: true } }]);
-    try {
-      await checkToken(stub.url, "jwt-abc");
-      expect(stub.requests).toEqual([
-        {
-          method: "GET",
-          path: "/me",
-          contentType: null,
-          authorization: "Bearer jwt-abc",
-          body: undefined,
-        },
-      ]);
-    } finally {
-      stub.stop();
-    }
-  });
-
-  test("401 -> throws UnauthorizedError (the one signal run() treats as a logout cue)", async () => {
-    const stub = startScriptedStub([{ status: 401 }]);
-    try {
-      const err = await checkToken(stub.url, "stale-jwt").catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(UnauthorizedError);
-    } finally {
-      stub.stop();
-    }
-  });
-
-  test("5xx resolves as a no-op — a server blip must NOT read as 'logged out' (run.ts falls through and keeps the JWT)", async () => {
-    const stub = startScriptedStub([{ status: 503 }]);
-    try {
-      await expect(checkToken(stub.url, "jwt-abc")).resolves.toBeUndefined();
-    } finally {
-      stub.stop();
-    }
-  });
-});
-
 // The server refuses sanctioned countries on every route with its
 // standard envelope. The CLI must show that text, not "HTTP 403".
 describe("server refusal text (region_unavailable and other 4xx envelopes)", () => {
@@ -774,7 +734,7 @@ describe("pollForToken — transient HTTP statuses share the network-failure tol
 });
 
 describe("startup auth calls carry an AbortSignal", () => {
-  test("checkToken, fetchMe, submitUserConsent and the sign-in POSTs all pass a timeout signal", async () => {
+  test("fetchMe, submitUserConsent and the sign-in POSTs all pass a timeout signal", async () => {
     await withScratchHome(async () => {
       const inits: Array<RequestInit | undefined> = [];
       const capture: typeof fetch = Object.assign(
@@ -791,14 +751,13 @@ describe("startup auth calls carry an AbortSignal", () => {
       );
       const spy = spyOn(globalThis, "fetch").mockImplementation(capture);
       try {
-        await checkToken("http://unit.test", "jwt");
         await fetchMe("http://unit.test", "jwt");
         await submitUserConsent("http://unit.test", "jwt", "4");
         await startDeviceFlow("http://unit.test");
       } finally {
         spy.mockRestore();
       }
-      expect(inits).toHaveLength(4);
+      expect(inits).toHaveLength(3);
       for (const init of inits) expect(init?.signal).toBeInstanceOf(AbortSignal);
     });
   });
@@ -847,7 +806,7 @@ describe("startup auth calls carry an AbortSignal", () => {
           })) as unknown as typeof fetch,
       );
       try {
-        await expect(checkToken("http://unit.test", "jwt")).rejects.toThrow();
+        await expect(fetchMe("http://unit.test", "jwt")).rejects.toThrow();
         expect(delays).toContain(10_000);
       } finally {
         timeoutSpy.mockRestore();

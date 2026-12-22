@@ -21,13 +21,7 @@ import {
   runLogin,
 } from "../src/commands";
 import { setPickerEntries } from "../src/model-picker";
-import {
-  createSavedCreditsGuard,
-  NOT_NOW,
-  type SavedCreditsGuard,
-  type SpendMode,
-  USE_THEM,
-} from "../src/saved-credits";
+import { createSavedCreditsGuard, NOT_NOW, type SavedCreditsGuard, USE_THEM } from "../src/saved-credits";
 
 beforeEach(() => {
   resetLoginAttemptForTests(); // the sign-in guard is module-wide; an unsettled attempt from an earlier test must not leak
@@ -446,7 +440,7 @@ describe("installLogoutHandler (/logout)", () => {
     await mkdir(join(t.credentialsPath, "x"), { recursive: true });
     await (t.mode.showOAuthSelector as (m: string) => Promise<void>)("logout");
     expect(t.errors.length).toBe(1);
-    expect(t.errors[0]).toMatch(/^Couldn't sign out: .*\. Try: npx -y free-pi-cli@latest logout$/);
+    expect(t.errors[0]).toMatch(/^Couldn't sign out: .*\. Try: free-pi-cli logout$/);
     expect(t.shown).toEqual([]);
     expect(t.shutdowns()).toBe(0);
   });
@@ -672,28 +666,14 @@ describe("/rename", () => {
   });
 });
 
-function spendGuard(opts: { mode?: SpendMode; writeOk?: boolean; check?: SavedCreditsGuard["check"] } = {}) {
-  const state: { mode: SpendMode; resets: number; writes: SpendMode[]; checks: number } = {
-    mode: opts.mode ?? "ask",
-    resets: 0,
-    writes: [],
-    checks: 0,
-  };
+function spendGuard(opts: { check?: SavedCreditsGuard["check"] } = {}) {
+  const state = { checks: 0 };
   const guard: SavedCreditsGuard = {
     check: (args) => {
       state.checks++;
       return (opts.check ?? (() => Promise.resolve({ decision: "send" as const })))(args);
     },
     accept: () => {},
-    reset: () => {
-      state.resets++;
-    },
-    mode: () => state.mode,
-    setMode: (m) => {
-      state.writes.push(m);
-      if (opts.writeOk !== false) state.mode = m;
-      return opts.writeOk !== false;
-    },
   };
   return { guard, state };
 }

@@ -19,9 +19,9 @@ export const AGENT_RULES = `## Working rules
   failed. Never an empty reply.
 - For questions about Freepi itself (model, credits, limits, commands, restart), answer
   directly instead of searching files. Credits are Freepi's usage unit, not model tokens.
-  To restart, run npx free-pi-cli@latest.
+  To restart, run free-pi-cli.
 - This CLI is Freepi, not pi. For MCP, tell users to run /mcp login <server> in the session
-  or npx free-pi-cli mcp login <server> in a shell, and name ~/.free-pi/agent/mcp.json. Never write "pi mcp".
+  or free-pi-cli mcp login <server> in a shell, and name ~/.free-pi/agent/mcp.json. Never write "pi mcp".
 - Read a file before changing it, and inspect the workspace before editing; keep new files inside the project unless told otherwise.
 - Always reply in the user's language unless the user asks for another language.
 - Write files longer than about 300 lines in parts, not one huge write.

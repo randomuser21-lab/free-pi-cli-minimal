@@ -36,7 +36,7 @@ export function piMcpCliPath(): string {
   );
 }
 
-const MCP_UNAVAILABLE = "free-pi-cli mcp isn't available in this install. Reinstall with npx -y free-pi-cli@latest.";
+const MCP_UNAVAILABLE = "free-pi-cli mcp isn't available in this install. Reinstall free-pi-cli.";
 
 async function loadPiRunner(): Promise<RunMcpCommand> {
   try {

@@ -48,11 +48,6 @@ export interface CreateErrorNoticeOptions {
   onPaidAccepted?: () => void;
   /** True only when stdin and stdout are both a terminal. The offer needs it: launchPi always builds the interactive mode, so a pipe would otherwise block on the selector. */
   terminal?: boolean;
-  /**
-   * Mid-session `upgrade_required`. Return "handled" to skip the default notify
-   * (the treatment prompt already ran, or the TUI is shutting down to relaunch).
-   */
-  onUpgradeRequired?: (ctx: ExtensionContext, env: ParsedEnvelope) => Promise<"handled" | "fallback">;
   /** Optional shared tracker so auto-fallback paths (like compact-fallback) avoid resending into an active limit. */
   limitTracker?: ActiveLimitTracker;
   /**
@@ -904,13 +899,6 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
           opts.freeModels?.().some((m) => m.provider === ctx.model?.provider && m.id === ctx.model?.id),
         );
         limitTracker.record(env, isOnFree, t);
-        if (env.code === "upgrade_required" && opts.onUpgradeRequired) {
-          const result = await opts.onUpgradeRequired(ctx, env);
-          if (result === "handled") {
-            lastAt.set(env.code, t);
-            return;
-          }
-        }
         if (t - (lastAt.get(env.code) ?? -Infinity) >= NOTICE_DEDUPE_MS) {
           lastAt.set(env.code, t);
           // pi's info status replaces the previous info line, so the refill card rides in the same notify.

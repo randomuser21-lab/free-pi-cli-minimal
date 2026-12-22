@@ -16,9 +16,6 @@ export const SAVED_CREDITS_OPTIONS: string[] = [USE_THEM, NOT_NOW, ALWAYS_USE_TH
 export const AUTO_NOTIFY = "Saved credits will be used without asking.";
 export const AUTO_SAVE_FAILED_NOTIFY = "Could not save that setting, so you will be asked again next time.";
 export const NOT_SENT_NOTIFY = "Not sent. Your credits are untouched and your message is back in the editor.";
-export const SPEND_BONUS_DESCRIPTION =
-  "Ask before a message uses credits you bought or were given, or use them automatically.";
-
 /** The /me balances the rule reads; each field is independently optional — a missing or non-number value counts as 0 for its case only. */
 export interface SavedCreditBalances {
   remaining_credits_today?: number;
@@ -55,12 +52,6 @@ export interface SavedCreditsGuard {
   }): Promise<SavedCreditsCheck>;
   /** Counts a yes given elsewhere (the busy-free-models offer) as this process's "Use them" for `access`. */
   accept(access: "free" | "premium_only"): void;
-  /** Clears this process's "Use them" answer; /spend-bonus-credits ask calls it. */
-  reset(): void;
-  /** The persisted mode, read each call so a config change takes effect at once. Unreadable = ask. */
-  mode(): SpendMode;
-  /** Persists the mode (the config's spendBonusCredits); false on a write failure. */
-  setMode(mode: SpendMode): boolean;
 }
 
 export function createSavedCreditsGuard(opts: {
@@ -140,17 +131,6 @@ export function createSavedCreditsGuard(opts: {
       return { decision: "cancel" };
     },
     accept: (access) => void accepted.add(access),
-    reset() {
-      accepted.clear();
-    },
-    mode: () => {
-      try {
-        return opts.readMode();
-      } catch {
-        return "ask";
-      }
-    },
-    setMode: (mode) => opts.setAuto(mode === "auto"),
   };
 }
 

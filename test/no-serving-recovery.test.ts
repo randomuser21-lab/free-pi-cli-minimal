@@ -11,12 +11,7 @@ import {
   selectNoServingTarget,
 } from "../src/error-notice";
 import { createFreeFallbackPromptComponent } from "../src/free-fallback-prompt";
-import {
-  cachedModelHealth,
-  refreshModelHealthInBackground,
-  resetModelHealthCacheForTests,
-  seedModelHealthCache,
-} from "../src/model-health-cache";
+import { cachedModelHealth, resetModelHealthCacheForTests, seedModelHealthCache } from "../src/model-health-cache";
 import { formatPickerRow, type PickerEntry } from "../src/model-picker";
 import { PROVIDER_NAME } from "../src/provider";
 
@@ -336,10 +331,9 @@ describe("prompt keys", () => {
   });
 });
 
-describe("picker health cache never blocks startup", () => {
-  test("seed is sync; a hung refresh cannot stall the caller", () => {
+describe("picker health cache", () => {
+  test("seed fills cached health synchronously", () => {
     resetModelHealthCacheForTests();
-    const started = Date.now();
     seedModelHealthCache([
       { id: "particle", healthy: true },
       { id: "kimi-k2.5", healthy: false },
@@ -347,8 +341,6 @@ describe("picker health cache never blocks startup", () => {
     expect(cachedModelHealth("particle")).toBe(true);
     expect(cachedModelHealth("kimi-k2.5")).toBe(false);
     expect(cachedModelHealth("unknown")).toBeUndefined();
-    refreshModelHealthInBackground(() => new Promise(() => {}));
-    expect(Date.now() - started).toBeLessThan(50);
     expect(
       formatPickerRow(
         { id: "kimi-k2.5", display_name: "Kimi", access: "premium_only", healthy: false } satisfies PickerEntry,

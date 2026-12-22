@@ -77,8 +77,6 @@ export function compactionTargetTokens(contextWindow: number): number {
 export function compactionReserveTokens(contextWindow: number): number {
   return Math.max(16_384, contextWindow - compactionTargetTokens(contextWindow));
 }
-/** Savant 1.4, the long-context model (4M-token context). */
-export const LONG_CONTEXT_MODEL_ID = "savant-1.4";
 /**
  * pi's HTTP idle timeout (header or body), in place of its 300 s default. Savant 1.4 sends nothing until its first token, which on a
  * multi-million-token prompt can take many minutes; the server waits up to SUBQ_TTFT_MAX_MS (default 840 s) for it.

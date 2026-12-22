@@ -526,25 +526,6 @@ export async function pollForToken(
   }
 }
 
-/**
- * GET /me with the stored JWT. Throws UnauthorizedError on 401. Otherwise
- * returns the user's server-side consent_version (null = never recorded), or
- * undefined when the response has no such field (old server, 5xx, bad body).
- */
-export async function checkToken(baseUrl: string, jwt: string): Promise<string | null | undefined> {
-  const res = await fetch(new URL("/me", baseUrl), {
-    headers: { authorization: `Bearer ${jwt}` },
-    signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
-    redirect: "error", // a redirect must surface as a transient failure, never a 401 or a forwarded token
-  });
-  if (res.status === 401) throw new UnauthorizedError();
-  if (res.status === 426) throwIfUpgradeRequired(res.status, await readRefusal(res));
-  if (!res.ok) return undefined;
-  const body = (await res.json().catch(() => undefined)) as { consent_version?: unknown } | undefined;
-  const v = body?.consent_version;
-  return typeof v === "string" || v === null ? v : undefined;
-}
-
 export interface MeSnapshot {
   handle?: string;
   consent_version?: string | null;
@@ -593,18 +574,6 @@ export async function fetchMe(
   if (!res.ok) return null;
   const body = (await res.json().catch(() => undefined)) as MeSnapshot | undefined;
   return body ?? null;
-}
-
-/** POST /me/signup-src: records the "How did you find free-pi?" answer on an account whose source is still empty. */
-export async function submitSignupSrc(baseUrl: string, jwt: string, signupSrc: string): Promise<void> {
-  const res = await fetch(new URL("/me/signup-src", baseUrl), {
-    method: "POST",
-    headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" },
-    body: JSON.stringify({ signup_src: signupSrc }),
-    signal: AbortSignal.timeout(5_000), // the guest sign-in waits on this handler
-    redirect: "error",
-  });
-  if (!res.ok) throw new Error(`source submission failed: HTTP ${res.status}`);
 }
 
 /** POST /me/consent: records that an existing user accepted `consentVersion`. */

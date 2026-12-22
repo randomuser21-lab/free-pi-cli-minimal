@@ -342,9 +342,6 @@ export function component(rows: ToolRow[], theme: ThemeLike, pad: number): Line 
 }
 const empty: Line = new ToolRows([], { fg: (_c: string, t: string) => t } as ThemeLike, 0);
 
-/** The working line after `s` seconds of a turn. */
-export const workingText = (s: number): string => `Working · ${s}s`;
-
 export type TurnPhase =
   | { kind: "working"; startedAt: number }
   | { kind: "waiting_model"; startedAt: number }

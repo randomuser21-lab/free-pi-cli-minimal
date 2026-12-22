@@ -4,23 +4,12 @@
 
 import type { UsageLane } from "@freepi/shared/api";
 import { formatTieredModelStatus } from "@freepi/shared/credit-tiers";
-import {
-  CREDITS_PER_USD,
-  formatLowAllowanceWarning,
-  formatRefillLocal,
-  formatVisibleAllowanceLine,
-  formatVisibleAllowanceStatus,
-  SLOW_LANE_METER_LINE,
-} from "@freepi/shared/credits";
+import { formatRefillLocal, formatVisibleAllowanceLine, SLOW_LANE_METER_LINE } from "@freepi/shared/credits";
 
 export interface AllowanceSnapshot {
   remaining: number;
   allowance: number;
   refillAt?: Date;
-  bonusCredits?: number;
-  /** Purchased credits (the server's premium_bought_credits); subagents on a paid model need > 0. */
-  boughtCredits?: number;
-  ownerUnlimited?: boolean;
   lane?: UsageLane;
   guest: boolean;
   visible: boolean;
@@ -31,39 +20,15 @@ export interface AllowanceSnapshot {
 }
 
 let cached: AllowanceSnapshot | undefined;
-const listeners = new Set<() => void>();
-
-function notifyListeners(): void {
-  for (const fn of [...listeners]) {
-    try {
-      fn();
-    } catch {
-      // listener failure must never break cache updates
-    }
-  }
-}
-
-export function onAllowanceChange(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
 
 export function resetAllowanceCache(): void {
   cached = undefined;
-  notifyListeners();
 }
 
 export function updateAllowanceCache(input: {
   remaining_credits_today?: unknown;
   allowance_credits?: unknown;
   refill_at?: unknown;
-  bonus_credits?: unknown;
-  premium_bought_credits?: unknown;
-  bought_credits?: unknown;
-  credit_usd?: unknown;
-  owner_unlimited?: unknown;
   lane?: unknown;
   guest?: unknown;
   visible_allowance?: unknown;
@@ -79,23 +44,12 @@ export function updateAllowanceCache(input: {
     typeof input.refill_at === "string" && !Number.isNaN(new Date(input.refill_at).getTime())
       ? new Date(input.refill_at)
       : undefined;
-  const boughtCredits =
-    typeof input.premium_bought_credits === "number"
-      ? input.premium_bought_credits
-      : typeof input.bought_credits === "number"
-        ? input.bought_credits
-        : typeof input.credit_usd === "number" && input.credit_usd > 0
-          ? Math.round(input.credit_usd * CREDITS_PER_USD)
-          : undefined;
   const lane: UsageLane | undefined =
     input.lane === "standard" || input.lane === "fallback" || input.lane === "wait" ? input.lane : undefined;
   cached = {
     remaining: input.remaining_credits_today,
     allowance: input.allowance_credits,
     refillAt: refill,
-    bonusCredits: typeof input.bonus_credits === "number" ? input.bonus_credits : undefined,
-    boughtCredits,
-    ...(input.owner_unlimited === true ? { ownerUnlimited: true } : {}),
     ...(lane ? { lane } : {}),
     guest: input.guest === true,
     visible: input.visible_allowance === true,
@@ -107,7 +61,6 @@ export function updateAllowanceCache(input: {
         }
       : {}),
   };
-  notifyListeners();
   return cached;
 }
 
@@ -147,31 +100,6 @@ export function allowanceLine(snapshot = cached, timeZone?: string): string | un
     refillAt: snapshot.refillAt,
     guest: snapshot.guest,
     timeZone,
-  });
-}
-
-export function allowanceStatus(snapshot = cached, timeZone?: string): string | undefined {
-  if (!snapshot?.visible) return undefined;
-  if (snapshot.lane === "fallback" && !snapshot.guest && snapshot.remaining === 0) {
-    return formatFallbackAllowanceLine(snapshot, timeZone);
-  }
-  return formatVisibleAllowanceStatus({
-    remaining: snapshot.remaining,
-    bonusCredits: snapshot.bonusCredits,
-    refillAt: snapshot.refillAt,
-    guest: snapshot.guest,
-    timeZone,
-  });
-}
-
-export function lowAllowanceWarning(snapshot = cached, timeZone?: string, suffix?: string): string | undefined {
-  if (!snapshot?.visible) return undefined;
-  return formatLowAllowanceWarning({
-    remaining: snapshot.remaining,
-    refillAt: snapshot.refillAt,
-    guest: snapshot.guest,
-    timeZone,
-    suffix,
   });
 }
 

@@ -23,7 +23,7 @@ export function zstdSupportError(
   nodeVersion: string = process.versions.node,
 ): string | null {
   if (typeof zlibModule.createZstdDecompress === "function") return null;
-  const upgradeCmd = `  nvm install 22     # then re-run:  npx -y free-pi-cli@latest`;
+  const upgradeCmd = `  nvm install 22     # then re-run:  free-pi-cli`;
   return [
     `free-pi-cli can't run on Node ${nodeVersion}.`,
     ``,

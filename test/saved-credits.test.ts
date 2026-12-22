@@ -239,16 +239,6 @@ describe("saved-credits guard", () => {
     expect(a.titles).toHaveLength(0);
     expect(m.balanceCalls()).toBe(0);
   });
-
-  test("reset() makes the guard ask again", async () => {
-    const m = mk({ balances: BALANCES });
-    await m.guard.check({ model: PREMIUM_MODEL, select: ask(USE_THEM).select });
-    m.guard.reset();
-    const a = ask(USE_THEM);
-    await m.guard.check({ model: PREMIUM_MODEL, select: a.select });
-    expect(a.titles).toHaveLength(1);
-    expect(m.balanceCalls()).toBe(2);
-  });
 });
 
 describe("saved model list", () => {

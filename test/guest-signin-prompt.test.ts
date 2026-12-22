@@ -253,7 +253,7 @@ describe("rejected stored token", () => {
     expect(r.code).toBe(0);
     expect(r.requests).not.toContain("POST /auth/guest");
     expect(r.launched).toBeUndefined();
-    expect(r.logs).toContain("Sign-in timed out. Run npx free-pi-cli to try again.");
+    expect(r.logs).toContain("Sign-in timed out. Run free-pi-cli to try again.");
   });
 
   test("expired GitHub token, sign-in fails with an HTTP error: never a guest; says why and exits 1", async () => {
@@ -263,7 +263,7 @@ describe("rejected stored token", () => {
     expect(r.launched).toBeUndefined();
     const line = r.logs.find((l) => l.startsWith("Couldn't finish sign-in: "));
     expect(line).toBeDefined();
-    expect(line!.endsWith(". Run npx -y free-pi-cli@latest again to retry.")).toBe(true);
+    expect(line!.endsWith(". Run free-pi-cli again to retry.")).toBe(true);
     expect(line).not.toContain("..");
     expect(r.logs.join("\n")).not.toContain("didn't finish");
   });

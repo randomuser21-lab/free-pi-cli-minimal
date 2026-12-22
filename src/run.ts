@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { redactSecrets } from "@freepi/shared/secret-patterns";
-import { allowanceLine, updateAllowanceCache } from "./allowance-counter";
+import { updateAllowanceCache } from "./allowance-counter";
 import { getAttributionPath, loadAttribution, mergeAttribution, saveAttribution } from "./attribution";
 import {
   fetchMe,
@@ -203,7 +203,6 @@ async function loginFlow(
   return token;
 }
 
-export const SIGNIN_UNFINISHED_LINE = "Sign-in didn't finish. Run npx -y free-pi-cli@latest again when you're ready.";
 export const SIGNIN_NEEDS_TERMINAL_LINE =
   "Your Freepi sign-in has expired and this run can't prompt. Run Freepi interactively to sign in.";
 
@@ -447,7 +446,7 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     try {
       const first = await prefetchMe!;
       if ("error" in first) throw first.error;
-      // Same meaning as checkToken: undefined = no usable consent_version in the response.
+      // Undefined = no usable consent_version in the response.
       const v = first.m?.consent_version;
       const serverConsent = typeof v === "string" || v === null ? v : undefined;
       // Re-consent: undefined = old server that doesn't report it, so skip.
@@ -545,7 +544,7 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
             return 0;
           }
           const reason = (err instanceof Error && err.message ? err.message : "unknown error").replace(/\.$/, "");
-          deps.log(`Couldn't finish sign-in: ${reason}. Run npx -y free-pi-cli@latest again to retry.`);
+          deps.log(`Couldn't finish sign-in: ${reason}. Run free-pi-cli again to retry.`);
           return 1;
         }
         deps.log("\nCouldn't finish sign-in. Continuing as a guest.\n");
@@ -820,7 +819,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
         guest: Boolean(me?.guest),
         startupMe: me ? { me, jwt, at: meAt } : undefined,
         refillCard: refillSession,
-        allowanceLine: allowanceLine(),
         guestHandoffVariant,
         choiceArm: me?.choice_prompts_arm,
         initialMessage,
@@ -850,12 +848,11 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
 
   // First user feedback (2026-08-17): after closing the terminal, users didn't
   // know how to relaunch. The pi TUI's own exit line says `pi --session <id>`,
-  // but our users installed `free-pi-cli` (via npx), not `pi`.
+  // but our users run `free-pi-cli`, not `pi`.
   deps.log(
     finalSessionId
-      ? `\nfree-pi session ended. Start it again anytime:  npx -y free-pi-cli@latest --session ${finalSessionId}`
-      : "\nfree-pi session ended. Start it again anytime:  npx -y free-pi-cli@latest",
+      ? `\nfree-pi session ended. Start it again anytime:  free-pi-cli --session ${finalSessionId}`
+      : "\nfree-pi session ended. Start it again anytime:  free-pi-cli",
   );
-  deps.log("(or install once for a shorter command:  npm i -g free-pi-cli  →  free-pi-cli)\n");
   return 0;
 }

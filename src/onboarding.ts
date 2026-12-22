@@ -16,8 +16,7 @@ import { styleIntro } from "./prelaunch-style";
 
 export const INTRO_ENV_SKIP = "FREEPI_NO_INTRO";
 
-export const INTRO_TEXT =
-  "Tell Freepi what to build, fix, or explain. Resume later with: npx -y free-pi-cli@latest --continue";
+export const INTRO_TEXT = "Tell Freepi what to build, fix, or explain. Resume later with: free-pi-cli --continue";
 
 /** True when the user opted out of the first-run intro via env. */
 export function introSkipped(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -94,7 +93,7 @@ Try one of these on this project — just type it:
 
 export const FIRST_TASK_EMPTY_TEXT = `
 This folder doesn't look like a project. Freepi works best on code you
-already have: quit, "cd" into a project, and run "npx -y free-pi-cli@latest" there.
+already have: quit, "cd" into a project, and run "free-pi-cli" there.
 Or just type: Create a small runnable hello-world app here and run it
 `.trim();
 

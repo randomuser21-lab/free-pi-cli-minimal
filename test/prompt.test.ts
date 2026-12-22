@@ -28,7 +28,7 @@ describe("promptConsent — non-TTY stdin declines instead of hanging", () => {
   });
 
   test("the non-TTY message tells the user the interactive way forward", () => {
-    expect(NON_INTERACTIVE_CONSENT_TEXT).toContain("npx -y free-pi-cli@latest");
+    expect(NON_INTERACTIVE_CONSENT_TEXT).toContain("free-pi-cli");
     expect(NON_INTERACTIVE_CONSENT_TEXT).toContain("terminal");
   });
 });

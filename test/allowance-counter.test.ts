@@ -1,12 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   allowanceLine,
-  allowanceStatus,
   getAllowanceCache,
   installModelAllowanceHandler,
-  lowAllowanceWarning,
   notifyAllowance,
-  onAllowanceChange,
   resetAllowanceCache,
   updateAllowanceCache,
 } from "../src/allowance-counter";
@@ -25,8 +22,6 @@ describe("allowance-counter cache", () => {
       }),
     ).toMatchObject({ visible: false, remaining: 12_400 });
     expect(allowanceLine()).toBeUndefined();
-    expect(allowanceStatus()).toBeUndefined();
-    expect(lowAllowanceWarning()).toBeUndefined();
 
     updateAllowanceCache({
       remaining_credits_today: 12_400,
@@ -48,7 +43,6 @@ describe("allowance-counter cache", () => {
     const line = allowanceLine(undefined, "America/Los_Angeles");
     expect(line).toBe("12,400 credits left today · resets 5:00 PM PDT");
     expect(line).not.toMatch(forbidden);
-    expect(allowanceStatus(undefined, "America/Los_Angeles")).toContain("free credits · Free credits reset at");
 
     updateAllowanceCache({
       remaining_credits_today: 400,
@@ -60,7 +54,6 @@ describe("allowance-counter cache", () => {
     const guest = allowanceLine(undefined, "America/Los_Angeles");
     expect(guest).toBe("400 credits left · sign in for a daily allowance");
     expect(guest).not.toMatch(/today|resets/i);
-    expect(lowAllowanceWarning(undefined, "America/Los_Angeles")).toBe("Low on credits: 400 left");
     expect(getAllowanceCache()?.guest).toBe(true);
   });
 
@@ -148,7 +141,7 @@ describe("credit tiers /model status", () => {
 });
 
 describe("zero-credit spare-capacity wording and credit cache helpers (#2217, #2380)", () => {
-  test("fallback lane clarifies running on spare capacity in allowanceLine and allowanceStatus without dollar amounts", () => {
+  test("fallback lane clarifies running on spare capacity in allowanceLine without dollar amounts", () => {
     resetAllowanceCache();
     updateAllowanceCache({
       remaining_credits_today: 0,
@@ -158,9 +151,6 @@ describe("zero-credit spare-capacity wording and credit cache helpers (#2217, #2
       visible_allowance: true,
     });
     expect(allowanceLine(undefined, "America/Los_Angeles")).toBe(
-      "0 credits left today · running on spare capacity · resets 5:00 PM PDT",
-    );
-    expect(allowanceStatus(undefined, "America/Los_Angeles")).toBe(
       "0 credits left today · running on spare capacity · resets 5:00 PM PDT",
     );
     expect(allowanceLine(undefined, "America/Los_Angeles")).not.toContain("$");
@@ -178,21 +168,5 @@ describe("zero-credit spare-capacity wording and credit cache helpers (#2217, #2
     expect(allowanceLine(undefined, "America/Los_Angeles")).toBe(
       "0 credits · running on spare capacity · 0 premium credits\nGet premium credits: Buy at freepi.ai/buy",
     );
-  });
-
-  test("credit_usd fallback and owner_unlimited populate cache and notify listeners", () => {
-    resetAllowanceCache();
-    let calls = 0;
-    const unsub = onAllowanceChange(() => calls++);
-    updateAllowanceCache({ remaining_credits_today: 100, allowance_credits: 100, credit_usd: 5 });
-    expect(getAllowanceCache()?.boughtCredits).toBe(50_000);
-    expect(calls).toBe(1);
-    updateAllowanceCache({ remaining_credits_today: 100, allowance_credits: 100, owner_unlimited: true });
-    expect(getAllowanceCache()?.ownerUnlimited).toBe(true);
-    expect(calls).toBe(2);
-    unsub();
-    updateAllowanceCache({ remaining_credits_today: 50, allowance_credits: 100 });
-    expect(calls).toBe(2);
-    resetAllowanceCache();
   });
 });

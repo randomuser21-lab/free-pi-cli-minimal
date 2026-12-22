@@ -165,8 +165,6 @@ export interface LaunchOptions {
   activeShell?: ActiveShell;
   /** First-session refill/return-bonus card. Absent = no card (guests, day 2+). */
   refillCard?: RefillCardSession;
-  /** Treatment: remaining-credits line for the startup header. */
-  allowanceLine?: string;
   /** Startup results to show inside the TUI under the header (the TUI clears the screen, so run.ts queues them). */
   startupNotes?: string[];
   /** Shared JWT/guest flag so /login can keep the conversation. */
@@ -220,16 +218,6 @@ export function headerModelName(
 ): string | undefined {
   if (!model?.id) return undefined;
   return pickerModelName(opts, model.id, model.provider);
-}
-
-/** Footer tag for the active model: "🔥 <name> · free" on a free free-pi model. */
-export function footerTag(
-  opts: LaunchOptions,
-  model: { provider?: string; id?: string } | undefined,
-): string | undefined {
-  // Not "no ads": a turn that also uses a free-pi tool shows an ad.
-  const free = freeModelBase(pickerModelName(opts, model?.id, model?.provider));
-  return free ? `🔥 ${free.toLowerCase()} · free` : undefined;
 }
 
 function defenseModelsFor(opts: LaunchOptions): CatalogModel[] {
@@ -667,8 +655,6 @@ export function buildRuntimeOptions(
     deferSkillBigTurn: true,
     freeModels: () => freeCatalogModels(opts).filter((m) => !m.unavailable),
     savedCredits: opts.savedCredits,
-    isProjectTrusted: (dir) =>
-      projectTrustForCwd(dir, { cwd: process.cwd(), trusted: opts.projectTrusted === true }, opts.agentDir),
   });
   const guestLoginExtension: InlineExtension | undefined = opts.guest
     ? createGuestLoginExtension(loginOptions(opts, auth, onLogin))

@@ -28,7 +28,7 @@ describe("always-on agent rules", () => {
     for (const needle of [
       "Never an empty reply", // 1 visible status
       "not model tokens",
-      "npx free-pi-cli@latest",
+      "To restart, run free-pi-cli.",
       "300 lines", // 3 write in parts
       "Never print whole", // 4 secrets
       "Ask before", // 5 irreversible
@@ -45,7 +45,7 @@ describe("always-on agent rules", () => {
     ]) {
       expect(AGENT_RULES).toContain(needle);
     }
-    expect(AGENT_RULES).toContain("npx free-pi-cli mcp login");
+    expect(AGENT_RULES).toContain("free-pi-cli mcp login");
   });
 
   test("stays short: it is paid for as tokens on every request", () => {

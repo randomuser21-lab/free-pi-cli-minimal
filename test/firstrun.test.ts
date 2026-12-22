@@ -233,7 +233,7 @@ describe("first-run consent without a TTY", () => {
 describe("#63 first-run onboarding intro", () => {
   test("is one line that points at the real --continue resume flag", () => {
     expect(INTRO_TEXT.split("\n")).toHaveLength(1);
-    expect(INTRO_TEXT).toContain("npx -y free-pi-cli@latest --continue");
+    expect(INTRO_TEXT).toContain("free-pi-cli --continue");
     expect(parseCliArgs(["--continue"])).toEqual({ kind: "run" });
   });
 

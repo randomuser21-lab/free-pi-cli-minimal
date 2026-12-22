@@ -17,7 +17,7 @@ export const CONSENT_VERSION = "4";
  */
 export const NON_INTERACTIVE_CONSENT_TEXT =
   "Freepi first-run consent needs an interactive terminal (stdin is not a TTY). " +
-  "Run `npx -y free-pi-cli@latest` in a terminal once to review and accept; " +
+  "Run `free-pi-cli` in a terminal once to review and accept; " +
   "after that, non-interactive runs work.";
 
 export const CONSENT_PROMPT = "Accept? [y/N] ";

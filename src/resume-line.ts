@@ -4,7 +4,7 @@
 //   To resume this session: pi --session <id>
 //
 // That names `pi`, a binary free-pi-cli users do not have — they installed
-// free-pi-cli (usually via npx). pi builds the command from APP_NAME, which
+// free-pi-cli. pi builds the command from APP_NAME, which
 // only a rebranded *pi* package.json (piConfig.name) can change, and the line
 // is written straight to stdout with no env-var escape hatch. It also exits
 // the process immediately after, so run.ts's own correctly-branded closing
@@ -39,7 +39,7 @@ const RESUME_COMMAND_RE =
  */
 export function rewriteResumeLine(chunk: string): string {
   if (!chunk.includes(RESUME_LABEL)) return chunk;
-  return chunk.replace(RESUME_COMMAND_RE, "$1npx -y free-pi-cli@latest");
+  return chunk.replace(RESUME_COMMAND_RE, "$1free-pi-cli");
 }
 
 /**

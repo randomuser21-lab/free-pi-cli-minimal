@@ -116,7 +116,7 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
           const shellPath = s.shellPath ? normalizeShellPath(s.shellPath) : s.shellPath;
           const taken = sandbox?.enabled ? sandbox.take(id) : ({ mode: "unsandboxed" } as const);
           if (taken.mode === "none")
-            throw new Error("Hive: no approval was recorded for this shell command, so it did not run.");
+            throw new Error("Freepi: no approval was recorded for this shell command, so it did not run.");
           const runInBackground = Boolean((params as { background?: unknown })?.background);
           if (runInBackground) {
             if (!bgManager) {

@@ -27,7 +27,7 @@ export { LOGIN_VALUE_LINE };
 /** First-run line when the server refuses a guest trial, whatever the reason. No guest bonus is promised: a refused user has no guest account. */
 export const GUEST_REFUSAL_LINE = LOGIN_REWARD_LINE;
 export const LOGIN_WAITING_LINE = "Waiting for GitHub…";
-export const LOGIN_TIMEOUT_LINE = "Sign-in timed out. Run npx free-pi-cli to try again.";
+export const LOGIN_TIMEOUT_LINE = "Sign-in timed out. Run free-pi-cli to try again.";
 export const LINK_VALID_LINE = "This link works for 30 minutes.";
 export const HEADLESS_DEVICE_HINT = "Or run with --device-login (GitHub only).";
 export function formatHeadlessPrompt(connect: { connect_url: string; confirm_code: string }): string {
@@ -48,7 +48,6 @@ export function signedInLine(handle?: string | null): string {
   return `Signed in${who}. Type /usage to see your allowance and credits.`;
 }
 export const BROWSER_FAILED_LINE = "Couldn't open a browser here. Open the URL above yourself and enter the code.";
-export const LOGIN_RETRY_HINT = "Run /login to try again.";
 export const LOGIN_CODE_EXPIRED_LINE = "That code expired. Enter this new one before it times out.";
 export const LOGIN_CODE_EXPIRY_HINT = "Enter the code on GitHub before it expires.";
 /** Original code plus this many automatic remints (3 codes total). */
@@ -248,8 +247,8 @@ async function runDeviceLoginOnce(
 
 export const CONNECT_BROWSER_FAILED_LINE = "Couldn't open a browser here, so using the GitHub device code instead.";
 export const CONNECT_FALLBACK_LINE = "Couldn't start the browser sign-in, so using the GitHub device code instead.";
-export const LOGIN_DENIED_LINE = "Sign-in was cancelled in the browser. Run npx free-pi-cli to try again.";
-export const DEVICE_LOGIN_HINT = "Prefer a GitHub device code? Run: npx -y free-pi-cli@latest --device-login";
+export const LOGIN_DENIED_LINE = "Sign-in was cancelled in the browser. Run free-pi-cli to try again.";
+export const DEVICE_LOGIN_HINT = "Prefer a GitHub device code? Run: free-pi-cli --device-login";
 
 /**
  * False in places where opening a browser cannot work: an SSH session, or

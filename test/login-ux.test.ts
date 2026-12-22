@@ -534,6 +534,6 @@ describe("login copy (work item D)", () => {
       }
   });
   test("timeout line says 30 minutes", () => {
-    expect(LOGIN_TIMEOUT_LINE).toBe("Sign-in timed out. Run npx free-pi-cli to try again.");
+    expect(LOGIN_TIMEOUT_LINE).toBe("Sign-in timed out. Run free-pi-cli to try again.");
   });
 });

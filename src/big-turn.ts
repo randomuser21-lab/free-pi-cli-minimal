@@ -171,22 +171,3 @@ export function createBigTurnGuard(opts: {
 export function roughTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
-
-/** premium_credits from /me, or undefined when unreadable (never blocks a send). */
-export async function fetchPremiumBalance(opts: {
-  baseUrl: string;
-  getToken: () => string | Promise<string>;
-  fetchImpl?: typeof fetch;
-}): Promise<number | undefined> {
-  try {
-    const res = await (opts.fetchImpl ?? fetch)(`${opts.baseUrl}/me`, {
-      headers: { Authorization: `Bearer ${await opts.getToken()}` },
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!res.ok) return undefined;
-    const me = (await res.json()) as { premium_credits?: unknown };
-    return typeof me.premium_credits === "number" ? me.premium_credits : undefined;
-  } catch {
-    return undefined;
-  }
-}

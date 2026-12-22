@@ -231,9 +231,6 @@ describe("find_skill", () => {
         return { decision: "send" };
       },
       accept: () => {},
-      reset: () => {},
-      mode: () => "ask",
-      setMode: () => true,
     };
     const freeModel = { provider: "free-pi", id: "free-model" };
     const premiumModel: CatalogModel = {
@@ -355,9 +352,6 @@ describe("find_skill", () => {
           return { decision: "send" };
         },
         accept: () => {},
-        reset: () => {},
-        mode: () => "ask",
-        setMode: () => true,
       };
       const bigTurn: BigTurnGuard = {
         attach: guard.attach,

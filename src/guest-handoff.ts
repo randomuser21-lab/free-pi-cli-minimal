@@ -12,8 +12,6 @@ export const SIGNED_IN_CONTINUE_LINE = "Signed in. Your conversation continues â
 
 export const HEADLESS_FALLBACK_LINE = "No browser or clipboard here â€” open the URL and enter the code above.";
 
-export const GUEST_HANDOFF_TREATMENT_LINE = LOGIN_VALUE_LINE;
-
 /** Plain-ASCII box; every line has the same width. */
 export function formatGuestBonusBox(claimCode: string, credits: number): string[] {
   const amount = credits.toLocaleString("en-US");

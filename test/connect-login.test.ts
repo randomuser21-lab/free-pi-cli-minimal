@@ -200,7 +200,7 @@ describe("browser sign-in", () => {
     // Before the TUI exists: one calm line, no raw error code, clean exit, and no "/login" (it does not exist yet).
     expect(await run(d.base, [])).toBe(0);
     stub.stop();
-    expect(d.logs).toContain("Sign-in was cancelled in the browser. Run npx free-pi-cli to try again.");
+    expect(d.logs).toContain("Sign-in was cancelled in the browser. Run free-pi-cli to try again.");
     expect(d.logs.join("\n")).not.toContain("/login");
     expect(await loadJwt(d.base.credentialsPath)).toBeNull();
     expect(stub.paths).not.toContain("POST /auth/github/device");
@@ -211,7 +211,7 @@ describe("browser sign-in", () => {
     const d = deps(stub);
     expect(await run(d.base, [])).toBe(0);
     stub.stop();
-    expect(d.logs).toContain("Sign-in timed out. Run npx free-pi-cli to try again.");
+    expect(d.logs).toContain("Sign-in timed out. Run free-pi-cli to try again.");
     expect(d.logs.join("\n")).not.toContain("/login");
     expect(stub.paths).not.toContain("POST /auth/github/device");
   });

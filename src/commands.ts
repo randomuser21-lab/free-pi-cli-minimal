@@ -47,8 +47,6 @@ export interface CreateCommandsOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Sticky guest-handoff variant. Missing = control. */
   variant?: ExperimentVariant | (() => ExperimentVariant | undefined);
-  /** The default model id. */
-  model?: string;
   /** Warns before one message on a premium model would use a large share of the premium credits (big-turn.ts). */
   bigTurn?: BigTurnGuard;
   /** Free models from the catalog, best first. Used by bigTurn to compact on a free model before sending. */
@@ -59,8 +57,6 @@ export interface CreateCommandsOptions {
   savedCredits?: SavedCreditsGuard;
   /** /login uses the GitHub device code. Defaults to the startup --device-login flag (FREEPI_DEVICE_LOGIN is read by runLoginAuto). */
   forceDevice?: boolean;
-  /** Whether project resources (.agents/skills/) are trusted for a working directory. */
-  isProjectTrusted?: (cwd: string) => boolean;
 }
 
 /** Runs the existing large-turn decision for one input, while keeping the text
@@ -376,13 +372,13 @@ export function installLogoutHandler(
         });
       } catch (err) {
         const reason = err instanceof Error && err.message ? err.message : "unknown error";
-        m.showError(`Couldn't sign out: ${reason}. Try: npx -y free-pi-cli@latest logout`);
+        m.showError(`Couldn't sign out: ${reason}. Try: free-pi-cli logout`);
         return;
       }
       if (result.local === "failed") {
         // The token may still be on disk — stay running so the user sees the error and can retry.
         m.showError(
-          `Couldn't sign out: ${(result.localError ?? "couldn't remove the stored credentials").replace(/\.$/, "")}. Try: npx -y free-pi-cli@latest logout`,
+          `Couldn't sign out: ${(result.localError ?? "couldn't remove the stored credentials").replace(/\.$/, "")}. Try: free-pi-cli logout`,
         );
         return;
       }
