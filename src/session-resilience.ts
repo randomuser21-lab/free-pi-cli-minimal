@@ -10,12 +10,16 @@
 //    context handlers are registered, and catch clone/memory errors
 //    gracefully when handlers are present so the session stays resumable.
 
-import { closeSync, existsSync, mkdirSync, openSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { ExtensionRunner, SessionManager } from "@earendil-works/pi-coding-agent";
+import { AgentSession, ExtensionRunner, SessionManager } from "@earendil-works/pi-coding-agent";
 
 const SESSION_MANAGER_PATCHED = Symbol.for("free-pi.session-manager-resilience");
 const EXTENSION_RUNNER_PATCHED = Symbol.for("free-pi.extension-runner-resilience");
+const BOUNDARY_PATCHED = Symbol.for("free-pi.agent-session-boundary-lazy");
+const PROJECTION_PATCHED = Symbol.for("free-pi.session-manager-projection-memo");
+const MEMORY_PATCHED = Symbol.for("free-pi.session-manager-memory-release");
+const LAZY_ENTRIES = new WeakSet<object>();
 
 type NoticeSink = (message: string) => void;
 
@@ -117,6 +121,7 @@ export function patchSessionManagerPrototype(
   notifier: Pick<SessionResilienceState, "notifyOnce"> = defaultNotifier,
 ): void {
   const p = proto as Record<symbol, boolean> & SessionManagerLike;
+  patchSessionManagerMemoryRelease(proto);
   if (p[SESSION_MANAGER_PATCHED]) return;
   if (typeof p._persist !== "function" || typeof p._rewriteFile !== "function") return;
   p[SESSION_MANAGER_PATCHED] = true;
@@ -236,10 +241,284 @@ export function patchExtensionRunnerPrototype(
   };
 }
 
+// M4 = H4: turn_end/agent_before_settle boundary contexts are built once per
+// handler with no drafts, but none of free-pi's extensions read them. Build
+// lazily on first field read and memoize buildSessionProjection per leaf/count.
+const BOUNDARY_KEYS = ["contextEntries", "contextMessages", "llmMessages", "pendingMessages", "canContinue"] as const;
+
+export function patchAgentSessionBoundaryPrototype(proto: object): void {
+  const p = proto as Record<symbol, boolean> & {
+    _buildBoundaryContext?: (this: unknown, drafts: unknown[], boundary: string) => unknown;
+  };
+  if (p[BOUNDARY_PATCHED] || typeof p._buildBoundaryContext !== "function") return;
+  p[BOUNDARY_PATCHED] = true;
+  const original = p._buildBoundaryContext;
+  p._buildBoundaryContext = function (this: unknown, drafts: unknown[], boundary: string) {
+    if (!Array.isArray(drafts) || drafts.length > 0) return original.call(this, drafts, boundary);
+    let computed: Record<string, unknown> | undefined;
+    const get = () => {
+      if (!computed) computed = original.call(this, drafts, boundary) as Record<string, unknown>;
+      return computed;
+    };
+    const lazy: Record<string, unknown> = {};
+    for (const key of BOUNDARY_KEYS) {
+      Object.defineProperty(lazy, key, {
+        enumerable: true,
+        configurable: true,
+        get: () => get()[key],
+      });
+    }
+    return lazy;
+  };
+}
+
+type Projection = { entries?: unknown[]; messages?: unknown[]; [key: string]: unknown };
+const projectionMemo = new WeakMap<
+  object,
+  { leafId: unknown; count: number; entriesRef: unknown; projection: Projection }
+>();
+
+function cloneProjection(projection: Projection): Projection {
+  const copy: Projection = { ...projection };
+  if (Array.isArray(projection.entries)) copy.entries = projection.entries.slice();
+  if (Array.isArray(projection.messages)) copy.messages = projection.messages.slice();
+  return copy;
+}
+
+export function patchProjectionMemoPrototype(proto: object): void {
+  const p = proto as Record<symbol, boolean> & {
+    buildSessionProjection?: (this: { leafId?: unknown; fileEntries?: unknown }) => Projection;
+  };
+  if (p[PROJECTION_PATCHED] || typeof p.buildSessionProjection !== "function") return;
+  p[PROJECTION_PATCHED] = true;
+  const original = p.buildSessionProjection;
+  p.buildSessionProjection = function (this: { leafId?: unknown; fileEntries?: unknown }) {
+    const entriesRef = this?.fileEntries;
+    const count = Array.isArray(entriesRef) ? entriesRef.length : -1;
+    const memo = projectionMemo.get(this as object);
+    if (memo && memo.leafId === this.leafId && memo.count === count && memo.entriesRef === entriesRef) {
+      return cloneProjection(memo.projection);
+    }
+    const projection = original.call(this);
+    projectionMemo.set(this as object, { leafId: this.leafId, count, entriesRef, projection });
+    return cloneProjection(projection);
+  };
+}
+
+function scanSessionFileOffsets(filePath: string): Map<string, { offset: number; length: number }> {
+  const offsets = new Map<string, { offset: number; length: number }>();
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, "r");
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    let fileOffset = 0;
+    let pending = Buffer.alloc(0);
+    let pendingStart = 0;
+    const addLine = (bytes: Buffer, start: number) => {
+      if (bytes.length === 0) return;
+      try {
+        const entry = JSON.parse(bytes.toString("utf8")) as { id?: unknown };
+        if (entry && typeof entry.id === "string") offsets.set(entry.id, { offset: start, length: bytes.length });
+      } catch {
+        // malformed lines are ignored like loadEntriesFromFile
+      }
+    };
+    while (true) {
+      const bytesRead = readSync(fd, buffer, 0, buffer.length, fileOffset);
+      if (bytesRead === 0) break;
+      const chunkOffset = fileOffset;
+      fileOffset += bytesRead;
+      let start = 0;
+      let newline = buffer.indexOf(10, start);
+      while (newline !== -1 && newline < bytesRead) {
+        const bytes = pending.length
+          ? Buffer.concat([pending, buffer.subarray(start, newline)])
+          : buffer.subarray(start, newline);
+        addLine(bytes, pending.length ? pendingStart : chunkOffset + start);
+        pending = Buffer.alloc(0);
+        pendingStart = 0;
+        start = newline + 1;
+        newline = buffer.indexOf(10, start);
+      }
+      if (start < bytesRead) {
+        const tail = buffer.subarray(start, bytesRead);
+        if (!pending.length) pendingStart = chunkOffset + start;
+        pending = pending.length ? Buffer.concat([pending, tail]) : Buffer.from(tail);
+      }
+    }
+    if (pending.length > 0) addLine(pending, pendingStart);
+  } catch {
+    // best effort
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  return offsets;
+}
+
+interface LazyFileState {
+  file: string;
+  fd: number;
+  offsets: Map<string, { offset: number; length: number }>;
+}
+const lazyFileStates = new WeakMap<object, LazyFileState>();
+
+type LazyEntry = {
+  type?: string;
+  id?: string;
+  parentId?: string | null;
+  message?: Record<string, unknown> & { content?: unknown; details?: unknown };
+};
+
+function compactedPathEntries(sm: {
+  fileEntries?: unknown[];
+  leafId?: string | null;
+  byId?: Map<string, unknown>;
+}): LazyEntry[] {
+  if (!Array.isArray(sm.fileEntries) || !sm.leafId) return [];
+  const byId = sm.byId instanceof Map ? sm.byId : new Map<string, LazyEntry>();
+  const path: LazyEntry[] = [];
+  let current = byId.get(sm.leafId) as LazyEntry | undefined;
+  if (!current) {
+    for (const raw of sm.fileEntries) {
+      const entry = raw as LazyEntry;
+      if (entry && typeof entry.id === "string") byId.set(entry.id, entry);
+    }
+    current = byId.get(sm.leafId) as LazyEntry | undefined;
+  }
+  while (current) {
+    path.push(current);
+    current = current.parentId ? (byId.get(current.parentId) as LazyEntry | undefined) : undefined;
+  }
+  path.reverse();
+  let compactionIndex = -1;
+  for (let i = path.length - 1; i >= 0; i--) {
+    if (path[i]?.type === "compaction") {
+      compactionIndex = i;
+      break;
+    }
+  }
+  if (compactionIndex < 0) return [];
+  const compaction = path[compactionIndex] as LazyEntry & { firstKeptEntryId?: string };
+  const firstKeptEntryId = compaction.firstKeptEntryId;
+  let end = compactionIndex;
+  if (firstKeptEntryId) {
+    const keptIndex = path.findIndex((entry) => entry.id === firstKeptEntryId);
+    if (keptIndex >= 0 && keptIndex < compactionIndex) end = keptIndex;
+  }
+  return path.slice(0, end).filter((entry) => entry.type === "message");
+}
+
+function releaseCompactedHistory(sm: {
+  persist?: boolean;
+  sessionFile?: string;
+  fileEntries?: unknown[];
+  leafId?: string | null;
+  byId?: Map<string, unknown>;
+}): void {
+  if (!sm.persist || !sm.sessionFile || !Array.isArray(sm.fileEntries)) return;
+  const oldEntries = compactedPathEntries(sm).filter(
+    (entry) =>
+      !LAZY_ENTRIES.has(entry) &&
+      entry.message &&
+      typeof entry.message === "object" &&
+      typeof entry.id === "string" &&
+      typeof sm.sessionFile === "string",
+  );
+  if (oldEntries.length === 0) return;
+  const file = sm.sessionFile;
+  let state = lazyFileStates.get(sm);
+  if (!state || state.file !== file) {
+    let fd: number;
+    try {
+      fd = openSync(file, "r");
+    } catch {
+      return;
+    }
+    state = { file, fd, offsets: new Map() };
+    lazyFileStates.set(sm, state);
+  }
+  const missing = oldEntries.some((entry) => !state!.offsets.has(entry.id!));
+  if (missing) {
+    const fresh = scanSessionFileOffsets(file);
+    for (const [id, pos] of fresh) state.offsets.set(id, pos);
+  }
+  for (const entry of oldEntries) {
+    const pos = state.offsets.get(entry.id!);
+    if (!pos || pos.length === 0) continue;
+    const message = entry.message!;
+    const readEntry = () => {
+      try {
+        const buffer = Buffer.allocUnsafe(pos.length);
+        if (readSync(state!.fd, buffer, 0, pos.length, pos.offset) !== pos.length) return undefined;
+        return JSON.parse(buffer.toString("utf8")) as { message?: Record<string, unknown> };
+      } catch {
+        return undefined;
+      }
+    };
+    const makeLazy = (
+      target: Record<string, unknown>,
+      key: string,
+      pick: (entry: { message?: Record<string, unknown> }) => unknown,
+    ) => {
+      if (!Object.hasOwn(target, key)) return;
+      let overridden = false;
+      let override: unknown;
+      Object.defineProperty(target, key, {
+        enumerable: true,
+        configurable: true,
+        get: () => (overridden ? override : pick(readEntry() ?? {})),
+        set: (value: unknown) => {
+          overridden = true;
+          override = value;
+        },
+      });
+    };
+    makeLazy(message, "content", (parsed) => parsed.message?.content);
+    makeLazy(message, "details", (parsed) => parsed.message?.details);
+    LAZY_ENTRIES.add(entry);
+  }
+}
+
+export function patchSessionManagerMemoryRelease(proto: object): void {
+  const p = proto as Record<symbol, boolean> & {
+    _loadEntries?: (...args: unknown[]) => unknown;
+    appendCompaction?: (...args: unknown[]) => unknown;
+  };
+  if (p[MEMORY_PATCHED]) return;
+  p[MEMORY_PATCHED] = true;
+  if (typeof p._loadEntries === "function") {
+    const originalLoad = p._loadEntries;
+    p._loadEntries = function (this: Parameters<typeof releaseCompactedHistory>[0], ...args: unknown[]) {
+      const result = originalLoad.apply(this, args);
+      try {
+        releaseCompactedHistory(this);
+      } catch {
+        // memory release is best effort; never break session loading
+      }
+      return result;
+    };
+  }
+  if (typeof p.appendCompaction === "function") {
+    const originalAppend = p.appendCompaction;
+    p.appendCompaction = function (this: Parameters<typeof releaseCompactedHistory>[0], ...args: unknown[]) {
+      const result = originalAppend.apply(this, args);
+      try {
+        releaseCompactedHistory(this);
+      } catch {
+        // memory release is best effort; never break compaction
+      }
+      return result;
+    };
+  }
+}
+
 export function installSessionResilience(opts?: { onNotice?: NoticeSink }): void {
   if (opts?.onNotice) {
     defaultNotifier.setNoticeSink(opts.onNotice);
   }
   patchSessionManagerPrototype(SessionManager.prototype, defaultNotifier);
+  patchSessionManagerMemoryRelease(SessionManager.prototype);
+  patchProjectionMemoPrototype(SessionManager.prototype);
+  patchAgentSessionBoundaryPrototype(AgentSession.prototype);
   patchExtensionRunnerPrototype(ExtensionRunner.prototype, defaultNotifier);
 }

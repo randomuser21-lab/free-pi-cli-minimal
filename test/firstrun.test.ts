@@ -16,7 +16,7 @@ import {
   showFirstTaskHint,
   showIntro,
 } from "../src/onboarding";
-import { createSessionManager } from "../src/pi-launch";
+import { createSessionManager, findLatestSession } from "../src/pi-launch";
 import { buildProviderConfig, MODEL_ID } from "../src/provider";
 import { type RunDeps, run } from "../src/run";
 import { checkClientVersion } from "../src/update-check";
@@ -440,20 +440,15 @@ describe("session manager resolution", () => {
     expect(await createSessionManager(cwd, sessionDir, undefined, api)).toBe(created);
   });
 
-  test("resolves an id through list and opens the matching path with the same directory", async () => {
+  test("resolves an id through header-only findById and opens the matching path with the same directory", async () => {
     const cwd = tempDir();
     const sessionDir = join(cwd, "sessions");
     const calls: string[] = [];
     const opened = {} as Awaited<ReturnType<typeof createSessionManager>>;
     const api = {
-      list: async (listedCwd: string, listedSessionDir?: string) => {
-        calls.push(`list:${listedCwd}:${listedSessionDir}`);
-        return [
-          {
-            id: "session-1",
-            path: "/tmp/session-1.jsonl",
-          },
-        ] as never;
+      findById: (listedCwd: string, id: string, listedSessionDir?: string) => {
+        calls.push(`findById:${listedCwd}:${id}:${listedSessionDir}`);
+        return "/tmp/session-1.jsonl";
       },
       open: (path: string, openedSessionDir?: string) => {
         calls.push(`open:${path}:${openedSessionDir}`);
@@ -466,7 +461,55 @@ describe("session manager resolution", () => {
 
     const result = await createSessionManager(cwd, sessionDir, "session-1", api);
     expect(result).toBe(opened);
-    expect(calls).toEqual([`list:${cwd}:${sessionDir}`, `open:/tmp/session-1.jsonl:${sessionDir}`]);
+    expect(calls).toEqual([`findById:${cwd}:session-1:${sessionDir}`, `open:/tmp/session-1.jsonl:${sessionDir}`]);
+  });
+
+  test("rejects a missing session id without listing or creating a session", async () => {
+    const cwd = tempDir();
+    const sessionDir = join(cwd, "sessions");
+    const api = {
+      findById: () => undefined,
+      open: () => {
+        throw new Error("must not open");
+      },
+      create: () => {
+        throw new Error("must not create");
+      },
+    };
+    await expect(createSessionManager(cwd, sessionDir, "missing", api)).rejects.toThrow(
+      "No session found matching 'missing' in this directory",
+    );
+  });
+
+  test("findLatestSession reads only headers, skips corrupt files, filters cwd, and handles an empty folder", async () => {
+    const cwd = tempDir();
+    const other = tempDir();
+    const sessionDir = tempDir();
+    const { writeFileSync, utimesSync } = await import("node:fs");
+    const writeSession = (name: string, header: Record<string, unknown> | string, timeSec: number) => {
+      const path = join(sessionDir, name);
+      writeFileSync(
+        path,
+        typeof header === "string" ? header : `${JSON.stringify(header)}\n{"type":"message","id":"m1"}\n`,
+      );
+      utimesSync(path, timeSec, timeSec);
+      return path;
+    };
+    expect(await findLatestSession(cwd, sessionDir)).toBeUndefined();
+    writeSession("newest-corrupt.jsonl", "not-json\n", 300);
+    writeSession(
+      "newest-other.jsonl",
+      { type: "session", version: 3, id: "other-session", timestamp: "2026-01-03T00:00:00.000Z", cwd: other },
+      200,
+    );
+    writeSession(
+      "valid.jsonl",
+      { type: "session", version: 3, id: "wanted-session", timestamp: "2026-01-02T00:00:00.000Z", cwd },
+      100,
+    );
+    const latest = await findLatestSession(cwd, sessionDir);
+    expect(latest?.id).toBe("wanted-session");
+    expect(latest?.firstMessage).toBe("");
   });
 });
 

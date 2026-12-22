@@ -1,3 +1,4 @@
+import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   type CreateAgentSessionRuntimeFactory,
@@ -815,28 +816,129 @@ export interface RecentSessionInfo {
   name?: string;
 }
 
-/** Latest pi session in this folder, using the existing SessionManager store. */
+interface SessionHeaderSummary {
+  id: string;
+  cwd?: string;
+}
+
+/** Reads only the first valid session header line from a transcript file (never the whole session). */
+function readSessionHeaderSummary(filePath: string): SessionHeaderSummary | undefined {
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, "r");
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let pending = Buffer.alloc(0);
+    let scanned = 0;
+    const parseCandidate = (text: string): SessionHeaderSummary | undefined => {
+      if (!text.trim()) return undefined;
+      try {
+        const entry = JSON.parse(text) as { type?: unknown; id?: unknown; cwd?: unknown };
+        if (entry && entry.type === "session" && typeof entry.id === "string") {
+          return { id: entry.id, ...(typeof entry.cwd === "string" ? { cwd: entry.cwd } : {}) };
+        }
+        return undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    while (true) {
+      const bytesRead = readSync(fd, buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      scanned += bytesRead;
+      let start = 0;
+      let newline = buffer.indexOf(10, start);
+      while (newline !== -1 && newline < bytesRead) {
+        const line = pending.length
+          ? Buffer.concat([pending, buffer.subarray(start, newline)])
+          : buffer.subarray(start, newline);
+        pending = Buffer.alloc(0);
+        const parsed = parseCandidate(line.toString("utf8"));
+        if (parsed) return parsed;
+        if (line.toString("utf8").trim()) return undefined;
+        start = newline + 1;
+        newline = buffer.indexOf(10, start);
+      }
+      if (start < bytesRead) {
+        const tail = buffer.subarray(start, bytesRead);
+        pending = pending.length ? Buffer.concat([pending, tail]) : Buffer.from(tail);
+      }
+      if (scanned > 1024 * 1024) return undefined;
+    }
+    return pending.length > 0 ? parseCandidate(pending.toString("utf8")) : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** Header-only discovery of the most recently modified session for a cwd. */
+function findMostRecentSessionPath(sessionDir: string, cwd?: string): string | null {
+  try {
+    const resolvedCwd = cwd ? resolve(cwd) : undefined;
+    const files = readdirSync(sessionDir)
+      .filter((file) => file.endsWith(".jsonl"))
+      .map((file) => join(sessionDir, file))
+      .map((path) => ({ path, mtime: statSync(path).mtimeMs }))
+      .sort((a, b) => b.mtime - a.mtime)
+      .map((item) => item.path);
+    for (const path of files) {
+      const header = readSessionHeaderSummary(path);
+      if (!header) continue;
+      if (resolvedCwd && header.cwd && resolve(header.cwd) !== resolvedCwd) continue;
+      return path;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+const defaultSessionDiscovery: Pick<SessionManagerApi, "findMostRecentSession" | "list"> = {
+  findMostRecentSession: findMostRecentSessionPath,
+  list: SessionManager.list,
+};
+
+/** Latest pi session in this folder, using header-only discovery. */
 export async function findLatestSession(
   cwd: string,
   sessionDir: string,
-  api: Pick<SessionManagerApi, "list"> = SessionManager,
+  api: Pick<SessionManagerApi, "findMostRecentSession" | "list"> = defaultSessionDiscovery,
 ): Promise<RecentSessionInfo | undefined> {
-  const infos = await api.list(cwd, sessionDir);
-  if (infos.length === 0) return undefined;
-  const latest = [...infos].sort((a, b) => +new Date(b.modified) - +new Date(a.modified))[0];
-  if (!latest) return undefined;
-  return {
-    id: latest.id,
-    modified: latest.modified instanceof Date ? latest.modified : new Date(latest.modified),
-    firstMessage: latest.firstMessage ?? "",
-    ...(latest.name ? { name: latest.name } : {}),
-  };
+  if (typeof api.findMostRecentSession === "function") {
+    const path = api.findMostRecentSession(sessionDir, cwd);
+    if (!path) return undefined;
+    const header = readSessionHeaderSummary(path);
+    if (!header) return undefined;
+    let modified = new Date();
+    try {
+      modified = statSync(path).mtime;
+    } catch {
+      // fall back to current time if the file vanished between discovery and stat
+    }
+    return { id: header.id, modified, firstMessage: "" };
+  }
+  if (typeof api.list === "function") {
+    const infos = await api.list(cwd, sessionDir);
+    if (infos.length === 0) return undefined;
+    const latest = [...infos].sort((a, b) => +new Date(b.modified) - +new Date(a.modified))[0];
+    if (!latest) return undefined;
+    return {
+      id: latest.id,
+      modified: latest.modified instanceof Date ? latest.modified : new Date(latest.modified),
+      firstMessage: latest.firstMessage ?? "",
+      ...(latest.name ? { name: latest.name } : {}),
+    };
+  }
+  return undefined;
 }
 
 export interface SessionManagerApi {
   create: typeof SessionManager.create;
   open: typeof SessionManager.open;
-  list: typeof SessionManager.list;
+  findById?: typeof SessionManager.findById;
+  findMostRecentSession?: (sessionDir: string, cwd?: string) => string | null;
+  list?: typeof SessionManager.list;
 }
 
 /** Resolves the requested logical session using one explicit session directory. */
@@ -847,12 +949,22 @@ export async function createSessionManager(
   api: SessionManagerApi = SessionManager,
 ): Promise<SessionManager> {
   if (sessionId) {
-    const infos = await api.list(cwd, sessionDir);
-    const info = infos.find((session) => session.id === sessionId);
-    if (!info) {
-      throw new Error(`No session found matching '${sessionId}' in this directory`);
+    if (typeof api.findById === "function") {
+      const path = api.findById(cwd, sessionId, sessionDir);
+      if (!path) {
+        throw new Error(`No session found matching '${sessionId}' in this directory`);
+      }
+      return api.open(path, sessionDir);
     }
-    return api.open(info.path, sessionDir);
+    if (typeof api.list === "function") {
+      const infos = await api.list(cwd, sessionDir);
+      const info = infos.find((session) => session.id === sessionId);
+      if (!info) {
+        throw new Error(`No session found matching '${sessionId}' in this directory`);
+      }
+      return api.open(info.path, sessionDir);
+    }
+    throw new Error(`No session found matching '${sessionId}' in this directory`);
   }
   return api.create(cwd, sessionDir);
 }

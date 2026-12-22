@@ -490,6 +490,78 @@ export function patchSdk(srcDir: string): void {
     );
     writeIfChanged(bashPath, bashBefore, bashAfter);
   }
+
+  // M2(a): loadEntriesFromFile decoded each 1 MB chunk through one StringDecoder and
+  // concatenated strings; one non-Latin-1 character could widen the whole chunk. Scan
+  // newlines in the byte buffer and decode each JSONL line separately instead.
+  const sessionManagerPath = requireFile(join(piDist, "core", "session-manager.js"), "session-manager.js");
+  const sessionManagerBefore = read(sessionManagerPath);
+  let sessionManagerAfter = sessionManagerBefore;
+  if (!sessionManagerAfter.includes("freePiLineByLine")) {
+    const pendingNeedle = '    let pending = "";';
+    if (!sessionManagerAfter.includes(pendingNeedle)) throw new Error("session-manager.js pending target not found");
+    sessionManagerAfter = sessionManagerAfter.replace(pendingNeedle, "    let pending = null;");
+    const decodeBlock = [
+      '        const decoder = new StringDecoder("utf8");',
+      "        const buffer = Buffer.allocUnsafe(SESSION_READ_BUFFER_SIZE);",
+      "        while (true) {",
+      "            const bytesRead = readSync(fd, buffer, 0, buffer.length, null);",
+      "            if (bytesRead === 0)",
+      "                break;",
+      "            pending += decoder.write(buffer.subarray(0, bytesRead));",
+      "            let lineStart = 0;",
+      '            let newlineIndex = pending.indexOf("\\n", lineStart);',
+      "            while (newlineIndex !== -1) {",
+      "                const entry = parseSessionEntryLine(pending.slice(lineStart, newlineIndex));",
+      "                if (entry)",
+      "                    entries.push(entry);",
+      "                lineStart = newlineIndex + 1;",
+      '                newlineIndex = pending.indexOf("\\n", lineStart);',
+      "            }",
+      "            pending = pending.slice(lineStart);",
+      "        }",
+      "        pending += decoder.end();",
+      "        const finalEntry = parseSessionEntryLine(pending);",
+      "        if (finalEntry)",
+      "            entries.push(finalEntry);",
+    ].join("\n");
+    if (!sessionManagerAfter.includes(decodeBlock)) throw new Error("session-manager.js loader target not found");
+    const byteBlock = [
+      "        // freePiLineByLine: decode each complete JSONL line from bytes, avoiding whole-chunk UTF-16 widening.",
+      "        const buffer = Buffer.allocUnsafe(SESSION_READ_BUFFER_SIZE);",
+      "        while (true) {",
+      "            const bytesRead = readSync(fd, buffer, 0, buffer.length, null);",
+      "            if (bytesRead === 0)",
+      "                break;",
+      "            let lineStart = 0;",
+      "            let newlineIndex = buffer.indexOf(10, lineStart);",
+      "            while (newlineIndex !== -1 && newlineIndex < bytesRead) {",
+      "                let lineBytes;",
+      "                if (pending)",
+      "                    lineBytes = Buffer.concat([pending, buffer.subarray(lineStart, newlineIndex)]);",
+      "                else",
+      "                    lineBytes = buffer.subarray(lineStart, newlineIndex);",
+      '                const entry = parseSessionEntryLine(lineBytes.toString("utf8"));',
+      "                if (entry)",
+      "                    entries.push(entry);",
+      "                pending = null;",
+      "                lineStart = newlineIndex + 1;",
+      "                newlineIndex = buffer.indexOf(10, lineStart);",
+      "            }",
+      "            if (lineStart < bytesRead) {",
+      "                const tail = buffer.subarray(lineStart, bytesRead);",
+      "                pending = pending ? Buffer.concat([pending, tail]) : Buffer.from(tail);",
+      "            }",
+      "        }",
+      "        if (pending) {",
+      '            const finalEntry = parseSessionEntryLine(pending.toString("utf8"));',
+      "            if (finalEntry)",
+      "                entries.push(finalEntry);",
+      "        }",
+    ].join("\n");
+    sessionManagerAfter = sessionManagerAfter.replace(decodeBlock, byteBlock);
+    writeIfChanged(sessionManagerPath, sessionManagerBefore, sessionManagerAfter);
+  }
 }
 
 if (import.meta.main) {

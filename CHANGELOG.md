@@ -100,6 +100,14 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   to 8 000 blocks / 20 000 fence lines, and wraps visible thinking markdown in
   `MouseRegion` with its own block cache. A plain click (selection anchor equal
   to focus) no longer disables the viewport window.
+- Session memory/resume: `--continue` and `--session` discovery reads only session
+  headers (`findMostRecentSession` + `findById`) instead of decoding every
+  session with `list`; `buildSessionProjection` is memoized per leaf/count and
+  `_buildBoundaryContext` is built lazily when no drafts exist; the SDK loader
+  decodes JSONL lines from bytes instead of whole 1 MB chunks; compacted history
+  is released and its message `content`/`details` reload on demand from an open
+  transcript descriptor (materialized safely on the mid-session rewrite path).
+  `CACHE_VERSION` is now 6.
 - Tool execution/memory: model-issued bash results drop unused
   `structuredContent` (nested codemode calls keep the full redaction check); the
   tool-result handler removes the duplicated `details.truncation.content` while
@@ -110,4 +118,4 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   diff work with a prefix/suffix fallback for huge edits, normalizes edit
   content once per call instead of once per replacement, and applies temp-file
   backpressure to bash stdout/stderr while suspending the post-exit stdio grace
-  timer so the tail is not lost. `CACHE_VERSION` is now 5.
+  timer so the tail is not lost. `CACHE_VERSION` was bumped for these patches.

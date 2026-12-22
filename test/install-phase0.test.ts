@@ -36,6 +36,7 @@ function copySdkFixture(root: string): void {
     "core/tools/edit-diff.js",
     "core/tools/output-accumulator.js",
     "core/tools/bash.js",
+    "core/session-manager.js",
     "utils/child-process.js",
   ]) {
     const dest = join(piTarget, rel);
@@ -93,6 +94,9 @@ describe("SDK patch script", () => {
     expect(bash).toContain("freePiBackpressure");
     expect(bash).toContain("handleStreamData");
     expect(bash).toContain("output.waitForDrain()");
+    const sessionManager = readFileSync(join(piDist, "core/session-manager.js"), "utf8");
+    expect(sessionManager).toContain("freePiLineByLine");
+    expect(sessionManager).not.toContain("pending += decoder.write");
     const gravityDir = join(root, "node_modules", "@gravity-ai", "api", "dist");
     if (existsSync(join(gravityDir, "index.mjs"))) {
       expect(readFileSync(join(gravityDir, "index.mjs"), "utf8")).not.toContain('import axios from "axios";');
@@ -112,6 +116,7 @@ describe("SDK patch script", () => {
       "core/tools/edit-diff.js",
       "core/tools/output-accumulator.js",
       "core/tools/bash.js",
+      "core/session-manager.js",
       "utils/child-process.js",
     ];
     const snapshot = JSON.stringify(snapshotPaths.map((rel) => readFileSync(join(piDist, rel), "utf8")));
@@ -148,7 +153,7 @@ describe("SDK patch script", () => {
     expect(install).toContain("--frozen-lockfile");
     expect(install).toContain("--backend=copyfile");
     expect(install).toContain("scripts/patch-sdk.ts");
-    expect(install).toContain("CACHE_VERSION=5");
+    expect(install).toContain("CACHE_VERSION=6");
   });
 });
 
