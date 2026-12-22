@@ -60,17 +60,6 @@ export function creditAddedMessage(addedUsd: number): string {
 const GOLD = "\x1b[1;38;5;220m"; // bold 256-colour gold
 const GOLD_OFF = "\x1b[22;39m";
 
-function streakStatusLabel(streak: MeResponse["streak"]): string | undefined {
-  if (!streak || streak.eligible !== true || typeof streak.days !== "number" || streak.days < 2) return undefined;
-  const label = typeof streak.status_label === "string" ? sanitizeText(streak.status_label).trim() : "";
-  return label || undefined;
-}
-
-function appendStreakStatus(status: string, streak: MeResponse["streak"]): string {
-  const label = streakStatusLabel(streak);
-  return label ? `${status} · ${label}` : status;
-}
-
 /** Footer line for an active earn reward, or undefined when there is nothing to show. Minutes are computed from ends_at at render time. */
 export function formatRewardStatus(
   r: EarnRewardSurface | null | undefined,
@@ -155,10 +144,6 @@ export async function renderMeter(deps: AdsDeps, ctx: ExtensionContext, opts: Re
   // Absent (old server) → the exact pre-#225 behavior below.
   const notice = typeof me.notice === "string" ? sanitizeText(me.notice).trim() : "";
   if (notice !== "") {
-    if (!reward) {
-      const streakOnly = streakStatusLabel(me.streak);
-      if (streakOnly) ctx.ui.setStatus(METER_STATUS_KEY, theme.fg("muted", streakOnly));
-    }
     ctx.ui.setWidget(METER_WIDGET_ID, [theme.fg("accent", notice)]);
     return;
   }
@@ -166,12 +151,9 @@ export async function renderMeter(deps: AdsDeps, ctx: ExtensionContext, opts: Re
   // (optional so an older /me still falls through to the pre-Phase-0 hide).
   if (me.lane === "fallback") {
     const tiered = me.credit_tiers === true && typeof me.premium_credits === "number";
-    const fallbackStatus = appendStreakStatus(
-      tiered
-        ? `0 credits · ${SLOW_LANE_METER_LINE}   ${me.premium_credits!.toLocaleString("en-US")} premium credits`
-        : `0 credits · ${SLOW_LANE_METER_LINE}`,
-      me.streak,
-    );
+    const fallbackStatus = tiered
+      ? `0 credits · ${SLOW_LANE_METER_LINE}   ${me.premium_credits!.toLocaleString("en-US")} premium credits`
+      : `0 credits · ${SLOW_LANE_METER_LINE}`;
     ctx.ui.setStatus(METER_STATUS_KEY, reward ?? theme.fg("muted", fallbackStatus));
     ctx.ui.setWidget(METER_WIDGET_ID, [renderWarningLine(`${SLOW_LANE_NOTICE}${buyMore(me.buy_url)}`, theme)]);
     return;

@@ -636,14 +636,6 @@ export function buildRuntimeOptions(
     openModelPicker: (ctx) => {
       ctx.ui.notify("Pick another model with /model.", "info");
     },
-    onPromptCapOrOverflow: opts.autoCompactOnPromptCap
-      ? (ctx, env) =>
-          handleAutoCompactTurnError({
-            ctx,
-            envelope: env,
-            state: opts.autoCompactOnPromptCap!,
-          })
-      : undefined,
     extraNotice: (env) => {
       const session = opts.refillCard;
       if (!session || typeof env.remaining_credits_today !== "number") return undefined;
@@ -1279,7 +1271,6 @@ export function installPiPatches(mode: object, p: InstallPiPatchesOptions): { mo
     return s && !s.guest && typeof s.premium === "number" ? allowanceLine(s) : undefined;
   });
   installSafeUrlOpen(mode, p.openUrl);
-  installPiWording(mode);
   installRetryFailedLine(mode);
   installFooterRightAlign(mode, () => {
     const session = (mode as { session?: InstallPiPatchesOptions["runtime"]["session"] }).session ?? runtime.session;

@@ -77,7 +77,12 @@ export function patchResumeLine(stream: WritableLike): () => void {
   const original = stream.write.bind(stream);
   stream.write = (chunk: string | Uint8Array, ...rest: unknown[]): boolean => {
     if (typeof chunk !== "string") return original(chunk, ...rest);
-    return original(rewriteTerminalTitle(rewriteResumeLine(chunk)).replace(/^(Launching external editor: [^\n]*\n)Pi will resume/, "$1Freepi will resume").replace(/^pi exiting due to uncaughtException:/, "Freepi exiting due to uncaughtException:"), ...rest);
+    return original(
+      rewriteTerminalTitle(rewriteResumeLine(chunk))
+        .replace(/^(Launching external editor: [^\n]*\n)Pi will resume/, "$1Freepi will resume")
+        .replace(/^pi exiting due to uncaughtException:/, "Freepi exiting due to uncaughtException:"),
+      ...rest,
+    );
   };
   return () => {
     stream.write = original;

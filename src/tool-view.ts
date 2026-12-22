@@ -7,7 +7,6 @@
 //   hidden:  nothing per call (failures still show one line) and a running `· N tool calls` count for the turn.
 // Supported hook: pi.registerToolRenderer (a resolver per tool name). The only unsupported part is dropping the
 // blank line pi puts above every self-rendered tool row, done by wrapping ToolExecutionComponent.prototype.render.
-import { isSubagentToolDetails } from "./subagent-card";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
@@ -439,10 +438,6 @@ export function registerToolView(
           );
         }
         if (!ctx.isPartial) return empty; // the result row carries the line
-        if (toolName === "subagent") {
-          // The live card takes over once the call runs; until then show what the model is setting up.
-          return ctx.executionStarted || !base?.renderCall ? empty : (base.renderCall(args, theme, ctx) as unknown as Line);
-        }
         return mode === "hidden" ? empty : component(toolLines({ name: toolName, args: a }), theme, ctx.outputPad);
       },
       renderResult: (result, options, theme, ctx) => {

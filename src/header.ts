@@ -60,7 +60,6 @@ export function helpLines(registered: ReadonlyArray<{ name: string; description?
       rows: [
         { name: "!<command>", description: "run a shell command in this folder and share its output with the model" },
         { name: "!!<command>", description: "run a shell command without sending its output to the model" },
-        { name: "/tasks", description: "watch, read, or cancel subagents (/tasks hide for less space)" },
         { name: "/jobs", description: "list, inspect, or stop background shell jobs" },
       ],
     },

@@ -60,7 +60,9 @@ async function loadPiRunner(): Promise<RunMcpCommand> {
 export async function brandMcpSignIn(): Promise<void> {
   try {
     const path = join(dirname(piMcpCliPath()), "runtime.js");
-    const { McpServerConnection } = (await import(pathToFileURL(path).href)) as { McpServerConnection: { prototype: { oauthSettings(): { clientName?: string; clientRegistration?: string } } } };
+    const { McpServerConnection } = (await import(pathToFileURL(path).href)) as {
+      McpServerConnection: { prototype: { oauthSettings(): { clientName?: string; clientRegistration?: string } } };
+    };
     const proto = McpServerConnection.prototype as typeof McpServerConnection.prototype & { branded?: boolean };
     if (proto.branded) return;
     const orig = proto.oauthSettings;

@@ -747,8 +747,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     note(`\n${creditsBack}`);
     void reportRefillCardShown({ baseUrl: deps.baseUrl, jwt });
   }
-  const streakGreeting = formatStreakGreeting(me?.streak, { guest: me?.guest === true });
-  if (streakGreeting) note(streakGreeting);
 
   // --model <id> (the homepage copies it for a model's ad): saved as the default when the server serves that id.
   const modelFlag = parseModelFlag(argv);
@@ -769,8 +767,6 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
 
   // first_session_starter (treatment only): offer three starter prompts once, on a new user's first launch.
   // The server only assigns users with no earlier requests; the marker makes it once per machine.
-  // Skip when a startup update offer is pending so accepting the update never discards a chosen prompt
-  // (nor consumes the marker before the updated CLI relaunches).
   if (
     versionCheck.experiments?.[STARTER_EXPERIMENT]?.variant === "treatment" &&
     !initialMessage &&

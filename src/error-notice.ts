@@ -53,11 +53,6 @@ export interface CreateErrorNoticeOptions {
    * (the treatment prompt already ran, or the TUI is shutting down to relaunch).
    */
   onUpgradeRequired?: (ctx: ExtensionContext, env: ParsedEnvelope) => Promise<"handled" | "fallback">;
-  /**
-   * prompt-size-cap (`context_too_long`) or a context-overflow 400. Return
-   * "handled" to skip the default notify (treatment is compacting and retrying).
-   */
-  onPromptCapOrOverflow?: (ctx: ExtensionContext, env: ParsedEnvelope) => Promise<"handled" | "fallback">;
   /** Optional shared tracker so auto-fallback paths (like compact-fallback) avoid resending into an active limit. */
   limitTracker?: ActiveLimitTracker;
   /**

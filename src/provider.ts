@@ -34,6 +34,8 @@ const CONTEXT_WINDOWS: Record<string, number> = {
   "gemini-4-hydrogen": 850_000,
   "gemini-4-argon": 850_000,
   "gemini-4-argon-flex": 850_000,
+  "claude-opus-5.6": 850_000,
+  "claude-sonnet-5.6": 850_000,
   // Solar Mini 4 has a 524,288-token context window (0201); 85% margin here.
   "solar-mini-4": 445_000,
   "ling-3.0-tiny": 262_144,
