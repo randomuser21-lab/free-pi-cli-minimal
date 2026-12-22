@@ -100,6 +100,40 @@ describe("fast read/ls SDK patches", () => {
     );
   });
 
+  test("read bounds memory and reports exact size for a huge single line", async () => {
+    const { readMod } = await loadPatchedTools();
+    const read = readMod.createReadToolDefinition("/tmp");
+    const dir = tempDir("freepi-read-giant-");
+    const file = join(dir, "giant.txt");
+    const giant = "z".repeat(9 * 1024 * 1024);
+    writeFileSync(file, `first\n${giant}\nlast\n`);
+
+    const res = await callTool(read, { path: file, offset: 2, limit: 1 }, dir);
+    const text = res.content[0].text;
+    expect(text).toContain("[Line 2 is 9.0MB, exceeds 24.0KB limit. Use bash: sed -n '2p'");
+    expect(text).toContain("| head -c 24576]");
+    expect(res.details?.truncation?.firstLineExceedsLimit).toBe(true);
+  });
+
+  test("read keeps line truncation details when limit exceeds the default max lines", async () => {
+    const { readMod } = await loadPatchedTools();
+    const read = readMod.createReadToolDefinition("/tmp");
+    const dir = tempDir("freepi-read-many-lines-");
+    const file = join(dir, "many.txt");
+    // > 8 MiB with short lines, so byte truncation never fires.
+    writeFileSync(file, "a\n".repeat(4 * 1024 * 1024 + 16));
+
+    for (const params of [{ path: file, limit: 5000 }, { path: file }]) {
+      const res = await callTool(read, params, dir);
+      const text = res.content[0].text;
+      expect(text).toContain("[Showing lines 1-2000. Use offset=2001 to continue.]");
+      expect(text).not.toContain("24.0KB limit");
+      expect(res.details?.truncation?.truncated).toBe(true);
+      expect(res.details?.truncation?.truncatedBy).toBe("lines");
+      expect(res.details?.truncation?.outputLines).toBe(2000);
+    }
+  });
+
   test("ls uses dirents for local dirs and still follows symlinks", async () => {
     const { lsMod } = await loadPatchedTools();
     const ls = lsMod.createLsToolDefinition("/tmp");
