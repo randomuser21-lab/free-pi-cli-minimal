@@ -1,5 +1,3 @@
-import { dirname } from "node:path";
-import { clearAttribution, getAttributionPath } from "./attribution";
 import { type ClearJwtOutcome, normalizeOrigin, type StoredCredentials } from "./credentials";
 import { clearPendingLogin } from "./pending-login";
 
@@ -25,8 +23,6 @@ export interface LogoutDeps {
   credentialsPath: string;
   loadCredentials: (credentialsPath: string) => Promise<StoredCredentials | null>;
   clearJwt: (credentialsPath: string, expected: StoredCredentials | null) => Promise<ClearJwtOutcome>;
-  /** Best-effort removal of the sibling attribution.json. Default deletes it; a failure is reported, never thrown. */
-  clearAttribution?: (credentialsPath: string) => Promise<void>;
   log: (message: string) => void;
   /** Server origin for the remote revoke. Omit for a purely local logout. */
   baseUrl?: string;
@@ -56,8 +52,6 @@ export interface LogoutResult {
   code: number;
   remote: LogoutRemote;
   local: LogoutLocal;
-  /** Best-effort attribution.json cleanup failed. remote/local stay authoritative — this only adds a note to the report. */
-  attributionFailed: boolean;
   /** Why the credentials file could not be removed (local === "failed"). */
   localError?: string;
 }
@@ -98,9 +92,6 @@ async function revokeSessions(baseUrl: string, jwt: string, fetchImpl: typeof fe
   }
 }
 
-const defaultClearAttribution = (credentialsPath: string): Promise<void> =>
-  clearAttribution(getAttributionPath(dirname(credentialsPath)));
-
 export async function runLogout(deps: LogoutDeps): Promise<LogoutResult> {
   const path = deps.credentialsPath;
   let stored: StoredCredentials | null;
@@ -109,7 +100,7 @@ export async function runLogout(deps: LogoutDeps): Promise<LogoutResult> {
   } catch (err) {
     const localError = err instanceof Error ? err.message : String(err);
     deps.log(`Couldn't read ${path}: ${localError.replace(/\.$/, "")}. Resolve the file error and retry logout.`);
-    return { code: 1, remote: "skipped", local: "failed", attributionFailed: false, localError };
+    return { code: 1, remote: "skipped", local: "failed", localError };
   }
   // A running TUI uses its own token and issuer even if the file has changed.
   const credentials = deps.activeCredentials ?? stored;
@@ -140,18 +131,9 @@ export async function runLogout(deps: LogoutDeps): Promise<LogoutResult> {
     localError = err instanceof Error ? err.message : String(err);
   }
 
-  // Optional file: its failure must never rewrite the outcomes above or read
-  // as a clean success. Skipped entirely on "replaced" — the directory now
-  // belongs to another sign-in, so its attribution state is not ours to clear.
-  let attributionFailed = false;
   if (local === "cleared") {
     // A leftover "one step to finish signing in" marker died with the sign-in; best effort, never reported.
     await clearPendingLogin(path).catch(() => {});
-    try {
-      await (deps.clearAttribution ?? defaultClearAttribution)(deps.credentialsPath);
-    } catch {
-      attributionFailed = true;
-    }
   }
 
   const skippedNote =
@@ -197,13 +179,10 @@ export async function runLogout(deps: LogoutDeps): Promise<LogoutResult> {
   } else {
     deps.log(`Logged out: removed ${path}. The next run signs in again.`);
   }
-  if (attributionFailed) deps.log("Note: local attribution data could not be removed.");
-
   return {
     code: local === "failed" ? 1 : 0,
     remote,
     local,
-    attributionFailed,
     ...(localError !== undefined ? { localError } : {}),
   };
 }

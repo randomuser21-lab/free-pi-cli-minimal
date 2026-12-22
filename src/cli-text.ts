@@ -12,8 +12,6 @@ Usage:
   free-pi-cli --new           start a new session
   free-pi-cli --model <id>    start on this model and keep it as your default (an id from /model, e.g. savant-1.4)
   free-pi-cli --device-login  sign in with a GitHub device code instead of the browser page
-  free-pi-cli --ref <code>    first-run referral code (from freepi.ai/?ref=)
-  free-pi-cli --src <channel> first-run campaign attribution (from freepi.ai/?src=)
   free-pi-cli logout          sign out everywhere: revokes the sign-in server-side,
                               then removes the stored token; the next run signs in again
   free-pi-cli mcp <command>   add, remove, list, or sign in to your own MCP servers
@@ -25,8 +23,6 @@ Environment:
   FREEPI_BASE_URL        override the backend base URL (default https://api.freepi.ai)
   FREEPI_DEVICE_LOGIN=1  same as --device-login
   FREEPI_NO_GRAVITY_PIXEL=1  do not run Gravity's ad-measurement pixel
-  FREEPI_REF             same as --ref when the flag is omitted
-  FREEPI_SRC             same as --src when the flag is omitted
 `.trim();
 
 export function versionLine(): string {

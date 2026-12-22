@@ -4,7 +4,6 @@
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import type { ExperimentVariant } from "@freepi/shared";
 import { notifyAllowance } from "./allowance-counter";
-import { getAttributionPath, loadAttribution } from "./attribution";
 import { fetchMe, LoginDeniedError, LoginTimeoutError } from "./auth-flow";
 import { type BigTurnGuard, COMPACT_OFFER_MIN_TOKENS, roughTokens } from "./big-turn";
 import { openBrowser } from "./browser";
@@ -220,7 +219,6 @@ async function runLoginUnguarded(opts: CreateCommandsOptions, ctx: NotifyContext
   const lines: string[] = lead ? [lead] : [];
   if (lead) ctx.ui.notify(lead, "info"); // immediate feedback while the sign-in request is made
   try {
-    const attribution = opts.agentDir ? await loadAttribution(getAttributionPath(opts.agentDir)) : {};
     const variant = resolveHandoffVariant(opts);
     const token = await runLoginAuto(
       {
@@ -236,7 +234,6 @@ async function runLoginUnguarded(opts: CreateCommandsOptions, ctx: NotifyContext
         variant,
         credentialsPath: opts.credentialsPath,
       },
-      attribution,
       { forceDevice: opts.forceDevice ?? process.argv.includes("--device-login"), platform: opts.platform },
     );
     if (opts.credentialsPath) {
@@ -307,7 +304,6 @@ const LOGOUT_UNKNOWN_ISSUER_LINE =
 const LOGOUT_UNKNOWN_ISSUER_REPLACED_LINE =
   "Remote sign-out was skipped because the token's issuer is unknown. The sign-in may still work until it expires. The credentials file now belongs to a different sign-in and was left in place.";
 export const LOGOUT_NOT_SIGNED_IN_LINE = "You're not signed in to Freepi.";
-const LOGOUT_ATTRIBUTION_NOTE = " Local attribution data could not be removed.";
 
 export function logoutStatusLine(result: LogoutResult): string {
   const replaced = result.local === "replaced";
@@ -323,7 +319,7 @@ export function logoutStatusLine(result: LogoutResult): string {
   } else {
     line = replaced ? LOGOUT_DONE_REPLACED_LINE : LOGOUT_DONE_LINE;
   }
-  return result.attributionFailed ? line + LOGOUT_ATTRIBUTION_NOTE : line;
+  return line;
 }
 
 /**

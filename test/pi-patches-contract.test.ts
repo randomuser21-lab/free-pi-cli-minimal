@@ -271,7 +271,15 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
     const src = readFileSync(interactivePath, "utf8");
     expect(src).not.toMatch(/text === "\/(?:import|share|bug)"/);
     expect(src).not.toContain("run /bug");
+    expect(src).not.toContain("Run /bug");
     expect(src).not.toContain('startsWith("/bug ")');
+    const proto = InteractiveMode.prototype as unknown as Record<string, unknown>;
+    for (const gone of ["handleImportCommand", "handleShareCommand", "handleBugCommand"]) {
+      expect(proto[gone]).toBeUndefined();
+    }
+    for (const gone of ["./bug-report.js", "./session-share.js", "SessionImportFileNotFoundError"]) {
+      expect(src).not.toContain(gone);
+    }
   });
 
   test("real InteractiveMode instance exposes all patched containers, footer, editor, safeUrlOpen, and renders within width", async () => {

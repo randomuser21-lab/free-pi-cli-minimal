@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { clearJwt, loadCredentials, loadJwt, saveJwt } from "../src/credentials";
 import { type LogoutDeps, runLogout } from "../src/logout";
 
@@ -146,14 +146,10 @@ describe("runLogout — local cleanup, always exits 0", () => {
     const credentialsPath = tempCredentialsPath();
     await saveJwt(credentialsPath, SIGNED_IN_JWT, { issuer: PROD });
     const { fetchImpl, seen } = fakeFetch(credentialsPath, { status: 204 });
-    let attributionClears = 0;
     const deps = realDeps(credentialsPath, {
       baseUrl: PROD,
       fetchImpl,
       clearJwt: () => Promise.reject(new Error("EACCES: permission denied")),
-      clearAttribution: async () => {
-        attributionClears++;
-      },
     });
 
     const r = await runLogout(deps);
@@ -161,7 +157,6 @@ describe("runLogout — local cleanup, always exits 0", () => {
     expect(r.code).not.toBe(0);
     expect(r.local).toBe("failed");
     expect(r.remote).toBe("revoked");
-    expect(attributionClears).toBe(0);
     expect(seen).toHaveLength(1);
     const out = deps.logs.join("\n");
     expect(out).toContain("Couldn't remove");
@@ -515,47 +510,5 @@ describe("runLogout — the token actually in use (interactive /logout)", () => 
     expect(out).toContain("may still work");
     expect(out).toContain("left in place");
     expect(out).not.toContain("every device");
-  });
-});
-
-describe("runLogout — attribution cleanup is best-effort and honest", () => {
-  test("attribution removal fails after a FAILED remote revoke: still warns, never a clean success", async () => {
-    const credentialsPath = tempCredentialsPath();
-    await saveJwt(credentialsPath, SIGNED_IN_JWT, { issuer: "https://api.test" });
-    // attribution.json is a non-empty directory, so rm({force:true}) rejects.
-    const attr = join(dirname(credentialsPath), "attribution.json");
-    await mkdir(join(attr, "x"), { recursive: true });
-    const { fetchImpl } = fakeFetch(credentialsPath, { status: 500 });
-    const deps = realDeps(credentialsPath, { baseUrl: "https://api.test", fetchImpl });
-
-    const r = await runLogout(deps);
-
-    expect(r.code).toBe(0);
-    expect(r.remote).toBe("failed");
-    expect(r.local).toBe("cleared");
-    expect(r.attributionFailed).toBe(true);
-    const out = deps.logs.join("\n");
-    // The failed revocation still drives the message — no false "every device" success.
-    expect(out).toContain("may still work");
-    expect(out).not.toContain("every device");
-    // And the attribution miss is surfaced, not hidden.
-    expect(out).toContain("attribution");
-  });
-
-  test("attribution removal fails after a successful revoke: success stands, the miss is noted", async () => {
-    const credentialsPath = tempCredentialsPath();
-    await saveJwt(credentialsPath, SIGNED_IN_JWT, { issuer: "https://api.test" });
-    const attr = join(dirname(credentialsPath), "attribution.json");
-    await mkdir(join(attr, "x"), { recursive: true });
-    const { fetchImpl } = fakeFetch(credentialsPath, { status: 204 });
-    const deps = realDeps(credentialsPath, { baseUrl: "https://api.test", fetchImpl });
-
-    const r = await runLogout(deps);
-
-    expect(r.remote).toBe("revoked");
-    expect(r.attributionFailed).toBe(true);
-    const out = deps.logs.join("\n");
-    expect(out).toContain("every device");
-    expect(out).toContain("attribution");
   });
 });

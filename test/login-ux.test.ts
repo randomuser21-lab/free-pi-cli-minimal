@@ -82,12 +82,7 @@ describe("runDeviceLogin", () => {
             expires_in: 900,
           });
         }
-        if (url.pathname === "/auth/consent") {
-          const body = (await req.json()) as { signup_src?: string; referral_code?: string };
-          expect(body.signup_src).toBe("campus");
-          expect(body.referral_code).toBe("abcd12");
-          return Response.json({ ok: true });
-        }
+        if (url.pathname === "/auth/consent") return Response.json({ ok: true });
         if (url.pathname === "/auth/token") return Response.json({ token: "github-jwt" });
         if (url.pathname === "/telemetry/funnel") {
           funnel.push(await req.json());
@@ -97,19 +92,16 @@ describe("runDeviceLogin", () => {
       },
     });
     try {
-      const token = await runDeviceLogin(
-        {
-          baseUrl: server.url.toString(),
-          openBrowser: (url) => opened.push(url),
-          sleep: async () => {},
-          log: (m) => logs.push(m),
-          copy: (text) => {
-            copied.push(text);
-            return true;
-          },
+      const token = await runDeviceLogin({
+        baseUrl: server.url.toString(),
+        openBrowser: (url) => opened.push(url),
+        sleep: async () => {},
+        log: (m) => logs.push(m),
+        copy: (text) => {
+          copied.push(text);
+          return true;
         },
-        { signup_src: "campus", referral_code: "abcd12" },
-      );
+      });
       expect(token).toBe("github-jwt");
       expect(opened).toEqual(["https://github.com/login/device?user_code=WXYZ-9999"]);
       expect(copied).toEqual(["WXYZ-9999"]);

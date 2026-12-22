@@ -17,10 +17,10 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dennisonbertram/free-pi-cli.git"
+    "url": "git+https://github.com/randomuser21-lab/free-pi-cli-minimal.git"
   },
   "bugs": {
-    "url": "https://github.com/dennisonbertram/free-pi-cli/issues"
+    "url": "https://github.com/randomuser21-lab/free-pi-cli-minimal/issues"
   },
   "type": "module",
   "bin": {
@@ -50,9 +50,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
-    "@dennisonbertram/agent-drive": "0.6.2",
     "@types/bun": "^1.3.14",
-    "tweetnacl": "^1.0.3",
     "typebox": "^1.3.7",
     "typescript": "^5.9.3",
     "zod": "^4.4.3"

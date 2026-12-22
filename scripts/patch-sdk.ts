@@ -60,7 +60,7 @@ export function patchSdk(srcDir: string): void {
   // The SDK eagerly imports all highlight.js languages in the background after the first
   // render (~180 ms CPU and ~10 MB RSS under Bun). The 21 common languages are already
   // registered eagerly; keep those and drop the all-languages call for this minimal fork.
-  // Also remove the /import, /share and /bug dispatch branches and the /bug crash hint.
+  // Also remove the /import, /share and /bug dispatch branches, implementations, imports and the /bug crash hint.
   const interactivePath = requireFile(join(interactiveDist, "interactive-mode.js"), "interactive-mode.js");
   const interactiveBefore = read(interactivePath);
   let interactiveAfter = interactiveBefore.replace(
@@ -78,6 +78,44 @@ export function patchSdk(srcDir: string): void {
   if (/text === "\/(?:import|share|bug)"/.test(interactiveAfter)) {
     throw new Error("failed to remove built-in slash command dispatch");
   }
+  for (const importLine of [
+    'import { reportBug } from "./bug-report.js";\n',
+    'import { shareSession } from "./session-share.js";\n',
+    'import { SessionImportFileNotFoundError } from "../../core/agent-session-runtime.js";\n',
+  ]) {
+    interactiveAfter = interactiveAfter.replace(importLine, "");
+  }
+  const removeMethod = (text: string, start: string, end: string): string => {
+    const a = text.indexOf(start);
+    if (a < 0) return text;
+    const b = text.indexOf(end, a + start.length);
+    if (b < 0) throw new Error(`failed to remove SDK method ${start.trim()}`);
+    return text.slice(0, a) + text.slice(b);
+  };
+  interactiveAfter = removeMethod(
+    interactiveAfter,
+    "    async handleImportCommand(text) {",
+    "    async handleShareCommand() {",
+  );
+  interactiveAfter = removeMethod(
+    interactiveAfter,
+    "    async handleShareCommand() {",
+    "    async handleBugCommand(hint) {",
+  );
+  interactiveAfter = removeMethod(
+    interactiveAfter,
+    "    async handleBugCommand(hint) {",
+    "    async handleCopyCommand(",
+  );
+  if (
+    interactiveAfter.includes("handleImportCommand") ||
+    interactiveAfter.includes("handleShareCommand") ||
+    interactiveAfter.includes("handleBugCommand") ||
+    interactiveAfter.includes("./bug-report.js") ||
+    interactiveAfter.includes("./session-share.js")
+  ) {
+    throw new Error("failed to remove built-in slash command implementations");
+  }
   interactiveAfter = interactiveAfter.replace(
     /    crashReportInstructions\(\) \{\n        const resume = this\.session\.sessionFile \? `run \\`\$\{APP_NAME\} -r\\` to resume the session, then` : "start pi and";\n        return `To report this crash: \$\{resume\} run \/bug\. The crash details are attached automatically\.`;\n    \}/,
     '    crashReportInstructions() {\n        return "Crash details were recorded locally.";\n    }',
@@ -86,8 +124,13 @@ export function patchSdk(srcDir: string): void {
     /    suggestBugReport\(\) \{\n        if \(this\.bugReportHintShown\)\n            return;\n        this\.bugReportHintShown = true;\n        this\.chatContainer\.addChild\(new ThemedText\(\(\) => theme\.fg\("muted", `If this looks like a \$\{APP_NAME\} bug, \/bug sends a report to the developers\.`\), this\.outputPad, 0\)\);\n        this\.ui\.requestRender\(\);\n    \}/,
     "    suggestBugReport() {\n        return;\n    }",
   );
+  interactiveAfter = interactiveAfter.replace(
+    /            this\.showWarning\(`\$\{APP_NAME\} crashed on \$\{when\} \(\$\{crash\.message\}\)\. Run \/bug to report it; the crash details are attached automatically\.`\);/,
+    "            this.showWarning(`${APP_NAME} crashed on ${when} (${crash.message}). The crash details were recorded locally.`);",
+  );
   if (
     interactiveAfter.includes("run /bug") ||
+    interactiveAfter.includes("Run /bug") ||
     interactiveAfter.includes("If this looks like a ${APP_NAME} bug, /bug")
   ) {
     throw new Error("failed to remove /bug hints");

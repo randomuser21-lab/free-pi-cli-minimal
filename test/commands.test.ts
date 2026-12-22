@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { resetAllowanceCache, updateAllowanceCache } from "../src/allowance-counter";
 import type { BigTurnGuard } from "../src/big-turn";
 import {
@@ -419,21 +419,6 @@ describe("installLogoutHandler (/logout)", () => {
     expect(t.atExit).toEqual([LOGOUT_DONE_LINE]);
   });
 
-  test("cleanup fails after credentials.json is deleted: still signed out and exits, but the miss is noted", async () => {
-    const t = await setup(true, false);
-    // attribution.json is a non-empty directory, so its rm({force}) rejects.
-    const attr = join(dirname(t.credentialsPath), "attribution.json");
-    await mkdir(join(attr, "x"), { recursive: true });
-    await (t.mode.showOAuthSelector as (m: string) => Promise<void>)("logout");
-    expect(await Bun.file(t.credentialsPath).exists()).toBe(false);
-    expect(t.shown).toHaveLength(1);
-    // The sign-out line stands, but the attribution miss is surfaced — no false clean sweep.
-    expect(t.shown[0]).toContain("Signed out of Freepi");
-    expect(t.shown[0]).toContain("attribution");
-    expect(t.errors).toEqual([]);
-    expect(t.shutdowns()).toBe(1);
-  });
-
   test("credentials cannot be removed: reports the error, stays running, never rejects", async () => {
     const t = await setup(false, false);
     // credentials.json is a non-empty directory: the credential reader rejects the path.
@@ -543,7 +528,6 @@ describe("installLogoutHandler (/logout)", () => {
       code: 0,
       remote: "issuer-mismatch",
       local: "replaced",
-      attributionFailed: false,
     });
     expect(line).toBe(LOGOUT_OTHER_SERVER_REPLACED_LINE);
     expect(line).toContain("left in place");

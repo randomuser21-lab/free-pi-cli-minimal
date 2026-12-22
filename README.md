@@ -54,6 +54,7 @@ remaining allowance and credits.
 - `/import` and `--import`
 - `/share` session links
 - `/redeem` and `/buy-credits`
+- Referral and campaign attribution (`--ref`, `--src`, `attribution.json`)
 - Theme selection: the CLI always uses the built-in `dark.json` theme (`Theme` is gone from `/settings`)
 - `/undo` checkpoints (shadow git refs)
 - `/todos` task list tool and widget

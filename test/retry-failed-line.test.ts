@@ -52,8 +52,8 @@ test("other errors pass through unchanged", () => {
 
 test("crash warning names free-pi-cli, not pi", () => {
   const { mode, calls } = fake();
-  mode.showWarning("pi crashed on 11/11/2026 (boom). Run /bug to report it.");
-  expect(calls).toEqual(["warning:free-pi-cli crashed on 11/11/2026 (boom). Run /bug to report it."]);
+  mode.showWarning("pi crashed on 11/11/2026 (boom). Run free-pi-cli again.");
+  expect(calls).toEqual(["warning:free-pi-cli crashed on 11/11/2026 (boom). Run free-pi-cli again."]);
 });
 
 test("trust warning says restart free-pi-cli", () => {

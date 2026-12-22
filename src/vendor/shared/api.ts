@@ -157,10 +157,6 @@ export const MeResponseSchema = z.object({
   premium_get_line: z.string().optional(),
   /** True when this JWT is a guest trial (provider=guest). Older CLIs ignore it. */
   guest: z.boolean().optional(),
-  /** Server asks the CLI to start GitHub device flow (first task done or allowance gone). */
-  guest_prompt_login: z.boolean().optional(),
-  /** Guest-only. Whole remaining requests before the lifetime wall (headroom units). */
-  guest_requests_remaining: z.number().int().optional(),
   /** Guest-only. True when remaining requests are in (0, 3]. */
   guest_near_wall: z.boolean().optional(),
   /** Sticky A/B assignments for this account. Older CLIs ignore it. */
@@ -308,8 +304,3 @@ export const SessionResetResponseSchema = z.object({
   // true = a stuck lease was cleared; false = nothing was held (already free).
   released: z.boolean(),
 });
-
-export { parseReferralCode, REFERRAL_CODE_MAX, REFERRAL_CODE_PATTERN } from "./referral-code";
-// Re-exported here (not from index.ts) so the public-CLI mirror's held-back
-// index.ts does not need a review. Same pattern as the sign-up tracking and referral fields.
-export { parseSignupSrc, SIGNUP_SRC_MAX, SIGNUP_SRC_PATTERN } from "./signup-src";

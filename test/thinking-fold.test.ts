@@ -77,16 +77,16 @@ describe("thinking fold", () => {
       "✓ Ran curl x · 3 lines",
     ]);
     expect(
-      toolLines({ name: "create_website", args: {}, result: out("Site: https://x.test/s\nnote") }).map((r) => r.text),
-    ).toEqual(["✓ Create_website"]);
-    // create_artifact writes local files now: its paths are not URLs and never get a link row.
+      toolLines({ name: "find_skill", args: {}, result: out("Site: https://x.test/s\nnote") }).map((r) => r.text),
+    ).toEqual(["✓ Looked up skill"]);
+    // A tool row with no link-bearing result keeps only its compact summary.
     expect(
       toolLines({
-        name: "create_artifact",
+        name: "tool_search",
         args: {},
         result: out("Saved /tmp/x/a.html\nIndex: /tmp/x/index.html"),
       }).map((r) => r.text),
-    ).toEqual(["✓ Create_artifact"]);
+    ).toEqual(["✓ Tool_search"]);
   });
 });
 

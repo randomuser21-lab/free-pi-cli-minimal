@@ -4,7 +4,6 @@ import type {
   FunnelEventName,
   GithubDeviceResponse,
 } from "@freepi/shared/api";
-import type { Attribution } from "./attribution";
 import { readChoicePrompts } from "./cli-config";
 import { getConfigPath } from "./paths";
 
@@ -175,7 +174,6 @@ export async function startDeviceFlow(
 export async function startConnect(
   baseUrl: string,
   consentVersion: string,
-  attribution: Attribution = {},
   client: { os?: string; cli_version?: string } = {},
 ): Promise<ConnectStartResponse> {
   const res = await postJsonRetry(
@@ -184,8 +182,6 @@ export async function startConnect(
     {
       consent_version: consentVersion,
       client,
-      ...(attribution.signup_src ? { signup_src: attribution.signup_src } : {}),
-      ...(attribution.referral_code ? { referral_code: attribution.referral_code } : {}),
     },
     undefined,
     undefined,
@@ -199,17 +195,10 @@ export async function startConnect(
   return parseReplyFromApi(res, (api) => api.ConnectStartResponseSchema);
 }
 
-export async function submitConsent(
-  baseUrl: string,
-  sessionId: string,
-  consentVersion: string,
-  attribution: Attribution = {},
-): Promise<void> {
+export async function submitConsent(baseUrl: string, sessionId: string, consentVersion: string): Promise<void> {
   const res = await postJsonRetry(baseUrl, "/auth/consent", {
     session_id: sessionId,
     consent_version: consentVersion,
-    ...(attribution.signup_src ? { signup_src: attribution.signup_src } : {}),
-    ...(attribution.referral_code ? { referral_code: attribution.referral_code } : {}),
   });
   if (!res.ok) {
     const body = await readRefusal(res);
@@ -250,11 +239,7 @@ export interface GuestSession {
   githubBonusCredits?: number;
 }
 
-export async function startGuestSession(
-  baseUrl: string,
-  consentVersion: string,
-  attribution: Attribution = {},
-): Promise<GuestSession> {
+export async function startGuestSession(baseUrl: string, consentVersion: string): Promise<GuestSession> {
   // /auth/guest is not idempotent — every admitted POST mints a guest (slot, budget hold) — so unlike
   // the other start calls it retries only a failure that proves the request never ran (a refused
   // connection or DNS miss). A timeout may already have minted the guest; a second POST then mints
@@ -264,8 +249,6 @@ export async function startGuestSession(
     "/auth/guest",
     {
       consent_version: consentVersion,
-      ...(attribution.signup_src ? { signup_src: attribution.signup_src } : {}),
-      ...(attribution.referral_code ? { referral_code: attribution.referral_code } : {}),
       ...deviceReport(),
     },
     undefined,
@@ -530,8 +513,6 @@ export interface MeSnapshot {
   handle?: string;
   consent_version?: string | null;
   guest?: boolean;
-  guest_prompt_login?: boolean;
-  credit_usd?: number;
   remaining_credits_today?: number;
   allowance_credits?: number;
   refill_at?: string;
@@ -541,7 +522,6 @@ export interface MeSnapshot {
   premium_bought_credits?: number;
   credit_tiers?: boolean;
   visible_allowance?: boolean;
-  guest_requests_remaining?: number;
   guest_near_wall?: boolean;
   experiments?: { guest_handoff?: "control" | "treatment" };
   /** choice-prompts A/B arm; absent = control. */

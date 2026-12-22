@@ -52,11 +52,11 @@ export function parseResumeFlags(argv: readonly string[]): ResumeFlags {
       startNew = true;
       continue;
     }
-    if (arg === "--ref" || arg === "--src" || arg === "--model") {
+    if (arg === "--model") {
       if (args[i + 1] && !String(args[i + 1]).startsWith("--")) i += 1;
       continue;
     }
-    if (arg.startsWith("--ref=") || arg.startsWith("--src=") || arg.startsWith("--model=")) continue;
+    if (arg.startsWith("--model=")) continue;
     if (!arg.startsWith("-")) hasPrompt = true;
   }
 

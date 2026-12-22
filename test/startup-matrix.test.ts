@@ -3,7 +3,7 @@
 // 2. Multi-experiment prompt precedence / non-stacking
 // 3. Non-interactive (stdinIsTTY: false) behavior across auth states
 // 4. startupNotes aggregation & flushNotes() on abort
-// 5. Combined CLI-flag edge cases (--model, --ref)
+// 5. Combined CLI-flag edge cases (--model)
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -287,19 +287,6 @@ describe("run() startup matrix", () => {
       expect(code).toBe(0);
       expect(launches).toHaveLength(1);
       expect((launches[0]!.startupNotes ?? []).some((n) => n.includes("nonexistent-model"))).toBe(true);
-    } finally {
-      stub.stop();
-    }
-  });
-
-  test("invalid --ref on first run exits 1 cleanly before launchPi", async () => {
-    const stub = startStartupStub();
-    try {
-      const { deps, logs, launches } = makeDeps(stub.url);
-      const code = await run(deps, ["node", "free-pi-cli", "--ref", "!!"]);
-      expect(code).toBe(1);
-      expect(launches).toHaveLength(0);
-      expect(logs).toContain("Invalid --ref value");
     } finally {
       stub.stop();
     }

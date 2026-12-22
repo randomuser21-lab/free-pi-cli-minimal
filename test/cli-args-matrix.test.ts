@@ -1,8 +1,8 @@
 // Unified CLI-argument matrix test. Locks down the contract across parseCliArgs,
-// parseResumeFlags, parseAttributionFlags and parseModelFlag
+// parseResumeFlags and parseModelFlag
 // before unifying or extending argument parsing.
 import { describe, expect, test } from "bun:test";
-import { parseAttributionFlags, parseCliArgs, parseModelFlag } from "../src/cli-args";
+import { parseCliArgs, parseModelFlag } from "../src/cli-args";
 import { parseResumeFlags } from "../src/run-flags";
 
 describe("parseCliArgs — full command & flag matrix", () => {
@@ -27,19 +27,13 @@ describe("parseCliArgs — full command & flag matrix", () => {
     [["--model", "savant-1.4"], { kind: "run" }],
     [["--model=savant-1.4"], { kind: "run" }],
     [["--model="], { kind: "run" }],
-    [["--ref", "Abcd1234"], { kind: "run" }],
-    [["--ref=Abcd1234"], { kind: "run" }],
-    [["--ref=!!"], { kind: "run" }],
-    [["--src", "twitter"], { kind: "run" }],
-    [["--src=twitter"], { kind: "run" }],
     // Single-dash values after value flags are consumed as values (not startsWith("--"))
     [["--model", "-h"], { kind: "run" }],
     [["--session", "-h"], { kind: "run" }],
     // Combined flags in mixed orders
-    [["-c", "--ref=Abcd1234", "--src", "campus"], { kind: "run" }],
     [["-c", "--session", "s-123"], { kind: "run" }],
     [["-c", "--new"], { kind: "run" }],
-    [["--continue", "--ref=Abcd1234", "--src", "campus"], { kind: "run" }],
+    [["--continue", "--model", "savant-1.4"], { kind: "run" }],
     // Unknown / rejected inputs
     [["loguot"], { kind: "unknown", arg: "loguot" }],
     [["--unknown-flag"], { kind: "unknown", arg: "--unknown-flag" }],
@@ -69,10 +63,6 @@ describe("parseCliArgs <-> parseResumeFlags parity", () => {
     [["--session=abc"]],
     [["--model", "savant-1.4"]],
     [["--model=savant-1.4"]],
-    [["--ref", "Abcd1234"]],
-    [["--ref=Abcd1234"]],
-    [["--src", "twitter"]],
-    [["--src=twitter"]],
   ])("run flags %j have hasPrompt === false (prefixed and bare)", (flags) => {
     expect(parseCliArgs(flags)).toEqual({ kind: "run" });
     expect(parseResumeFlags(["node", "free-pi-cli", ...flags]).hasPrompt).toBe(false);
@@ -159,21 +149,5 @@ describe("individual flag parsers — edge cases & duplicate precedence", () => 
     expect(parseModelFlag(["--model=flash"])).toEqual({ requested: true, id: "flash" });
     expect(parseModelFlag(["--model="])).toEqual({ requested: true, id: undefined });
     expect(parseModelFlag(["--model", "first", "--model", "second"])).toEqual({ requested: true, id: "first" });
-  });
-
-  test("parseAttributionFlags validates explicit flags, ignores junk env, and last-wins on duplicates", () => {
-    expect(parseAttributionFlags(["--ref=Abcd1234", "--src=blog"])).toEqual({
-      referralCode: "abcd1234",
-      signupSrc: "blog",
-    });
-    expect(parseAttributionFlags(["--ref=Abcd1234", "--ref=Wxyz5678", "--src=a", "--src=b"])).toEqual({
-      referralCode: "wxyz5678",
-      signupSrc: "b",
-    });
-    expect(parseAttributionFlags(["--src"])).toEqual({ error: "Missing value for --src" });
-    expect(parseAttributionFlags([], { FREEPI_REF: "!!", FREEPI_SRC: "   " })).toEqual({
-      referralCode: undefined,
-      signupSrc: undefined,
-    });
   });
 });

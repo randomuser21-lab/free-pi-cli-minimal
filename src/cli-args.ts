@@ -8,8 +8,6 @@
 // and writes mcp.json and connects only to the MCP servers the user names.
 // --session is not one of them: it maps to { kind: "run" } (the id is validated
 // in run.ts). Only { kind: "run" } proceeds into the consent-gated flow.
-import { parseReferralCode } from "@freepi/shared/referral-code";
-import { parseSignupSrc } from "@freepi/shared/signup-src";
 import { HELP_TEXT, versionLine } from "./cli-text";
 
 export { HELP_TEXT, versionLine };
@@ -41,7 +39,7 @@ export function parseCliArgs(argv: readonly string[]): CliCommand {
   else if (first === "--version" || first === "-v") kind = "version";
   else if (first === "logout") kind = "logout";
   else {
-    // --session / -c / --continue / --resume / --new / --ref / --src / --model are run flags.
+    // --session / -c / --continue / --resume / --new / --model are run flags.
     // Anything else is unknown so a typo cannot start a token-burning session.
     let i = 0;
     while (i < argv.length) {
@@ -50,17 +48,12 @@ export function parseCliArgs(argv: readonly string[]): CliCommand {
         i += 1;
         continue;
       }
-      if (arg === "--session" || arg === "--ref" || arg === "--src" || arg === "--model") {
+      if (arg === "--session" || arg === "--model") {
         i += 1;
         if (argv[i] && !String(argv[i]).startsWith("--")) i += 1;
         continue;
       }
-      if (
-        arg.startsWith("--session=") ||
-        arg.startsWith("--ref=") ||
-        arg.startsWith("--src=") ||
-        arg.startsWith("--model=")
-      ) {
+      if (arg.startsWith("--session=") || arg.startsWith("--model=")) {
         i += 1;
         continue;
       }
@@ -71,53 +64,6 @@ export function parseCliArgs(argv: readonly string[]): CliCommand {
 
   if (rest.length > 0) return { kind: "unknown", arg: rest[0] as string };
   return { kind };
-}
-
-export interface AttributionFlags {
-  referralCode?: string;
-  signupSrc?: string;
-  error?: string;
-}
-
-/**
- * Reads `--ref` / `--src` (space or `=`) plus FREEPI_REF / FREEPI_SRC.
- * An explicit invalid flag is an error (like --session). Junk env is ignored.
- */
-export function parseAttributionFlags(
-  argv: readonly string[],
-  env: Record<string, string | undefined> = process.env,
-): AttributionFlags {
-  let referralRaw: string | undefined;
-  let signupRaw: string | undefined;
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i] as string;
-    if (arg === "--ref" || arg === "--src") {
-      const value = argv[i + 1];
-      if (!value || value.startsWith("--")) return { error: `Missing value for ${arg}` };
-      if (arg === "--ref") referralRaw = value;
-      else signupRaw = value;
-      i += 1;
-      continue;
-    }
-    if (arg.startsWith("--ref=")) referralRaw = arg.slice("--ref=".length);
-    else if (arg.startsWith("--src=")) signupRaw = arg.slice("--src=".length);
-  }
-
-  if (referralRaw !== undefined) {
-    const parsed = parseReferralCode(referralRaw);
-    if (!parsed) return { error: "Invalid --ref value" };
-    referralRaw = parsed;
-  } else {
-    referralRaw = parseReferralCode(env.FREEPI_REF);
-  }
-  if (signupRaw !== undefined) {
-    const parsed = parseSignupSrc(signupRaw);
-    if (!parsed) return { error: "Invalid --src value" };
-    signupRaw = parsed;
-  } else {
-    signupRaw = parseSignupSrc(env.FREEPI_SRC);
-  }
-  return { referralCode: referralRaw, signupSrc: signupRaw };
 }
 
 /** `--model <id>` or `--model=<id>`: start on this model (run.ts checks it against the served catalog). A flag with no id is still "requested". */

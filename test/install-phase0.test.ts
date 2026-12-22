@@ -96,6 +96,12 @@ describe("SDK patch script", () => {
     expect(interactive).not.toContain("void loadAllHighlightLanguages()");
     expect(interactive).not.toMatch(/text === "\/(?:import|share|bug)"/);
     expect(interactive).not.toContain("run /bug");
+    expect(interactive).not.toContain("Run /bug");
+    expect(interactive).not.toContain("handleImportCommand");
+    expect(interactive).not.toContain("handleShareCommand");
+    expect(interactive).not.toContain("handleBugCommand");
+    expect(interactive).not.toContain("./bug-report.js");
+    expect(interactive).not.toContain("./session-share.js");
     expect(slashCommands).not.toMatch(/name: "(?:import|share|bug)"/);
     expect(imageResize).not.toContain('resizeImageInWorker("./src/utils/image-resize-worker.ts"');
     expect(imageResize).toContain("Relative worker path disabled in free-pi-cli build");

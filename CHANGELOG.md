@@ -1,14 +1,16 @@
 # Changelog — fork minimal
 
 Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
-`free-pi-cli` 0.6.42.
+`free-pi-cli` 0.6.44.
 
 ## Cleanup follow-up (0.6.44)
 
-- Removed the SDK's `/import`, `/share` and `/bug` commands, dispatch branches and `/bug` crash/report hints.
+- Removed the SDK's `/import`, `/share` and `/bug` commands, dispatch branches, implementations, imports and `/bug` crash/report hints.
 - Replaced remaining `/buy-credits` and npx/npm install instructions with `freepi.ai/buy` and standalone binary wording.
 - Trimmed dead `@freepi/shared` / `@freepi/pi-ads` contracts and stale test references for removed features.
 - Restored the local `/usage` command (allowance, credits, premium balance, refill and optional token stats).
+- Removed referral/campaign attribution plumbing (`--ref`, `--src`, `attribution.json`, `signup_src`/`referral_code` fields) and unused client `/me` fields.
+- Removed unused devDependencies (`@dennisonbertram/agent-drive`, `tweetnacl`), stale `rapports/` audit files and outdated fork metadata.
 
 ## Fork cleanup
 

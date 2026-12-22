@@ -1,7 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { redactSecrets } from "@freepi/shared/secret-patterns";
 import { updateAllowanceCache } from "./allowance-counter";
-import { getAttributionPath, loadAttribution, mergeAttribution, saveAttribution } from "./attribution";
 import {
   fetchMe,
   GuestUnavailableError,
@@ -13,7 +12,7 @@ import {
   UnauthorizedError,
   UpgradeRequiredError,
 } from "./auth-flow";
-import { parseAttributionFlags, parseModelFlag } from "./cli-args";
+import { parseModelFlag } from "./cli-args";
 import { CONSENT_VERSION, hasCurrentConsentReceipt, REPROMPT_CONSENT_TEXT, saveConsentReceipt } from "./consent";
 import {
   CredentialsChangedError,
@@ -117,17 +116,6 @@ export interface RunDeps {
   startGravityPixel?: (jwt: string) => GravityContextGetter | undefined;
 }
 
-async function resolveAttribution(agentDir: string, argv: readonly string[]) {
-  const flags = parseAttributionFlags(argv);
-  if (flags.error) return { error: flags.error };
-  const fromFlags = { referral_code: flags.referralCode, signup_src: flags.signupSrc };
-  const stored = await loadAttribution(getAttributionPath(agentDir));
-  // First touch wins: what is already stored beats a newer flag or env value.
-  const merged = mergeAttribution(stored, fromFlags);
-  await saveAttribution(getAttributionPath(agentDir), merged);
-  return { attribution: merged };
-}
-
 export const GUEST_SIGNIN_PROMPT = `You're using Freepi as a guest. ${LOGIN_REWARD_LINE}\nPress Enter to sign in, or Esc to keep going as a guest.`;
 
 /** Enter = sign in, a bare Esc = stay a guest, Ctrl-C = abort. Anything else (arrow keys, letters) is ignored. */
@@ -170,10 +158,6 @@ async function loginFlow(
   /** Expired credentials kept on disk during the sign-in; replaced only once the new token exists. */
   replace?: StoredCredentials,
 ): Promise<string> {
-  const resolved = await resolveAttribution(deps.agentDir, argv);
-  if ("error" in resolved && resolved.error) {
-    throw new Error(resolved.error);
-  }
   // A timeout or cancel is thrown to the caller, which says one calm line (the in-TUI "/login" hint
   // would be wrong here: the TUI does not exist yet).
   const token = await runLoginAuto(
@@ -186,7 +170,6 @@ async function loginFlow(
       credentialsPath: deps.credentialsPath,
       boxed: true,
     },
-    resolved.attribution ?? {},
     { forceDevice: argv.includes("--device-login"), env: deps.env, platform: deps.platform },
   );
   // A re-sign-in after an expiry replaces the file only if it still holds the expired token; everything else keeps onlyIfMissing.
@@ -563,14 +546,8 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     // guest-trial or sign-in instructions the user must read, so it
     // survives the pi TUI taking over the screen. Returning users (JWT on
     // disk) skip this branch.
-    const resolved = await resolveAttribution(deps.agentDir, argv);
-    if ("error" in resolved && resolved.error) {
-      deps.log(resolved.error);
-      return 1;
-    }
-    const attribution = resolved.attribution ?? {};
     try {
-      const guest = await startGuestSession(deps.baseUrl, CONSENT_VERSION, attribution);
+      const guest = await startGuestSession(deps.baseUrl, CONSENT_VERSION);
       await saveJwt(
         deps.credentialsPath,
         guest.token,

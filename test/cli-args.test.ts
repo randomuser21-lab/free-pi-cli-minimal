@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { HELP_TEXT, parseAttributionFlags, parseCliArgs, parseModelFlag, versionLine } from "../src/cli-args";
+import { HELP_TEXT, parseCliArgs, parseModelFlag, versionLine } from "../src/cli-args";
 import { parseResumeFlags } from "../src/run-flags";
 import { CLI_VERSION } from "../src/version";
 
@@ -54,10 +54,9 @@ describe("parseCliArgs — local command dispatch", () => {
     expect(parseCliArgs(["--session", "a", "b"])).toEqual({ kind: "unknown", arg: "b" });
   });
 
-  test("--ref / --src are run flags", () => {
-    expect(parseCliArgs(["--ref", "Abcd1234"])).toEqual({ kind: "run" });
-    expect(parseCliArgs(["--src", "campus"])).toEqual({ kind: "run" });
-    expect(parseCliArgs(["--session", "s1", "--ref", "Abcd1234"])).toEqual({ kind: "run" });
+  test("removed --ref / --src flags are unknown", () => {
+    expect(parseCliArgs(["--ref", "Abcd1234"])).toEqual({ kind: "unknown", arg: "--ref" });
+    expect(parseCliArgs(["--src", "campus"])).toEqual({ kind: "unknown", arg: "--src" });
   });
 });
 
@@ -65,7 +64,6 @@ describe("--model", () => {
   test("is a run flag (space or =), alone or with other run flags", () => {
     expect(parseCliArgs(["--model", "savant-1.4"])).toEqual({ kind: "run" });
     expect(parseCliArgs(["--model=savant-1.4", "--new"])).toEqual({ kind: "run" });
-    expect(parseCliArgs(["--src", "x", "--model", "savant-1.4"])).toEqual({ kind: "run" });
   });
   test("parseModelFlag reads the id; a missing value is requested with no id", () => {
     expect(parseModelFlag(["--model", "savant-1.4"])).toEqual({ requested: true, id: "savant-1.4" });
@@ -78,21 +76,6 @@ describe("--model", () => {
   test("its value is not a positional prompt (a prompt would skip the interactive sign-in)", () => {
     expect(parseResumeFlags(["node", "cli", "--model", "savant-1.4"]).hasPrompt).toBe(false);
     expect(parseResumeFlags(["node", "cli", "--model=savant-1.4"]).hasPrompt).toBe(false);
-  });
-});
-
-describe("parseAttributionFlags", () => {
-  test("reads --ref / --src and env fallbacks", () => {
-    expect(parseAttributionFlags(["--ref", "Abcd1234", "--src", "campus"])).toEqual({
-      referralCode: "abcd1234",
-      signupSrc: "campus",
-    });
-    expect(parseAttributionFlags([], { FREEPI_REF: "Abcd1234", FREEPI_SRC: "twitter" })).toEqual({
-      referralCode: "abcd1234",
-      signupSrc: "twitter",
-    });
-    expect(parseAttributionFlags(["--ref"])).toEqual({ error: "Missing value for --ref" });
-    expect(parseAttributionFlags(["--ref", "ab"])).toEqual({ error: "Invalid --ref value" });
   });
 });
 

@@ -1,5 +1,4 @@
 import type { ExperimentVariant, FunnelEventName, GithubDeviceResponse, SigninExperiments } from "@freepi/shared";
-import type { Attribution } from "./attribution";
 import {
   DeviceCodeExpiredError,
   LoginAlreadyUsedError,
@@ -141,12 +140,12 @@ export function formatDeviceCodePrompt(
  * GitHub codes remint automatically (cap 2) so the user does not re-run
  * /login.
  */
-export async function runDeviceLogin(deps: DeviceLoginDeps, attribution: Attribution = {}): Promise<string> {
+export async function runDeviceLogin(deps: DeviceLoginDeps): Promise<string> {
   let remints = 0;
   let lastSessionId: string | undefined;
   for (;;) {
     try {
-      return await runDeviceLoginOnce(deps, attribution, {
+      return await runDeviceLoginOnce(deps, {
         reminted: remints > 0,
         onSession: (id) => {
           lastSessionId = id;
@@ -172,7 +171,6 @@ export async function runDeviceLogin(deps: DeviceLoginDeps, attribution: Attribu
 
 async function runDeviceLoginOnce(
   deps: DeviceLoginDeps,
-  attribution: Attribution,
   once: { reminted: boolean; onSession: (sessionId: string) => void },
 ): Promise<string> {
   const fetched = await startDeviceFlow(deps.baseUrl);
@@ -221,7 +219,7 @@ async function runDeviceLoginOnce(
     deps.log(copied ? BROWSER_FAILED_LINE : `${BROWSER_FAILED_LINE} ${HEADLESS_FALLBACK_LINE}`);
   }
 
-  await submitConsent(deps.baseUrl, device.session_id, CONSENT_VERSION, attribution);
+  await submitConsent(deps.baseUrl, device.session_id, CONSENT_VERSION);
 
   const deadline = (deps.now ?? Date.now)() + expiresIn * 1000;
   const token = await pollForToken(deps.baseUrl, device.session_id, device.interval, deps.sleep, {
@@ -549,10 +547,9 @@ function startSigninNudge(input: {
  */
 export async function runConnectLogin(
   deps: DeviceLoginDeps,
-  attribution: Attribution = {},
   opts: { headless?: boolean } = {},
 ): Promise<string | undefined> {
-  let connect = await startConnect(deps.baseUrl, CONSENT_VERSION, attribution, {
+  let connect = await startConnect(deps.baseUrl, CONSENT_VERSION, {
     os: process.platform,
     cli_version: CLI_VERSION,
   });
@@ -653,18 +650,14 @@ export interface AutoLoginOptions {
  * the browser fails to open, or when the server cannot start a browser
  * sign-in. A timeout or a Cancel is final: it is the user's answer, not a failure.
  */
-export async function runLoginAuto(
-  deps: DeviceLoginDeps,
-  attribution: Attribution = {},
-  opts: AutoLoginOptions = {},
-): Promise<string> {
+export async function runLoginAuto(deps: DeviceLoginDeps, opts: AutoLoginOptions = {}): Promise<string> {
   const env = opts.env ?? process.env;
   const forced = opts.forceDevice || env.FREEPI_DEVICE_LOGIN === "1" || env.FREEPI_DEVICE_LOGIN === "true";
   if (!forced) {
     // No browser here (SSH, no display): the same connect link, opened on any other device.
     const headless = !browserLikelyAvailable(env, opts.platform);
     try {
-      const token = await runConnectLogin(deps, attribution, { headless });
+      const token = await runConnectLogin(deps, { headless });
       if (token) return token;
     } catch (err) {
       // A lost delivery (already_used) is terminal like a timeout or cancel: the token is gone
@@ -675,5 +668,5 @@ export async function runLoginAuto(
       deps.log(CONNECT_FALLBACK_LINE);
     }
   }
-  return runDeviceLogin(deps, attribution);
+  return runDeviceLogin(deps);
 }
