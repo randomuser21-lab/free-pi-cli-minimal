@@ -17,6 +17,9 @@ Rules for agents:
 - Keep private repo names, secrets, and server-side spend or tier values out
   of this repo.
 - Do not publish to npm from this repo.
+- Optimize the running agent experience (tool latency, TUI responsiveness,
+  session memory during use). Do not treat startup or installation time as a
+  priority.
 
 ## Do not remove: sign-in and ads
 
