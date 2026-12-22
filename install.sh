@@ -286,6 +286,30 @@ sha256_file() {
   fi
 }
 
+resolve_path() {
+  bun -e 'const fs = require("node:fs"); try { process.stdout.write(fs.realpathSync(process.argv[1])); } catch { process.stdout.write(process.argv[1]); }' "$1"
+}
+
+link_system_tool() {
+  local tool="$1" dest="$2" marker="$3" system="$4"
+  local resolved
+  resolved="$(resolve_path "$system")"
+  # The managed copy itself is on PATH: never link it to itself or adopt it as the system tool.
+  [ "$resolved" != "$dest" ] || return 1
+  if [ -L "$dest" ] && [ "$(resolve_path "$dest")" = "$resolved" ]; then
+    printf '%s\n' "linked:$resolved" > "$marker"
+    echo "Linked $tool -> $resolved"
+    return 0
+  fi
+  rm -f "$dest"
+  if ln -s "$resolved" "$dest"; then
+    printf '%s\n' "linked:$resolved" > "$marker"
+    echo "Linked $tool -> $resolved"
+    return 0
+  fi
+  return 1
+}
+
 install_rust_tool() {
   local tool="$1" repo="$2" candidates="$3" tag="$4" expected_sha="$5"
   local asset="${repo##*/}"
@@ -297,7 +321,7 @@ install_rust_tool() {
     if [ "$installed" = "asset:$tag" ]; then return 0; fi
     case "$installed" in
       linked:*)
-        if [ -x "${installed#linked:}" ]; then return 0; fi
+        if [ "${installed#linked:}" != "$dest" ] && [ -x "${installed#linked:}" ]; then return 0; fi
         ;;
     esac
   fi
@@ -305,11 +329,7 @@ install_rust_tool() {
   for candidate in $candidates; do
     if system="$(command -v "$candidate" 2>/dev/null)"; then
       [ -n "$system" ] || continue
-      if ln -sf "$system" "$dest"; then
-        printf '%s\n' "linked:$system" > "$marker"
-        echo "Linked $tool -> $system"
-        return 0
-      fi
+      if link_system_tool "$tool" "$dest" "$marker" "$system"; then return 0; fi
     fi
   done
   if [ -z "$arch_str" ] || [ -z "$platform_suffix" ] || [ -z "$expected_sha" ]; then
@@ -374,15 +394,15 @@ install_rtk_tool() {
     if [ "$installed" = "asset:v1.4.0" ]; then return 0; fi
     case "$installed" in
       linked:*)
-        if [ -x "${installed#linked:}" ]; then return 0; fi
+        if [ "${installed#linked:}" != "$dest" ] && [ -x "${installed#linked:}" ]; then return 0; fi
         ;;
     esac
   fi
-  if system="$(command -v rtk 2>/dev/null)" && "$system" gain --help >/dev/null 2>&1; then
-    if ln -sf "$system" "$dest"; then
-      printf '%s\n' "linked:$system" > "$marker"
-      echo "Linked rtk -> $system"
-      return 0
+  if system="$(command -v rtk 2>/dev/null)"; then
+    local resolved
+    resolved="$(resolve_path "$system")"
+    if [ "$resolved" != "$dest" ] && "$resolved" gain --help >/dev/null 2>&1; then
+      if link_system_tool rtk "$dest" "$marker" "$resolved"; then return 0; fi
     fi
   fi
   expected_sha="$(rtk_sha)"
