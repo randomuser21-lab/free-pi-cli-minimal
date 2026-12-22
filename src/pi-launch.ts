@@ -69,7 +69,6 @@ import {
 } from "./footer-align";
 import { createGuestNotesExtension } from "./guest-handoff";
 import { createHeaderExtension, FREE_LABEL, freeModelBase } from "./header";
-import { createLoopGuardExtension } from "./loop-guard";
 import { ensureManagedToolsBinaries } from "./managed-tools";
 import { brandMcpSignIn } from "./mcp-command";
 import { seedModelHealthCache } from "./model-health-cache";
@@ -744,7 +743,6 @@ export function buildRuntimeOptions(
     // Reacts to a compaction that failed at the token cap (retries once with a brevity instruction)
     // or on a model limit/credit refusal (temporarily compacts on a free model, then restores).
     createCompactFallbackExtension({ freeModels: () => compactFreeModels(opts), limitTracker }),
-    createLoopGuardExtension({ terminal: tty.stdin && tty.stdout }),
     headerExtension,
     toolAliasesExtension,
     createRtkRewriteExtension(),

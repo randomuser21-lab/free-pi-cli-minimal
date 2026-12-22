@@ -56,6 +56,7 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 - Theme choice and `light.json`: the CLI always uses `dark.json`, and `/settings` has no Theme row.
 - `/undo` checkpoints and `/todos` task list tool/widget.
 - Shell sandbox module and its tests (dead code, never activated).
+- Loop-guard circuit breaker (40-turn / 3-compaction "Continue?" pause prompts and bypass/stop options).
 - Dead remnants of earlier removals: `npm-cli`, obsolete path helpers, unused media/visual helpers, and unused `@freepi/shared` contracts (hive, changelog, plans, video, tweets, send-to-computer).
 
 ### Kept
@@ -63,7 +64,6 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 - Sign-in, consent, credentials, provider, model picker, ads, credit allowance and the `/usage` command.
 - `ask_user` choice tools.
 - Background shell (`/jobs`).
-- Loop-guard circuit breaker (40-turn / 3-compaction "Continue?" prompts, bypass and stop).
 - Startup version check; a version below the server minimum prints a short
   message and exits 1.
 
