@@ -1,11 +1,6 @@
 import { createInterface } from "node:readline/promises";
+import { CONSENT_PROMPT, CONSENT_TEXT, NON_INTERACTIVE_CONSENT_TEXT, parseConsentAnswer } from "./consent";
 import { styleConsent, styleYesNo } from "./prelaunch-style";
-import {
-  CONSENT_PROMPT,
-  CONSENT_TEXT,
-  NON_INTERACTIVE_CONSENT_TEXT,
-  parseConsentAnswer,
-} from "./consent";
 
 export interface ConsentPromptDeps {
   /** process.stdin.isTTY — false/undefined for pipes, CI, cron. */
@@ -35,16 +30,19 @@ export async function promptConsent(deps: ConsentPromptDeps, text: string = CONS
 }
 
 export async function promptConsentInteractive(text?: string): Promise<boolean> {
-  return promptConsent({
-    stdinIsTTY: process.stdin.isTTY === true,
-    log: (message) => console.log(message),
-    askLine: async (prompt) => {
-      const rl = createInterface({ input: process.stdin, output: process.stdout });
-      try {
-        return await rl.question(prompt);
-      } finally {
-        rl.close();
-      }
+  return promptConsent(
+    {
+      stdinIsTTY: process.stdin.isTTY === true,
+      log: (message) => console.log(message),
+      askLine: async (prompt) => {
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        try {
+          return await rl.question(prompt);
+        } finally {
+          rl.close();
+        }
+      },
     },
-  }, text);
+    text,
+  );
 }

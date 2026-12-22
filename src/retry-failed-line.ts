@@ -1,5 +1,5 @@
 import { createLineClamp } from "./footer-align";
-import { rewordPiText } from "./pi-wording";
+
 // pi prints "Error: Retry failed after N attempts: <cause>" when automatic retries run out, directly under the
 // inline error it already showed for the last attempt. The cause is always kept: the tool view cuts error rows at
 // terminal width, so the first line may not have shown all of it.
@@ -27,6 +27,10 @@ export function installRetryFailedLine(mode: object): void {
     m.showWarning(`Gave up after ${tries}: ${cause}`);
   };
 
+  const warn = m.showWarning.bind(m);
+  m.showWarning = (msg: string) =>
+    warn(typeof msg === "string" ? msg.replace(CRASH_WARNING, `${PRODUCT} crashed on `) : msg);
+
   // These notices are added straight to the chat (not through showWarning); reword the new line's text builder.
   for (const name of ["renderProjectTrustWarningIfNeeded", "suggestBugReport"] as const) {
     const orig = m[name]?.bind(m);
@@ -46,22 +50,31 @@ export function installRetryFailedLine(mode: object): void {
 // times. Display only: the chat keeps every message, and pi's retry decisions are untouched. A run of failed
 // assistant messages with the same error (nothing else between them but blank spacers) is drawn once, as its last
 // row with a dim "×N".
-type ErrorLike = { lastMessage?: { stopReason?: string; errorMessage?: string; content?: Array<{ type: string; text?: string }> } };
+type ErrorLike = {
+  lastMessage?: { stopReason?: string; errorMessage?: string; content?: Array<{ type: string; text?: string }> };
+};
 type Drawable = { render(w: number): string[] };
 
 /** The error a child shows when it is a failed assistant message with nothing else in it; undefined otherwise. */
 function bareError(child: unknown): string | undefined {
   const msg = (child as ErrorLike).lastMessage;
-  if (!msg || msg.stopReason !== "error") return undefined;
+  if (msg?.stopReason !== "error") return undefined;
   // Same as pi's view: empty text and empty thinking blocks draw nothing.
   const visible = (msg.content ?? []).some((c) =>
-    c.type === "text" ? (c.text ?? "").trim() !== "" : c.type === "thinking" ? ((c as { thinking?: string }).thinking ?? "").trim() !== "" : true,
+    c.type === "text"
+      ? (c.text ?? "").trim() !== ""
+      : c.type === "thinking"
+        ? ((c as { thinking?: string }).thinking ?? "").trim() !== ""
+        : true,
   );
   return visible ? undefined : msg.errorMessage || "Unknown error";
 }
 
 /** Children to draw: repeated identical bare errors collapse into the run's last one, paired with the run length. */
-export function collapseRepeatedErrors<T>(children: T[], isSpacer: (c: T) => boolean): Array<{ child: T; count: number }> {
+export function collapseRepeatedErrors<T>(
+  children: T[],
+  isSpacer: (c: T) => boolean,
+): Array<{ child: T; count: number }> {
   const out: Array<{ child: T; count: number }> = [];
   let run: { err: string; count: number; index: number } | undefined; // index into `out` of the run's error row
   let pending: T[] = []; // spacers after the run's last error, held until we know whether the run goes on
@@ -92,7 +105,8 @@ export function withCount(lines: string[], count: number, width: number, fits: (
   const i = lines.map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trim() !== "").lastIndexOf(true);
   if (i < 0) return lines;
   const line = lines[i]!.replace(/\s+$/, "");
-  if (fits(line) + 1 + String(count).length + 1 <= width) return [...lines.slice(0, i), `${line} ${mark}`, ...lines.slice(i + 1)];
+  if (fits(line) + 1 + String(count).length + 1 <= width)
+    return [...lines.slice(0, i), `${line} ${mark}`, ...lines.slice(i + 1)];
   return [...lines.slice(0, i + 1), ` ${mark}`, ...lines.slice(i + 1)];
 }
 
@@ -161,16 +175,18 @@ export function installRetryErrorCollapse(
   cache?: CacheKey,
   windowOpts?: TranscriptWindowOptions,
 ): RetryCollapseHandle | undefined {
-  const c = (mode as {
-    chatContainer?: Drawable & {
-      children: unknown[];
-      mouseLayout?: unknown;
-      invalidate?: () => void;
-      addChild?: (child: unknown) => void;
-      removeChild?: (child: unknown) => void;
-      clear?: () => void;
-    };
-  }).chatContainer;
+  const c = (
+    mode as {
+      chatContainer?: Drawable & {
+        children: unknown[];
+        mouseLayout?: unknown;
+        invalidate?: () => void;
+        addChild?: (child: unknown) => void;
+        removeChild?: (child: unknown) => void;
+        clear?: () => void;
+      };
+    }
+  ).chatContainer;
   if (!c) return undefined;
   let drawn = new WeakMap<object, { key: unknown[]; count: number; lines: string[] }>();
   let metrics = new WeakMap<object, ChildMetric>();
@@ -200,7 +216,12 @@ export function installRetryErrorCollapse(
   const readViewport = (): TranscriptViewport | undefined => {
     if (!windowEnabled) return undefined;
     const m = mode as {
-      transcriptScrollView?: { currentViewportHeight?: number; currentScrollTop?: number; scrollTop?: number; followingEnd?: boolean };
+      transcriptScrollView?: {
+        currentViewportHeight?: number;
+        currentScrollTop?: number;
+        scrollTop?: number;
+        followingEnd?: boolean;
+      };
       ui?: { terminal?: { rows?: number } };
       renderer?: { mode?: string; activeSearch?: unknown; selectionAnchor?: unknown; selectionFocus?: unknown };
     };
@@ -212,15 +233,17 @@ export function installRetryErrorCollapse(
     // Search indexes and copied selections need the complete transcript; fall back to full rendering while they are active.
     if (renderer && (renderer.activeSearch || renderer.selectionAnchor || renderer.selectionFocus)) return undefined;
     const rows = m.ui?.terminal?.rows ?? process.stdout.rows ?? 24;
-    const height = typeof sv.currentViewportHeight === "number" && sv.currentViewportHeight > 0
-      ? Math.floor(sv.currentViewportHeight)
-      : Math.floor(rows);
+    const height =
+      typeof sv.currentViewportHeight === "number" && sv.currentViewportHeight > 0
+        ? Math.floor(sv.currentViewportHeight)
+        : Math.floor(rows);
     if (!(height > 0)) return undefined;
-    const scrollTop = typeof sv.currentScrollTop === "number"
-      ? sv.currentScrollTop
-      : typeof sv.scrollTop === "number"
-        ? sv.scrollTop
-        : 0;
+    const scrollTop =
+      typeof sv.currentScrollTop === "number"
+        ? sv.currentScrollTop
+        : typeof sv.scrollTop === "number"
+          ? sv.scrollTop
+          : 0;
     return { followEnd: sv.followingEnd === true, height, scrollTop };
   };
   const viewportKey = (): string => {
@@ -318,7 +341,10 @@ export function installRetryErrorCollapse(
         const beforeKey = cache?.key(o);
         const metric = metrics.get(o);
         const metricValid = Boolean(
-          metric && (beforeKey === undefined ? metric.key === undefined : metric.key !== undefined && cache!.same(metric.key, beforeKey)),
+          metric &&
+            (beforeKey === undefined
+              ? metric.key === undefined
+              : metric.key !== undefined && cache!.same(metric.key, beforeKey)),
         );
         const nearEnd = idx >= keepTempFrom;
         const uncachedStale = beforeKey === undefined && !nearEnd && metricValid && nowMs - metric!.checkedAt >= 1000;

@@ -2,7 +2,16 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { callSummary, component, formatWorkingPhase, readToolMode, registerToolView, shortPath, toolCountText, toolLines } from "../src/tool-view";
+import {
+  callSummary,
+  component,
+  formatWorkingPhase,
+  readToolMode,
+  registerToolView,
+  shortPath,
+  toolCountText,
+  toolLines,
+} from "../src/tool-view";
 
 const text = (rows: { text: string }[]) => rows.map((r) => r.text);
 const out = (t: string) => ({ content: [{ type: "text", text: t }] });
@@ -11,7 +20,8 @@ const lines = (n: number) => Array.from({ length: n }, (_, i) => `l${i}`).join("
 describe("toolLines (compact rows)", () => {
   test("find_skill shows the query, the skill id, or the file with its skill, never the release token", () => {
     const token = "a".repeat(64);
-    const first = (args: Record<string, unknown>) => text(toolLines({ name: "find_skill", args, result: out("ok") }))[0];
+    const first = (args: Record<string, unknown>) =>
+      text(toolLines({ name: "find_skill", args, result: out("ok") }))[0];
     // Prefix checks: a finished row may add an output note after the summary.
     expect(first({ query: "fill out a PDF form" })).toStartWith("✓ Looked up fill out a PDF form");
     expect(first({ id: "pdf-forms" })).toStartWith("✓ Looked up pdf-forms");
@@ -24,13 +34,22 @@ describe("toolLines (compact rows)", () => {
   });
 
   test("a running bash call shows the command", () => {
-    expect(text(toolLines({ name: "bash", args: { command: "ls apps packages docs" } }))).toEqual(["○ Ran ls apps packages docs …"]);
+    expect(text(toolLines({ name: "bash", args: { command: "ls apps packages docs" } }))).toEqual([
+      "○ Ran ls apps packages docs …",
+    ]);
   });
 
   test("a finished bash call shows line count and time", () => {
-    const r = toolLines({ name: "bash", args: { command: "ls apps packages docs" }, result: out(lines(104)), durationMs: 40 });
+    const r = toolLines({
+      name: "bash",
+      args: { command: "ls apps packages docs" },
+      result: out(lines(104)),
+      durationMs: 40,
+    });
     expect(text(r)).toEqual(["✓ Ran ls apps packages docs · 104 lines"]);
-    expect(text(toolLines({ name: "bash", args: { command: "true" }, result: out(""), durationMs: 1500 }))).toEqual(["✓ Ran true · no output · 1.5s"]);
+    expect(text(toolLines({ name: "bash", args: { command: "true" }, result: out(""), durationMs: 1500 }))).toEqual([
+      "✓ Ran true · no output · 1.5s",
+    ]);
   });
 
   test("a long or multi-line command is cut to one line", () => {
@@ -40,25 +59,40 @@ describe("toolLines (compact rows)", () => {
   });
 
   test("a failed call shows the exit code and the first error line, in the error colour", () => {
-    const r = toolLines({ name: "bash", args: { command: "bun test" }, isError: true, result: out("1 fail\nexpected 302\n\nCommand exited with code 1") });
+    const r = toolLines({
+      name: "bash",
+      args: { command: "bun test" },
+      isError: true,
+      result: out("1 fail\nexpected 302\n\nCommand exited with code 1"),
+    });
     expect(text(r)).toEqual(["✗ Ran bun test · exit 1", "  1 fail"]);
     expect(r.every((x) => (x as { error: boolean }).error)).toBe(true);
   });
 
   test("read shows the path only; the home folder is shortened", () => {
     const home = homedir();
-    expect(text(toolLines({ name: "read", args: { path: `${home}/develop/free-pi/README.md` }, result: out("x") }))).toEqual(["✓ Read ~/develop/free-pi/README.md · 1 line"]);
+    expect(
+      text(toolLines({ name: "read", args: { path: `${home}/develop/free-pi/README.md` }, result: out("x") })),
+    ).toEqual(["✓ Read ~/develop/free-pi/README.md · 1 line"]);
   });
 
   test("edit shows added and removed lines from the diff", () => {
     const diff = "-1 old\n+1 new\n+2 more\n+3 more\n 4 same";
-    expect(text(toolLines({ name: "edit", args: { path: "src/x.ts" }, result: { ...out("ok"), details: { diff } } }))).toEqual(["✓ Edited src/x.ts · +3 −1"]);
+    expect(
+      text(toolLines({ name: "edit", args: { path: "src/x.ts" }, result: { ...out("ok"), details: { diff } } })),
+    ).toEqual(["✓ Edited src/x.ts · +3 −1"]);
   });
 
   test("write shows its size; other tools show their first argument", () => {
-    expect(text(toolLines({ name: "write", args: { path: "a.txt", content: "a\nb\nc" }, result: out("ok") }))).toEqual(["✓ Wrote a.txt · 3 lines"]);
-    expect(text(toolLines({ name: "grep", args: { pattern: "TODO", path: "src" }, result: out("a\nb") }))).toEqual(["✓ Searched TODO in src · 2 lines"]);
-    expect(text(toolLines({ name: "web_search", args: { query: "bun sql", n: 3 }, result: out("x") }))).toEqual(["✓ Web_search bun sql"]);
+    expect(text(toolLines({ name: "write", args: { path: "a.txt", content: "a\nb\nc" }, result: out("ok") }))).toEqual([
+      "✓ Wrote a.txt · 3 lines",
+    ]);
+    expect(text(toolLines({ name: "grep", args: { pattern: "TODO", path: "src" }, result: out("a\nb") }))).toEqual([
+      "✓ Searched TODO in src · 2 lines",
+    ]);
+    expect(text(toolLines({ name: "web_search", args: { query: "bun sql", n: 3 }, result: out("x") }))).toEqual([
+      "✓ Web_search bun sql",
+    ]);
   });
 
   test("background shell calls and bg_* tools show compact verbs and job summaries", () => {
@@ -74,9 +108,9 @@ describe("toolLines (compact rows)", () => {
     expect(text(toolLines({ name: "bg_output", args: { job_id: "bg-1" }, result: out("line1\nline2") }))).toEqual([
       "✓ Checked bg-1 · 2 lines",
     ]);
-    expect(text(toolLines({ name: "bg_stop", args: { job_id: "bg-1" }, result: out("Stopped background job bg-1") }))).toEqual([
-      "✓ Stopped bg-1",
-    ]);
+    expect(
+      text(toolLines({ name: "bg_stop", args: { job_id: "bg-1" }, result: out("Stopped background job bg-1") })),
+    ).toEqual(["✓ Stopped bg-1"]);
     expect(text(toolLines({ name: "bg_list", args: {}, result: out("bg-1 · running\nbg-2 · exited") }))).toEqual([
       "✓ Listed background jobs · 2 lines",
     ]);
@@ -99,19 +133,36 @@ function setup(initial?: string) {
   const view = registerToolView(pi as never, path);
   const notes: string[] = [];
   const widgets: Array<string[] | undefined> = [];
-  const ctx = { ui: { notify: (m: string) => notes.push(m), setWidget: (_k: string, c: string[] | undefined) => widgets.push(c) } };
+  const ctx = {
+    ui: { notify: (m: string) => notes.push(m), setWidget: (_k: string, c: string[] | undefined) => widgets.push(c) },
+  };
   return { path, view, resolver: resolver!, command: command!, handlers, ctx, notes, widgets };
 }
 
 const theme = { fg: (_c: string, t: string) => t, bg: (_c: string, t: string) => t };
-const rctx = (over: object = {}) => ({ args: { command: "ls" }, isPartial: false, isError: false, expanded: false, durationMs: 0, outputPad: 1, ...over });
+const rctx = (over: object = {}) => ({
+  args: { command: "ls" },
+  isPartial: false,
+  isError: false,
+  expanded: false,
+  durationMs: 0,
+  outputPad: 1,
+  ...over,
+});
 const render = (c: { render(w: number): string[] }) => c.render(80);
 
 describe("renderer by mode", () => {
   test("a charged web call is never folded away; a free one can be (#2042)", () => {
     const s = setup();
     const draw = (tool: string, id: string, cost_usd: string) =>
-      s.resolver(tool, () => undefined).renderResult({ content: [{ type: "text", text: "x" }], details: { ok: true, cost_usd } }, { isPartial: false, expanded: false }, theme, rctx({ toolCallId: id, args: {}, invalidate() {} }));
+      s
+        .resolver(tool, () => undefined)
+        .renderResult(
+          { content: [{ type: "text", text: "x" }], details: { ok: true, cost_usd } },
+          { isPartial: false, expanded: false },
+          theme,
+          rctx({ toolCallId: id, args: {}, invalidate() {} }),
+        );
     draw("web_search", "search", "0.01155");
     draw("docs_lookup", "docs", "0.0033");
     draw("web_search", "free", "0");
@@ -125,27 +176,44 @@ describe("renderer by mode", () => {
     expect(r.renderShell).toBe("self");
     expect(render(r.renderCall({ command: "ls" }, theme, rctx({ isPartial: true })))).toEqual([" ○ Ran ls …"]);
     expect(render(r.renderCall({ command: "ls" }, theme, rctx()))).toEqual([]);
-    expect(render(r.renderResult(out(lines(3)), { expanded: false, isPartial: false }, theme, rctx()))).toEqual([" ✓ Ran ls · 3 lines"]);
+    expect(render(r.renderResult(out(lines(3)), { expanded: false, isPartial: false }, theme, rctx()))).toEqual([
+      " ✓ Ran ls · 3 lines",
+    ]);
   });
 
   test("ctrl+o (expanded) hands the row to pi's own renderers", () => {
     const s = setup();
-    const base = { renderCall: () => ({ render: () => ["FULL CALL"] }), renderResult: () => ({ render: () => ["FULL RESULT"] }) };
+    const base = {
+      renderCall: () => ({ render: () => ["FULL CALL"] }),
+      renderResult: () => ({ render: () => ["FULL RESULT"] }),
+    };
     const r = s.resolver("bash", () => base);
     expect(render(r.renderCall({}, theme, rctx({ expanded: true }))).map((l) => l.trim())).toEqual(["FULL CALL"]);
-    expect(render(r.renderResult(out("x"), { expanded: true, isPartial: false }, theme, rctx({ expanded: true }))).map((l) => l.trim())).toEqual(["FULL RESULT"]);
+    expect(
+      render(r.renderResult(out("x"), { expanded: true, isPartial: false }, theme, rctx({ expanded: true }))).map((l) =>
+        l.trim(),
+      ),
+    ).toEqual(["FULL RESULT"]);
   });
 
   test("full shows pi's own renderers, and the mode is read when a row draws (calls already on screen follow /tools)", async () => {
     const s = setup("full");
-    const base = { renderShell: "self", renderCall: () => ({ render: () => ["FULL CALL"] }), renderResult: () => ({ render: () => ["FULL RESULT"] }) };
+    const base = {
+      renderShell: "self",
+      renderCall: () => ({ render: () => ["FULL CALL"] }),
+      renderResult: () => ({ render: () => ["FULL RESULT"] }),
+    };
     const r = s.resolver("bash", () => base);
     expect(render(r.renderCall({}, theme, rctx()))).toEqual(["FULL CALL"]);
     await s.command.handler("compact", s.ctx);
     expect(render(r.renderCall({}, theme, rctx()))).toEqual([]);
-    expect(render(r.renderResult(out("x"), { expanded: false, isPartial: false }, theme, rctx()))[0]).toContain("✓ Ran ls");
+    expect(render(r.renderResult(out("x"), { expanded: false, isPartial: false }, theme, rctx()))[0]).toContain(
+      "✓ Ran ls",
+    );
     await s.command.handler("full", s.ctx);
-    expect(render(r.renderResult(out("x"), { expanded: false, isPartial: false }, theme, rctx()))).toEqual(["FULL RESULT"]);
+    expect(render(r.renderResult(out("x"), { expanded: false, isPartial: false }, theme, rctx()))).toEqual([
+      "FULL RESULT",
+    ]);
   });
 
   test("/tools redraws the rows already on screen", async () => {
@@ -153,7 +221,12 @@ describe("renderer by mode", () => {
     const r = s.resolver("bash", () => undefined);
     let redraws = 0;
     r.renderCall({}, theme, rctx({ toolCallId: "t1", invalidate: () => redraws++ }));
-    r.renderResult(out("x"), { expanded: false, isPartial: false }, theme, rctx({ toolCallId: "t2", invalidate: () => redraws++ }));
+    r.renderResult(
+      out("x"),
+      { expanded: false, isPartial: false },
+      theme,
+      rctx({ toolCallId: "t2", invalidate: () => redraws++ }),
+    );
     await s.command.handler("hidden", s.ctx);
     expect(redraws).toBe(2);
   });
@@ -162,7 +235,12 @@ describe("renderer by mode", () => {
     const s = setup();
     const r = s.resolver("bash", () => undefined);
     r.renderCall({}, theme, rctx({ toolCallId: "t1", invalidate: () => {} }));
-    r.renderResult(out("boom"), { expanded: false, isPartial: false }, theme, rctx({ toolCallId: "t2", isError: true, invalidate: () => {} }));
+    r.renderResult(
+      out("boom"),
+      { expanded: false, isPartial: false },
+      theme,
+      rctx({ toolCallId: "t2", isError: true, invalidate: () => {} }),
+    );
     expect(s.view.redraws.size).toBe(2);
     expect(s.view.isPinned("t2")).toBe(true);
     s.handlers.get("session_shutdown")!({}, s.ctx);
@@ -174,7 +252,14 @@ describe("renderer by mode", () => {
     const s = setup();
     const r = s.resolver("free_pi_buy_credits", () => undefined);
     const res = out("Open this link to pay:\nhttps://freepi.ai/buy/abc");
-    const text = render(r.renderResult(res, { expanded: true, isPartial: false }, { ...theme, bg: (_c: string, t: string) => t }, rctx({ expanded: true })));
+    const text = render(
+      r.renderResult(
+        res,
+        { expanded: true, isPartial: false },
+        { ...theme, bg: (_c: string, t: string) => t },
+        rctx({ expanded: true }),
+      ),
+    );
     expect(text.join("\n")).toContain("https://freepi.ai/buy/abc");
   });
 
@@ -183,7 +268,14 @@ describe("renderer by mode", () => {
     const r = s.resolver("bash", () => undefined);
     expect(render(r.renderCall({}, theme, rctx({ isPartial: true })))).toEqual([]);
     expect(render(r.renderResult(out("x"), { expanded: false, isPartial: false }, theme, rctx()))).toEqual([]);
-    const err = render(r.renderResult(out("boom\nCommand exited with code 2"), { expanded: false, isPartial: false }, theme, rctx({ isError: true })));
+    const err = render(
+      r.renderResult(
+        out("boom\nCommand exited with code 2"),
+        { expanded: false, isPartial: false },
+        theme,
+        rctx({ isError: true }),
+      ),
+    );
     expect(err[0]).toContain("✗ Ran ls · exit 2");
     s.handlers.get("agent_start")!({}, s.ctx);
     s.handlers.get("tool_result")!({}, s.ctx);
@@ -223,7 +315,9 @@ describe("/tools", () => {
 describe("read rows", () => {
   test("a partial read counts file lines, not pi's continuation note; an image read shows no count", () => {
     const partial = out("a\nb\n\n[Showing lines 1-2 of 9. Use offset=3 to continue.]");
-    expect(text(toolLines({ name: "read", args: { path: "p.json" }, result: partial }))).toEqual(["✓ Read p.json · 2 lines"]);
+    expect(text(toolLines({ name: "read", args: { path: "p.json" }, result: partial }))).toEqual([
+      "✓ Read p.json · 2 lines",
+    ]);
     const img = { content: [{ type: "text", text: "Read image file [image/png]" }, { type: "image" }] };
     expect(text(toolLines({ name: "read", args: { path: "x.png" }, result: img }))).toEqual(["✓ Read x.png"]);
   });
@@ -235,11 +329,16 @@ describe("web_search sponsored link", () => {
     const rows = toolLines({
       name: "web_search",
       args: { query: "postgres" },
-      result: { content: [{ type: "text", text: "1. Result" }], details: { ok: true, sponsored: { title: "Acme DB", url } } },
+      result: {
+        content: [{ type: "text", text: "1. Result" }],
+        details: { ok: true, sponsored: { title: "Acme DB", url } },
+      },
     });
     expect(rows).toHaveLength(2);
     expect(rows[1]).toMatchObject({ text: `  Sponsored · Acme DB — ${url}`, raw: true, link: url });
-    const rendered = component(rows, { fg: (_c: string, t: string) => t }, 0).render(100).join("\n");
+    const rendered = component(rows, { fg: (_c: string, t: string) => t }, 0)
+      .render(100)
+      .join("\n");
     expect(rendered).toContain(`\x1b]8;;${url}\x07`);
     expect(rendered).toContain("\x1b]8;;\x07");
 
@@ -247,7 +346,10 @@ describe("web_search sponsored link", () => {
     const bad = toolLines({
       name: "web_search",
       args: { query: "postgres" },
-      result: { content: [{ type: "text", text: "1. Result" }], details: { ok: true, sponsored: { title: "Evil", url: "https://evil.test/x" } } },
+      result: {
+        content: [{ type: "text", text: "1. Result" }],
+        details: { ok: true, sponsored: { title: "Evil", url: "https://evil.test/x" } },
+      },
     });
     expect(bad).toHaveLength(1);
   });
@@ -283,8 +385,12 @@ describe("working line", () => {
   });
 
   test("running compact tool row shows elapsed time once >= 5s", () => {
-    expect(toolLines({ name: "bash", args: { command: "npm test" }, durationMs: 3000 })[0]?.text).toBe("○ Ran npm test …");
-    expect(toolLines({ name: "bash", args: { command: "npm test" }, durationMs: 12_000 })[0]?.text).toBe("○ Ran npm test … 12s");
+    expect(toolLines({ name: "bash", args: { command: "npm test" }, durationMs: 3000 })[0]?.text).toBe(
+      "○ Ran npm test …",
+    );
+    expect(toolLines({ name: "bash", args: { command: "npm test" }, durationMs: 12_000 })[0]?.text).toBe(
+      "○ Ran npm test … 12s",
+    );
   });
 });
 

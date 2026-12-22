@@ -3,9 +3,9 @@
 // caller, and clears it (undefined) whenever no ad is shown.
 import { describe, expect, test } from "bun:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { loadConfig } from "./config";
-import { createBannerRenderer } from "./banner";
 import type { AdsDeps } from "./api";
+import { createBannerRenderer } from "./banner";
+import { loadConfig } from "./config";
 
 function fakeCtx(): ExtensionContext {
   const ui = {
@@ -48,7 +48,9 @@ describe("createBannerRenderer onBannerAd", () => {
     let holder: string | undefined = "unset";
     let status: 200 | 204 = 200;
     const fetchImpl = (async () =>
-      status === 200 ? adResponse("https://api.freepi.ai/c/tok-2") : new Response(null, { status: 204 })) as unknown as typeof fetch;
+      status === 200
+        ? adResponse("https://api.freepi.ai/c/tok-2")
+        : new Response(null, { status: 204 })) as unknown as typeof fetch;
     const banner = createBannerRenderer({ onBannerAd: (u) => (holder = u) });
 
     await banner.render({ ...deps, fetchImpl }, fakeCtx(), config);

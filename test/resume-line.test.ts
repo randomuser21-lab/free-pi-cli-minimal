@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { brandProcessTitle, patchResumeLine, rewriteResumeLine, rewriteTerminalTitle, type WritableLike } from "../src/resume-line";
+import {
+  brandProcessTitle,
+  patchResumeLine,
+  rewriteResumeLine,
+  rewriteTerminalTitle,
+  type WritableLike,
+} from "../src/resume-line";
 
 describe("rewriteResumeLine", () => {
   test("rebrands pi's plain resume line", () => {
@@ -9,7 +15,8 @@ describe("rewriteResumeLine", () => {
   });
 
   test("drops a plain --session-dir (free-pi derives it from the cwd and rejects the flag)", () => {
-    const line = "To resume this session: pi --session-dir /home/u/.free-pi/agent/sessions/--proj-- --session abc-123\n";
+    const line =
+      "To resume this session: pi --session-dir /home/u/.free-pi/agent/sessions/--proj-- --session abc-123\n";
     expect(rewriteResumeLine(line)).toBe("To resume this session: npx -y free-pi-cli@latest --session abc-123\n");
   });
 
@@ -22,7 +29,9 @@ describe("rewriteResumeLine", () => {
 
   test("drops --session-dir behind pi's dim ANSI label", () => {
     const styled = "\u001b[2mTo resume this session:\u001b[22m pi --session-dir '/a b' --session abc\n";
-    expect(rewriteResumeLine(styled)).toBe("\u001b[2mTo resume this session:\u001b[22m npx -y free-pi-cli@latest --session abc\n");
+    expect(rewriteResumeLine(styled)).toBe(
+      "\u001b[2mTo resume this session:\u001b[22m npx -y free-pi-cli@latest --session abc\n",
+    );
   });
 
   test("rewrites through the dim ANSI styling pi wraps the label in", () => {
@@ -108,4 +117,3 @@ test("rewriteTerminalTitle only rewrites pi's own title prefix", () => {
   expect(rewriteTerminalTitle("\u001b]0;π\u0007")).toBe("\u001b]0;π\u0007");
   expect(rewriteTerminalTitle("\u001b]0;π - proj\u0007")).toBe("\u001b]0;Freepi - proj\u0007");
 });
-

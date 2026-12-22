@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   allowanceIsLow,
-  suppressCardOnAllowanceMismatch,
   fetchRefillStats,
   formatCreditsBackNudge,
   formatExitRefillCard,
@@ -11,6 +10,7 @@ import {
   reportRefillCardShown,
   sessionCreditsUsed,
   sessionFromStats,
+  suppressCardOnAllowanceMismatch,
 } from "../src/refill-card";
 
 describe("formatRefillCard", () => {
@@ -43,9 +43,7 @@ describe("formatRefillCard", () => {
 
 describe("formatRefillLocal", () => {
   test("prints 00:00 UTC in the supplied zone", () => {
-    expect(formatRefillLocal(new Date("2026-10-23T00:00:00.000Z"), "America/Los_Angeles")).toBe(
-      "5:00 PM PDT",
-    );
+    expect(formatRefillLocal(new Date("2026-10-23T00:00:00.000Z"), "America/Los_Angeles")).toBe("5:00 PM PDT");
   });
 });
 
@@ -66,8 +64,24 @@ describe("sessionCreditsUsed / allowanceIsLow", () => {
 
 describe("sessionFromStats + exit / low cards", () => {
   test("guests and show_card=false never produce a card", () => {
-    expect(sessionFromStats({ remainingCreditsToday: 100, allowanceCredits: 400, showCard: true, creditsBack: false, guest: true }).show).toBe(false);
-    expect(sessionFromStats({ remainingCreditsToday: 100, allowanceCredits: 400, showCard: false, creditsBack: false, guest: false }).show).toBe(false);
+    expect(
+      sessionFromStats({
+        remainingCreditsToday: 100,
+        allowanceCredits: 400,
+        showCard: true,
+        creditsBack: false,
+        guest: true,
+      }).show,
+    ).toBe(false);
+    expect(
+      sessionFromStats({
+        remainingCreditsToday: 100,
+        allowanceCredits: 400,
+        showCard: false,
+        creditsBack: false,
+        guest: false,
+      }).show,
+    ).toBe(false);
     const session = sessionFromStats({
       remainingCreditsToday: 5_000,
       allowanceCredits: 6_000,
@@ -79,7 +93,14 @@ describe("sessionFromStats + exit / low cards", () => {
     expect(session.show).toBe(true);
     const exit = formatExitRefillCard(
       session,
-      { remainingCreditsToday: 4_760, allowanceCredits: 6_000, showCard: true, creditsBack: false, guest: false, refillAt: "2026-10-23T00:00:00.000Z" },
+      {
+        remainingCreditsToday: 4_760,
+        allowanceCredits: 6_000,
+        showCard: true,
+        creditsBack: false,
+        guest: false,
+        refillAt: "2026-10-23T00:00:00.000Z",
+      },
       "America/New_York",
     );
     expect(exit).toContain("You used 240 credits this session.");
@@ -161,7 +182,9 @@ describe("suppressCardOnAllowanceMismatch (refill card guard)", () => {
   const end = { remainingCreditsToday: 0, allowanceCredits: 15_000, showCard: true, creditsBack: false, guest: false };
   // What pi-launch's extraNotice does: no card unless the refusal's allowance agrees with the startup one.
   const cardFor = (session: ReturnType<typeof fresh>, refusalAllowance: number | undefined, remaining = 0) =>
-    suppressCardOnAllowanceMismatch(session, refusalAllowance) ? undefined : formatLowAllowanceCard(session, remaining, "UTC");
+    suppressCardOnAllowanceMismatch(session, refusalAllowance)
+      ? undefined
+      : formatLowAllowanceCard(session, remaining, "UTC");
 
   test("a refusal carrying a lower abuse-capped allowance shows no card", () => {
     expect(cardFor(fresh(), 2_000)).toBeUndefined();

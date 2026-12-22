@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import { clearAttribution, getAttributionPath } from "./attribution";
-import { normalizeOrigin, type ClearJwtOutcome, type StoredCredentials } from "./credentials";
+import { type ClearJwtOutcome, normalizeOrigin, type StoredCredentials } from "./credentials";
 import { clearPendingLogin } from "./pending-login";
 
 // `free-pi-cli logout`: revoke the sign-in server-side, then remove the stored
@@ -154,11 +154,12 @@ export async function runLogout(deps: LogoutDeps): Promise<LogoutResult> {
     }
   }
 
-  const skippedNote = remote === "issuer-unknown"
-    ? "Remote sign-out was skipped because the token's issuer is unknown. The sign-in may still work until it expires."
-    : remote === "issuer-mismatch"
-      ? `Remote sign-out was skipped because the sign-in was issued by ${issuer} and this run targets ${target ?? "an invalid origin"}. The sign-in may still work until it expires.`
-      : undefined;
+  const skippedNote =
+    remote === "issuer-unknown"
+      ? "Remote sign-out was skipped because the token's issuer is unknown. The sign-in may still work until it expires."
+      : remote === "issuer-mismatch"
+        ? `Remote sign-out was skipped because the sign-in was issued by ${issuer} and this run targets ${target ?? "an invalid origin"}. The sign-in may still work until it expires.`
+        : undefined;
 
   if (local === "failed") {
     const remoteNote =
@@ -173,11 +174,15 @@ export async function runLogout(deps: LogoutDeps): Promise<LogoutResult> {
       `Couldn't remove ${path}: ${(localError ?? "unknown error").replace(/\.$/, "")}. Resolve the file error and retry logout.${remoteNote}`,
     );
   } else if (local === "replaced") {
-    const remoteNote = remote === "revoked"
-      ? "Signed you out everywhere — the token stops working on every device."
-      : skippedNote ?? (remote === "failed"
-        ? "Freepi could not confirm remote sign-out — other copies of your sign-in may still work until they expire."
-        : token === null ? "Another terminal signed in during logout." : "Logged out.");
+    const remoteNote =
+      remote === "revoked"
+        ? "Signed you out everywhere — the token stops working on every device."
+        : (skippedNote ??
+          (remote === "failed"
+            ? "Freepi could not confirm remote sign-out — other copies of your sign-in may still work until they expire."
+            : token === null
+              ? "Another terminal signed in during logout."
+              : "Logged out."));
     deps.log(`${remoteNote} ${path} now belongs to a different sign-in, so it was left in place.`);
   } else if (token === null) {
     deps.log("Already logged out — no stored sign-in token.");

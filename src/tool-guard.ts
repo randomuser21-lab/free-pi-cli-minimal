@@ -7,14 +7,15 @@
 // plan's Gap Analysis; not a server-side hole) — block it rather than
 // execute it, and report the occurrence. A real report is a should-never-
 // fire, high-signal event, never a normal one.
+
+import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { closeSync, constants, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, InlineExtension, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
-import { destructiveOsCommandReason, type DestructiveOsCommandMatch } from "./os-command-guard";
+import { type DestructiveOsCommandMatch, destructiveOsCommandReason } from "./os-command-guard";
 
-export { destructiveOsCommandReason, type DestructiveOsCommandMatch };
+export { type DestructiveOsCommandMatch, destructiveOsCommandReason };
 
 export interface CreateToolGuardOptions {
   baseUrl: string;
@@ -59,7 +60,12 @@ const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
  * Cygwin / WSL drive paths are converted, ~, ~/ (and ~\ on Windows) expand, file:// URLs are accepted, and a relative path is
  * relative to the SESSION's cwd (ctx.cwd), not the process's.
  */
-export function resolveLikePi(input: string, cwd: string, home: string = homedir(), platform: NodeJS.Platform = process.platform): string {
+export function resolveLikePi(
+  input: string,
+  cwd: string,
+  home: string = homedir(),
+  platform: NodeJS.Platform = process.platform,
+): string {
   const P = pathsFor(platform);
   let p = input.replace(UNICODE_SPACES, " ");
   if (p.startsWith("@")) p = p.slice(1);
@@ -91,7 +97,8 @@ function realish(p: string, platform: NodeJS.Platform): string {
 }
 
 // macOS and Windows file systems ignore case by default: ~/.FREE-PI/Auth.json is the same file.
-const foldFor = (platform: NodeJS.Platform) => (p: string) => (platform === "darwin" || platform === "win32" ? p.toLowerCase() : p);
+const foldFor = (platform: NodeJS.Platform) => (p: string) =>
+  platform === "darwin" || platform === "win32" ? p.toLowerCase() : p;
 /** `a` is `b` or a folder that contains `b`. */
 function covers(a: string, b: string, platform: NodeJS.Platform): boolean {
   const P = pathsFor(platform);
@@ -107,9 +114,16 @@ function credentialTargets(agentDir: string, platform: NodeJS.Platform): string[
 }
 
 /** `target` names a credential file, or (`asRoot`: a search, listing or archive root) a folder that contains one. */
-function touchesCredential(target: string, creds: readonly string[], asRoot: boolean, platform: NodeJS.Platform): boolean {
+function touchesCredential(
+  target: string,
+  creds: readonly string[],
+  asRoot: boolean,
+  platform: NodeJS.Platform,
+): boolean {
   const fold = foldFor(platform);
-  return [...new Set([target, realish(target, platform)])].some((t) => creds.some((c) => (asRoot ? covers(t, c, platform) : fold(t) === fold(c))));
+  return [...new Set([target, realish(target, platform)])].some((t) =>
+    creds.some((c) => (asRoot ? covers(t, c, platform) : fold(t) === fold(c))),
+  );
 }
 
 // Path arguments of pi's built-in tools.
@@ -120,7 +134,8 @@ const PATH_KEYS = ["path", "file_path", "file", "filePath"];
 // folder, when none is named) contains a credential file.
 // The `security` tool run as a command (first word, or after sudo/env/exec/xargs) to read or dump Keychain items. Text that only
 // mentions it (`rg "security find-generic-password" src`) is not a read.
-const KEYCHAIN_READ = /^\s*(?:(?:sudo|env|exec|xargs|command)\s+)*(?:\S*\/)?security\s+(?:find-(?:generic|internet)-password|dump-keychain|export|-i)\b/;
+const KEYCHAIN_READ =
+  /^\s*(?:(?:sudo|env|exec|xargs|command)\s+)*(?:\S*\/)?security\s+(?:find-(?:generic|internet)-password|dump-keychain|export|-i)\b/;
 // Commands whose last path argument is where they write (a destination is not read).
 const WRITES_TO_LAST = /^\s*(?:(?:sudo|env|exec|command)\s+)*(?:cp|mv|rsync|scp|install|ln)\b/;
 
@@ -140,14 +155,21 @@ function globRegex(glob: string, platform: NodeJS.Platform): RegExp {
       const close = glob.indexOf("]", i + 1);
       if (close === -1) re += "\\[";
       else {
-        re += `[${glob.slice(i + 1, close).replace(/^!/, "^").replace(/\\/g, "\\\\")}]`;
+        re += `[${glob
+          .slice(i + 1, close)
+          .replace(/^!/, "^")
+          .replace(/\\/g, "\\\\")}]`;
         i = close;
       }
     } else if (ch === "{") {
       const close = glob.indexOf("}", i + 1);
       if (close === -1) re += "\\{";
       else {
-        re += `(?:${glob.slice(i + 1, close).split(",").map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`;
+        re += `(?:${glob
+          .slice(i + 1, close)
+          .split(",")
+          .map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+          .join("|")})`;
         i = close;
       }
     } else re += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -206,7 +228,7 @@ function wordTargetsCredential(
           // `throwIfNoEntry: false` avoids building an exception for every ordinary word token a long
           // bash command contains; it was the dominant cost of credentialAccessReason on heredocs/scripts.
           const st = lstatSync(abs, { throwIfNoEntry: false });
-          result = Boolean(st && st.isSymbolicLink() && touchesCredential(abs, creds, false, platform));
+          result = Boolean(st?.isSymbolicLink() && touchesCredential(abs, creds, false, platform));
         }
       }
     }
@@ -233,13 +255,23 @@ function segmentReason(
   const dests = [...segment.matchAll(REDIRECT)].map((m) => m[1]!.replace(/^['"]|['"]$/g, ""));
   // `> file` and `>> file` write; they are not reads.
   const reads = segment.replace(/\d*>>?\s*\S+/g, " ");
-  const words = reads.split(/[\s()<`]+/).map((t) => t.replace(/^['"]|['"]$/g, "")).filter(Boolean);
+  const words = reads
+    .split(/[\s()<`]+/)
+    .map((t) => t.replace(/^['"]|['"]$/g, ""))
+    .filter(Boolean);
   // `--file=x` and `VAR=x`: the value is a word too.
-  const tokens = words.flatMap((w) => (w.includes("=") ? [w, w.slice(w.indexOf("=") + 1)] : [w])).filter((t) => t && !t.startsWith("-"));
+  const tokens = words
+    .flatMap((w) => (w.includes("=") ? [w, w.slice(w.indexOf("=") + 1)] : [w]))
+    .filter((t) => t && !t.startsWith("-"));
   if (WRITES_TO_LAST.test(segment) && tokens.length > 2) {
     // cp a b ~/  : ~/ is written to, and so is ~/a when ~/ is a folder (the file keeps its source name).
     const dest = tokens.splice(-1)[0]!;
-    dests.push(dest, ...tokens.slice(1).map((src) => `${dest.replace(/[\\/]+$/, "")}/${src.split(/[\\/]/).filter(Boolean).pop() ?? ""}`));
+    dests.push(
+      dest,
+      ...tokens
+        .slice(1)
+        .map((src) => `${dest.replace(/[\\/]+$/, "")}/${src.split(/[\\/]/).filter(Boolean).pop() ?? ""}`),
+    );
   }
   if (dests.some((t) => wordTargetsCredential(t, agentDir, place, creds, seen))) return true;
   // A quoted path with spaces ("my backup.txt") is a word too (a quoted destination is then checked as well: refusing more is safe).
@@ -276,7 +308,12 @@ function bashReason(cmd: string, agentDir: string, place: GuardPlace, creds: rea
  * throws: an input this guard cannot parse is not a credential path. Accepted limit: a same-user shell command built to hide what it
  * reads (variables, base64, `security` reached through another program) is not caught; nothing in-process can stop a same-user program.
  */
-export function credentialAccessReason(agentDir: string, toolName: string, input: unknown, place: Partial<GuardPlace> = {}): string | undefined {
+export function credentialAccessReason(
+  agentDir: string,
+  toolName: string,
+  input: unknown,
+  place: Partial<GuardPlace> = {},
+): string | undefined {
   try {
     const at: GuardPlace = { ...hereNow(), ...place };
     const args = (input ?? {}) as Record<string, unknown>;
@@ -307,7 +344,8 @@ export function credentialAccessReason(agentDir: string, toolName: string, input
 
 // Fields that hold a secret in free-pi's credentials.json and pi's auth.json. Anything else (issuer URLs, ids, emails, expiry times,
 // types) is never redacted.
-const SECRET_FIELD = /^(?:token|key|api_?key|drive_?key|secret|client_?secret|password|access|refresh|access_?token|refresh_?token|id_?token)$/i;
+const SECRET_FIELD =
+  /^(?:token|key|api_?key|drive_?key|secret|client_?secret|password|access|refresh|access_?token|refresh_?token|id_?token)$/i;
 
 /**
  * The secret values in free-pi's credential files (credentials.json, auth.json), read fresh each time: secret fields (SECRET_FIELD, at any depth).
@@ -364,12 +402,18 @@ export function credentialOutputFilter(agentDir: string): (text: string) => stri
     const parts = f.split(/[\\/]/).filter(Boolean);
     return parts.slice(-2).join("/");
   });
-  const tailRe = new RegExp(`(?:^|[\\s/\\\\"'])(?:${tails.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("/", "[\\\\/]")).join("|")})(?=$|[\\s:"',])`, "i");
+  const tailRe = new RegExp(
+    `(?:^|[\\s/\\\\"'])(?:${tails.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("/", "[\\\\/]")).join("|")})(?=$|[\\s:"',])`,
+    "i",
+  );
   return (text: string) => {
     let out = text;
     // Preserve the original line-drop behavior, but avoid split/join allocations when no credential path appears.
     if (tailRe.test(out)) {
-      out = out.split("\n").filter((line) => !tailRe.test(line)).join("\n");
+      out = out
+        .split("\n")
+        .filter((line) => !tailRe.test(line))
+        .join("\n");
     }
     for (const v of secretValues(agentDir)) {
       // Most outputs contain no credential value: includes() avoids split/join copies on every tool result.
@@ -462,9 +506,22 @@ export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineEx
         const filter = credentialOutputFilter(opts.agentDir);
         pi.on("tool_result", (event) => {
           try {
-            const e = event as { toolName: string; content?: Array<{ type: string; text?: string }>; structuredContent?: unknown };
+            const e = event as {
+              toolName: string;
+              content?: Array<{ type: string; text?: string }>;
+              structuredContent?: unknown;
+            };
             if (!Array.isArray(e.content)) return undefined;
-            const searchOrShell = ["grep", "find", "bash", "read", "bg_output", "bg_list", "bg_stop", "delegate_external_agent"].includes(e.toolName);
+            const searchOrShell = [
+              "grep",
+              "find",
+              "bash",
+              "read",
+              "bg_output",
+              "bg_list",
+              "bg_stop",
+              "delegate_external_agent",
+            ].includes(e.toolName);
             // Other tools were never filtered: avoid stringifying potentially large structuredContent just to compare it to itself.
             if (!searchOrShell) return undefined;
             let changed = false;
@@ -496,7 +553,9 @@ export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineEx
       pi.on("tool_call", (event, ctx): ToolCallEventResult | undefined | Promise<ToolCallEventResult | undefined> => {
         let denied: string | undefined;
         try {
-          denied = opts.agentDir ? credentialAccessReason(opts.agentDir, event.toolName, event.input, { cwd: ctx?.cwd ?? process.cwd() }) : undefined;
+          denied = opts.agentDir
+            ? credentialAccessReason(opts.agentDir, event.toolName, event.input, { cwd: ctx?.cwd ?? process.cwd() })
+            : undefined;
         } catch {
           denied = undefined; // the guard must never break a tool call
         }
@@ -513,7 +572,8 @@ export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineEx
         }
         if (event.toolName === "bash") {
           const args = (event.input ?? {}) as Record<string, unknown>;
-          const command = typeof args.command === "string" ? args.command : typeof args.cmd === "string" ? args.cmd : "";
+          const command =
+            typeof args.command === "string" ? args.command : typeof args.cmd === "string" ? args.cmd : "";
           let match: DestructiveOsCommandMatch | undefined;
           try {
             match = destructiveOsCommandReason(command);
@@ -527,7 +587,11 @@ export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineEx
                 reason: `Blocked high-impact OS command (${match.reason}) in non-interactive mode: ${command}`,
               };
             }
-            return confirmDestructiveOsCommand((title, message) => ctx.ui.confirm(title, message), command, match.reason);
+            return confirmDestructiveOsCommand(
+              (title, message) => ctx.ui.confirm(title, message),
+              command,
+              match.reason,
+            );
           }
         }
         return undefined;

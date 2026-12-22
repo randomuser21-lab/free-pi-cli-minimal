@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureManagedToolsBinaries, findExecutableOnPath } from "../src/managed-tools";
@@ -44,7 +54,9 @@ describe("managed rg/fd binaries", () => {
       rmSync(join(agentDir, "bin", "fd"));
       symlinkSync(join(dir, "missing-fd"), join(agentDir, "bin", "fd"));
       expect(() => ensureManagedToolsBinaries(agentDir, { envPath: system, platform: "linux" })).not.toThrow();
-      expect(lstatSync(join(agentDir, "bin", "fd")).isSymbolicLink() || existsSync(join(agentDir, "bin", "fd"))).toBe(true);
+      expect(lstatSync(join(agentDir, "bin", "fd")).isSymbolicLink() || existsSync(join(agentDir, "bin", "fd"))).toBe(
+        true,
+      );
       expect(readFileSync(join(agentDir, "bin", "fd"), "utf8")).toContain("echo fd");
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -4,10 +4,15 @@
 // subtree (a Loader, an Input, a custom component, an Image, a timer) makes the whole child undefined: drawn every frame.
 // Nothing is wrapped or replaced: the key is read off the fields each frame, so a change made any way (a method, a direct
 // assignment, `children[i] = x`) shows on the next frame.
-import { AssistantMessageComponent, DynamicBorder, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import {
+  AssistantMessageComponent,
+  DynamicBorder,
+  ToolExecutionComponent,
+  UserMessageComponent,
+} from "@earendil-works/pi-coding-agent";
 import { Box, Container, Markdown, MouseRegion, Spacer, Text } from "@earendil-works/pi-tui";
 import { foldKey, openTurn } from "./thinking-fold";
-import { ToolRows, type ToolRow } from "./tool-view";
+import { type ToolRow, ToolRows } from "./tool-view";
 
 // pi keeps the theme on globalThis and swaps the instance on every change (theme.js setGlobalTheme).
 const THEME = Symbol.for("@earendil-works/pi-coding-agent:theme");
@@ -57,7 +62,8 @@ function walk(n: unknown, out: unknown[]): boolean {
       // The fields each row's draw reads (not just the array), and a sample of the colors it paints with.
       const theme = o.theme as { fg(c: string, t: string): string };
       out.push(o.pad, ...ROW_COLORS.map((c) => theme.fg(c, "x")));
-      for (const r of o.rows as ToolRow[]) out.push(r.text, r.error, r.raw, r.parts?.glyph, r.parts?.verb, r.parts?.rest, r.parts?.state);
+      for (const r of o.rows as ToolRow[])
+        out.push(r.text, r.error, r.raw, r.parts?.glyph, r.parts?.verb, r.parts?.rest, r.parts?.state);
       return true;
     }
     case Box: {

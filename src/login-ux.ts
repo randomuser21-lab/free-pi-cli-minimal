@@ -1,4 +1,5 @@
 import type { ExperimentVariant, FunnelEventName, GithubDeviceResponse, SigninExperiments } from "@freepi/shared";
+import type { Attribution } from "./attribution";
 import {
   DeviceCodeExpiredError,
   LoginAlreadyUsedError,
@@ -11,12 +12,11 @@ import {
   startDeviceFlow,
   submitConsent,
 } from "./auth-flow";
-import { CLI_VERSION } from "./version";
 import { copyToClipboard } from "./clipboard";
 import { CONSENT_VERSION } from "./consent";
-import type { Attribution } from "./attribution";
 import { DEVICE_VALUE_LINE, HEADLESS_FALLBACK_LINE, isHandoffTreatment, LOGIN_VALUE_LINE } from "./guest-handoff";
 import { savePendingLogin } from "./pending-login";
+import { CLI_VERSION } from "./version";
 
 /** The one sign-in recommendation. Non-GitHub and new accounts get a smaller daily allowance, so no number is promised. */
 export const LOGIN_REWARD_LINE =
@@ -131,15 +131,9 @@ export function formatDeviceCodePrompt(
     return ["", ...frame(rows, color), ...urlBelow("Open", uri, color), sgr("2", expiry, color), ""].join("\n");
   }
   const value = isHandoffTreatment(variant) ? DEVICE_VALUE_LINE : DEVICE_REWARD_LINE;
-  return [
-    "",
-    value,
-    "",
-    uri ? `  Open ${uri}` : `  ${NO_LINK_LINE}`,
-    `  Enter code:  ${userCode}`,
-    expiry,
-    "",
-  ].join("\n");
+  return ["", value, "", uri ? `  Open ${uri}` : `  ${NO_LINK_LINE}`, `  Enter code:  ${userCode}`, expiry, ""].join(
+    "\n",
+  );
 }
 
 /**
@@ -148,10 +142,7 @@ export function formatDeviceCodePrompt(
  * GitHub codes remint automatically (cap 2) so the user does not re-run
  * /login.
  */
-export async function runDeviceLogin(
-  deps: DeviceLoginDeps,
-  attribution: Attribution = {},
-): Promise<string> {
+export async function runDeviceLogin(deps: DeviceLoginDeps, attribution: Attribution = {}): Promise<string> {
   let remints = 0;
   let lastSessionId: string | undefined;
   for (;;) {
@@ -234,37 +225,29 @@ async function runDeviceLoginOnce(
   await submitConsent(deps.baseUrl, device.session_id, CONSENT_VERSION, attribution);
 
   const deadline = (deps.now ?? Date.now)() + expiresIn * 1000;
-  const token = await pollForToken(
-    deps.baseUrl,
-    device.session_id,
-    device.interval,
-    deps.sleep,
-    {
-      deadline,
-      now: deps.now,
-      jwt: deps.jwt,
-      fetchImpl: deps.fetchImpl,
-      // The server echoes this back only from /auth/github/device responses that carry it;
-      // an older server leaves it undefined and the poll body is unchanged (#1209).
-      pollSecret: device.poll_secret,
-      onSlowDown: () => {
-        void reportFunnelEvent(deps.baseUrl, "device_poll_slow_down", {
-          sessionId: device.session_id,
-          jwt: deps.jwt,
-          fetchImpl: deps.fetchImpl,
-        });
-      },
+  const token = await pollForToken(deps.baseUrl, device.session_id, device.interval, deps.sleep, {
+    deadline,
+    now: deps.now,
+    jwt: deps.jwt,
+    fetchImpl: deps.fetchImpl,
+    // The server echoes this back only from /auth/github/device responses that carry it;
+    // an older server leaves it undefined and the poll body is unchanged (#1209).
+    pollSecret: device.poll_secret,
+    onSlowDown: () => {
+      void reportFunnelEvent(deps.baseUrl, "device_poll_slow_down", {
+        sessionId: device.session_id,
+        jwt: deps.jwt,
+        fetchImpl: deps.fetchImpl,
+      });
     },
-  );
+  });
   return token;
 }
 
 // ---- "Connect this terminal" sign-in --------------------------------------
 
-export const CONNECT_BROWSER_FAILED_LINE =
-  "Couldn't open a browser here, so using the GitHub device code instead.";
-export const CONNECT_FALLBACK_LINE =
-  "Couldn't start the browser sign-in, so using the GitHub device code instead.";
+export const CONNECT_BROWSER_FAILED_LINE = "Couldn't open a browser here, so using the GitHub device code instead.";
+export const CONNECT_FALLBACK_LINE = "Couldn't start the browser sign-in, so using the GitHub device code instead.";
 export const LOGIN_DENIED_LINE = "Sign-in was cancelled in the browser. Run npx free-pi-cli to try again.";
 export const DEVICE_LOGIN_HINT = "Prefer a GitHub device code? Run: npx -y free-pi-cli@latest --device-login";
 
@@ -389,7 +372,15 @@ export function formatConnectPrompt(
         // A link too wide for the box goes on its own line below it, so no placeholder row here.
         ...(url && url.length <= MAX_BOX_ROW ? urlRows("", url, c) : url ? [] : urlRows("", url, c)),
       ];
-      return ["", ...frame(rows, c), ...urlBelow("", url, c), "", sgr("2", LINK_VALID_LINE, c), sgr("2", DEVICE_LOGIN_HINT, c), ""].join("\n");
+      return [
+        "",
+        ...frame(rows, c),
+        ...urlBelow("", url, c),
+        "",
+        sgr("2", LINK_VALID_LINE, c),
+        sgr("2", DEVICE_LOGIN_HINT, c),
+        "",
+      ].join("\n");
     }
     return [
       "",
@@ -478,7 +469,12 @@ function startSigninNudge(input: {
   onInterrupt: () => void;
   hooks: NonNullable<DeviceLoginDeps["signinHooks"]>;
 }): SigninNudge {
-  const schedule = input.hooks.schedule ?? ((fn, ms) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); });
+  const schedule =
+    input.hooks.schedule ??
+    ((fn, ms) => {
+      const t = setTimeout(fn, ms);
+      return () => clearTimeout(t);
+    });
   const stdin = input.hooks.stdin ?? process.stdin;
   const ac = new AbortController();
   let opened = false;
@@ -535,7 +531,13 @@ function startSigninNudge(input: {
       listening = false;
     }
   }
-  return { signal: ac.signal, setOpened: (o) => { opened = opened || o; }, stop };
+  return {
+    signal: ac.signal,
+    setOpened: (o) => {
+      opened = opened || o;
+    },
+    stop,
+  };
 }
 
 /**
@@ -564,9 +566,17 @@ export async function runConnectLogin(
   // Telemetry only when the server enrolled us (arms present); never awaited on the sign-in path.
   const report = (event: FunnelEventName): Promise<void> =>
     arms
-      ? reportFunnelEvent(deps.baseUrl, event, { sessionId: connect.session_id, jwt: deps.jwt, fetchImpl: deps.fetchImpl })
+      ? reportFunnelEvent(deps.baseUrl, event, {
+          sessionId: connect.session_id,
+          jwt: deps.jwt,
+          fetchImpl: deps.fetchImpl,
+        })
       : Promise.resolve();
-  deps.log(opts.headless ? formatHeadlessPrompt(connect) : formatConnectPrompt(connect, undefined, deps.boxed, arms?.signin_copy ?? "control"));
+  deps.log(
+    opts.headless
+      ? formatHeadlessPrompt(connect)
+      : formatConnectPrompt(connect, undefined, deps.boxed, arms?.signin_copy ?? "control"),
+  );
 
   let browserOpened = opts.headless === true;
   if (!opts.headless) {
@@ -593,7 +603,14 @@ export async function runConnectLogin(
 
   const nudge =
     arms?.signin_nudge === "help"
-      ? startSigninNudge({ log: deps.log, url: connectUrl, code: connect.confirm_code, report, onInterrupt: interrupt, hooks })
+      ? startSigninNudge({
+          log: deps.log,
+          url: connectUrl,
+          code: connect.confirm_code,
+          report,
+          onInterrupt: interrupt,
+          hooks,
+        })
       : undefined;
 
   const deadline = (deps.now ?? Date.now)() + connect.expires_in * 1000;
@@ -653,11 +670,7 @@ export async function runLoginAuto(
     } catch (err) {
       // A lost delivery (already_used) is terminal like a timeout or cancel: the token is gone
       // server-side, so falling back to a device code would just bury the real problem.
-      if (
-        err instanceof LoginTimeoutError ||
-        err instanceof LoginDeniedError ||
-        err instanceof LoginAlreadyUsedError
-      ) {
+      if (err instanceof LoginTimeoutError || err instanceof LoginDeniedError || err instanceof LoginAlreadyUsedError) {
         throw err;
       }
       deps.log(CONNECT_FALLBACK_LINE);

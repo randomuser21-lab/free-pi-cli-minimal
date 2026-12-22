@@ -41,7 +41,10 @@ export async function loadCredentials(credentialsPath: string): Promise<StoredCr
 
   let raw: string;
   try {
-    const handle = await open(credentialsPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const handle = await open(
+      credentialsPath,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    );
     try {
       const opened = await handle.stat();
       if (!opened.isFile()) throw new Error(`refusing non-file credentials path: ${credentialsPath}`);
@@ -49,8 +52,13 @@ export async function loadCredentials(credentialsPath: string): Promise<StoredCr
       // we observed before open and that the path is still a regular file before reading.
       if (!constants.O_NOFOLLOW) {
         const current = await regularFileAt(credentialsPath);
-        if (!current || opened.dev !== entry.dev || opened.ino !== entry.ino ||
-          opened.dev !== current.dev || opened.ino !== current.ino) {
+        if (
+          !current ||
+          opened.dev !== entry.dev ||
+          opened.ino !== entry.ino ||
+          opened.dev !== current.dev ||
+          opened.ino !== current.ino
+        ) {
           throw new Error(`credentials path changed while opening: ${credentialsPath}`);
         }
       }
@@ -97,7 +105,10 @@ async function withCredentialsLock<T>(credentialsPath: string, fn: () => Promise
     } catch (err) {
       if (errorCode(err) !== "EEXIST") throw err;
     }
-    const age = await stat(lockPath).then((s) => Date.now() - s.mtimeMs, () => 0);
+    const age = await stat(lockPath).then(
+      (s) => Date.now() - s.mtimeMs,
+      () => 0,
+    );
     if (age > LOCK_STALE_MS) {
       // ponytail: two terminals taking over the same stale lock can both unlink; needs a crashed holder plus a tie.
       await unlink(lockPath).catch(() => {});
@@ -134,6 +145,7 @@ export async function saveJwt(
   await mkdir(directory, { recursive: true });
   const temporaryPath = join(directory, `.${basename(credentialsPath)}.save-${randomUUID()}`);
   const handle = await open(temporaryPath, "wx", 0o600);
+  let failure: { error: unknown } | undefined;
   try {
     try {
       await handle.chmod(0o600);
@@ -160,13 +172,15 @@ export async function saveJwt(
         await atomicRename(temporaryPath, credentialsPath);
       });
     }
-  } finally {
-    try {
-      await unlink(temporaryPath);
-    } catch (err) {
-      if (errorCode(err) !== "ENOENT") throw err;
-    }
+  } catch (err) {
+    failure = { error: err };
   }
+  try {
+    await unlink(temporaryPath);
+  } catch (err) {
+    if (errorCode(err) !== "ENOENT" && !failure) throw err;
+  }
+  if (failure) throw failure.error;
 }
 
 export type ClearJwtOutcome = "cleared" | "replaced";

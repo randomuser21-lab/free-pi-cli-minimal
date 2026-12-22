@@ -33,7 +33,12 @@ function deviceServer() {
     fetch(req) {
       const url = new URL(req.url);
       if (url.pathname === "/auth/github/device") {
-        return Response.json({ session_id: "s1", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 0 });
+        return Response.json({
+          session_id: "s1",
+          user_code: "ABCD-1234",
+          verification_uri: "https://github.com/login/device",
+          interval: 0,
+        });
       }
       if (url.pathname === "/auth/consent" || url.pathname === "/telemetry/funnel") return Response.json({ ok: true });
       if (url.pathname === "/auth/token") return Response.json({ token: "gh-jwt" });
@@ -73,13 +78,20 @@ describe("sign-in status stays readable when each info notify replaces the last"
         isGuest: () => true,
         openBrowserImpl: () => {},
       });
-      (ext as unknown as { factory: (pi: { on: (e: string, h: (e: unknown, c: unknown) => void) => void }) => void }).factory({
+      (
+        ext as unknown as { factory: (pi: { on: (e: string, h: (e: unknown, c: unknown) => void) => void }) => void }
+      ).factory({
         on: (e, h) => {
           handlers[e] = h;
         },
       });
       handlers.turn_end!(
-        { message: { stopReason: "error", errorMessage: `403: ${JSON.stringify({ code: "guest_unavailable", message: "x" })}` } },
+        {
+          message: {
+            stopReason: "error",
+            errorMessage: `403: ${JSON.stringify({ code: "guest_unavailable", message: "x" })}`,
+          },
+        },
         ctx,
       );
       // Wait for the status, not a fixed 100 ms: on a loaded CI runner the device-code fetch can take longer.
@@ -101,9 +113,16 @@ describe("sign-in that ends without a token is information, not a warning", () =
       fetch(req) {
         const url = new URL(req.url);
         if (url.pathname === "/auth/github/device") {
-          return Response.json({ session_id: "s1", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 0, ...(expires !== undefined ? { expires_in: expires } : {}) });
+          return Response.json({
+            session_id: "s1",
+            user_code: "ABCD-1234",
+            verification_uri: "https://github.com/login/device",
+            interval: 0,
+            ...(expires !== undefined ? { expires_in: expires } : {}),
+          });
         }
-        if (url.pathname === "/auth/consent" || url.pathname === "/telemetry/funnel") return Response.json({ ok: true });
+        if (url.pathname === "/auth/consent" || url.pathname === "/telemetry/funnel")
+          return Response.json({ ok: true });
         if (url.pathname === "/auth/token") return typeof token === "function" ? token() : token;
         return new Response("no", { status: 404 });
       },
@@ -113,7 +132,10 @@ describe("sign-in that ends without a token is information, not a warning", () =
     const types: Array<string | undefined> = [];
     const msgs: string[] = [];
     const ctx = { ui: { notify: (m: string, t?: string) => (msgs.push(m), types.push(t)) } };
-    const ok = await runLogin({ baseUrl: s.url.toString(), getToken: () => "g", openBrowserImpl: () => {}, sleep: async () => {} }, ctx);
+    const ok = await runLogin(
+      { baseUrl: s.url.toString(), getToken: () => "g", openBrowserImpl: () => {}, sleep: async () => {} },
+      ctx,
+    );
     s.stop(true);
     return { ok, last: msgs.at(-1)!, lastType: types.at(-1) };
   }
@@ -192,7 +214,13 @@ describe("a stalled sign-in does not lock out later attempts", () => {
       },
     });
     let clock = 0;
-    const opts = { baseUrl: server.url.toString(), getToken: () => "g", openBrowserImpl: () => {}, now: () => clock, forceDevice: true };
+    const opts = {
+      baseUrl: server.url.toString(),
+      getToken: () => "g",
+      openBrowserImpl: () => {},
+      now: () => clock,
+      forceDevice: true,
+    };
     try {
       const first = runLogin(opts, replacingCtx().ctx);
       await until(() => deviceStarts === 1);
@@ -220,11 +248,23 @@ describe("/login honours --device-login", () => {
       fetch(req) {
         const url = new URL(req.url);
         paths.push(url.pathname);
-        if (url.pathname === "/auth/connect") return Response.json({ session_id: "c1", connect_url: "https://freepi.ai/connect#x", confirm_code: "WXYZ", interval: 0 });
+        if (url.pathname === "/auth/connect")
+          return Response.json({
+            session_id: "c1",
+            connect_url: "https://freepi.ai/connect#x",
+            confirm_code: "WXYZ",
+            interval: 0,
+          });
         if (url.pathname === "/auth/github/device") {
-          return Response.json({ session_id: "s1", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 0 });
+          return Response.json({
+            session_id: "s1",
+            user_code: "ABCD-1234",
+            verification_uri: "https://github.com/login/device",
+            interval: 0,
+          });
         }
-        if (url.pathname === "/auth/consent" || url.pathname === "/telemetry/funnel") return Response.json({ ok: true });
+        if (url.pathname === "/auth/consent" || url.pathname === "/telemetry/funnel")
+          return Response.json({ ok: true });
         if (url.pathname === "/auth/token") return Response.json({ token: "gh-jwt" });
         return new Response("no", { status: 404 });
       },
@@ -232,7 +272,13 @@ describe("/login honours --device-login", () => {
     try {
       const { ctx } = replacingCtx();
       const ok = await runLogin(
-        { baseUrl: server.url.toString(), getToken: () => "guest-jwt", openBrowserImpl: () => {}, forceDevice: true, platform: "darwin" },
+        {
+          baseUrl: server.url.toString(),
+          getToken: () => "guest-jwt",
+          openBrowserImpl: () => {},
+          forceDevice: true,
+          platform: "darwin",
+        },
         ctx,
       );
       expect(ok).toBe(true);
@@ -251,17 +297,32 @@ describe("/login honours --device-login", () => {
         const url = new URL(req.url);
         paths.push(url.pathname);
         if (url.pathname === "/auth/github/device") {
-          return Response.json({ session_id: "s1", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 0 });
+          return Response.json({
+            session_id: "s1",
+            user_code: "ABCD-1234",
+            verification_uri: "https://github.com/login/device",
+            interval: 0,
+          });
         }
         if (url.pathname === "/auth/token") return Response.json({ token: "gh-jwt" });
-        if (url.pathname === "/auth/consent" || url.pathname === "/telemetry/funnel") return Response.json({ ok: true });
+        if (url.pathname === "/auth/consent" || url.pathname === "/telemetry/funnel")
+          return Response.json({ ok: true });
         return new Response("no", { status: 404 });
       },
     });
     try {
       const mode = { showStatus() {}, showWarning() {}, showError() {} };
-      installLoginHandler(mode, { baseUrl: server.url.toString(), getToken: () => "guest-jwt", openBrowserImpl: () => {}, platform: "darwin" });
-      expect(await (mode as unknown as { handleLoginCommand(arg?: string): Promise<boolean> }).handleLoginCommand("--device-login")).toBe(true);
+      installLoginHandler(mode, {
+        baseUrl: server.url.toString(),
+        getToken: () => "guest-jwt",
+        openBrowserImpl: () => {},
+        platform: "darwin",
+      });
+      expect(
+        await (mode as unknown as { handleLoginCommand(arg?: string): Promise<boolean> }).handleLoginCommand(
+          "--device-login",
+        ),
+      ).toBe(true);
       expect(paths.some((p) => p.startsWith("/auth/connect"))).toBe(false);
       expect(paths).toContain("/auth/github/device");
     } finally {
@@ -279,7 +340,10 @@ describe("an unsettled sign-in in one test does not block the next test", () => 
       asked = true;
       return new Promise<string>(() => {});
     };
-    void runLogin({ baseUrl: "http://127.0.0.1:1/", getToken, openBrowserImpl: () => {}, forceDevice: true }, replacingCtx().ctx);
+    void runLogin(
+      { baseUrl: "http://127.0.0.1:1/", getToken, openBrowserImpl: () => {}, forceDevice: true },
+      replacingCtx().ctx,
+    );
     await until(() => asked);
     expect(asked).toBe(true);
   });
@@ -289,7 +353,15 @@ describe("an unsettled sign-in in one test does not block the next test", () => 
     let loggedIn = false;
     try {
       const ok = await runLogin(
-        { baseUrl: server.url.toString(), getToken: () => "g", openBrowserImpl: () => {}, sleep: async () => {}, onLogin: () => { loggedIn = true; } },
+        {
+          baseUrl: server.url.toString(),
+          getToken: () => "g",
+          openBrowserImpl: () => {},
+          sleep: async () => {},
+          onLogin: () => {
+            loggedIn = true;
+          },
+        },
         replacingCtx().ctx,
       );
       expect(ok).toBe(true);

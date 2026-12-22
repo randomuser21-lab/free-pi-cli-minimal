@@ -2,11 +2,10 @@
 // fake-ExtensionAPI technique (a Proxy recording `.on()` registrations) —
 // this file only needs the "tool_call" hook.
 import { describe, expect, test } from "bun:test";
-import type { ExtensionAPI, ToolCallEvent, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { generateDriveKey } from "@dennisonbertram/agent-drive";
+import type { ExtensionAPI, ToolCallEvent, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 import { createToolGuardExtension, credentialAccessReason } from "../src/tool-guard";
 
 type Handler = (event: ToolCallEvent) => ToolCallEventResult | undefined | Promise<ToolCallEventResult | undefined>;
@@ -122,8 +121,12 @@ describe("createToolGuardExtension", () => {
       writeFileSync(join(agentDir, "credentials.json"), "{}");
       symlinkSync(join(agentDir, "credentials.json"), join(cwd, "leak"));
       const place = { cwd, home: cwd, platform: process.platform };
-      expect(credentialAccessReason(agentDir, "bash", { command: "cat leak && cat leak" }, place)).toContain("off limits");
-      expect(credentialAccessReason(agentDir, "bash", { command: "cat leak && echo ok && cat leak" }, place)).toContain("off limits");
+      expect(credentialAccessReason(agentDir, "bash", { command: "cat leak && cat leak" }, place)).toContain(
+        "off limits",
+      );
+      expect(credentialAccessReason(agentDir, "bash", { command: "cat leak && echo ok && cat leak" }, place)).toContain(
+        "off limits",
+      );
       expect(credentialAccessReason(agentDir, "bash", { command: "ls -la && echo ok" }, place)).toBeUndefined();
     } finally {
       rmSync(agentDir, { recursive: true, force: true });
@@ -147,42 +150,54 @@ describe("createToolGuardExtension", () => {
       ext.factory(pi);
       const onResult = handlers.get("tool_result")![0]! as unknown as (event: unknown, ctx: unknown) => unknown;
 
-      const first = (await onResult({
-        type: "tool_result",
-        toolName: "bash",
-        content: [{ type: "text", text: `token=${secretA}` }],
-        structuredContent: { output: `token=${secretA}` },
-      }, {})) as { content: Array<{ text: string }>; structuredContent?: unknown };
+      const first = (await onResult(
+        {
+          type: "tool_result",
+          toolName: "bash",
+          content: [{ type: "text", text: `token=${secretA}` }],
+          structuredContent: { output: `token=${secretA}` },
+        },
+        {},
+      )) as { content: Array<{ text: string }>; structuredContent?: unknown };
       expect(first.content[0]!.text).not.toContain(secretA);
       expect(first.structuredContent).toBeUndefined();
 
       // The cache signature must notice a rewritten credentials file immediately.
       writeFileSync(join(agentDir, "credentials.json"), JSON.stringify({ token: secretB }));
-      const second = (await onResult({
-        type: "tool_result",
-        toolName: "bash",
-        content: [{ type: "text", text: `token=${secretB}\nclean line` }],
-      }, {})) as { content: Array<{ text: string }> };
+      const second = (await onResult(
+        {
+          type: "tool_result",
+          toolName: "bash",
+          content: [{ type: "text", text: `token=${secretB}\nclean line` }],
+        },
+        {},
+      )) as { content: Array<{ text: string }> };
       expect(second.content[0]!.text).not.toContain(secretB);
       expect(second.content[0]!.text).toContain("clean line");
 
       // A credential path in an object key must drop structuredContent just like one in a value.
-      const keyOnly = (await onResult({
-        type: "tool_result",
-        toolName: "bash",
-        content: [{ type: "text", text: "clean line" }],
-        structuredContent: { [join(agentDir, "credentials.json")]: "value" },
-      }, {})) as { content: Array<{ text: string }>; structuredContent?: unknown } | undefined;
+      const keyOnly = (await onResult(
+        {
+          type: "tool_result",
+          toolName: "bash",
+          content: [{ type: "text", text: "clean line" }],
+          structuredContent: { [join(agentDir, "credentials.json")]: "value" },
+        },
+        {},
+      )) as { content: Array<{ text: string }>; structuredContent?: unknown } | undefined;
       expect(keyOnly).toBeDefined();
       expect(keyOnly!.structuredContent).toBeUndefined();
 
       // edit is not a search/shell tool: unchanged behavior and no full JSON.stringify of its diff.
-      const untouched = await onResult({
-        type: "tool_result",
-        toolName: "edit",
-        content: [{ type: "text", text: `token=${secretB}` }],
-        structuredContent: { diff: `+${secretB}` },
-      }, {});
+      const untouched = await onResult(
+        {
+          type: "tool_result",
+          toolName: "edit",
+          content: [{ type: "text", text: `token=${secretB}` }],
+          structuredContent: { diff: `+${secretB}` },
+        },
+        {},
+      );
       expect(untouched).toBeUndefined();
     } finally {
       rmSync(agentDir, { recursive: true, force: true });
@@ -203,12 +218,15 @@ describe("createToolGuardExtension — MCP names (2026-10-13)", () => {
     return handlers.get("tool_call")![0]!(toolCallEvent(toolName));
   }
 
-  test.each(["mcp__stub__echo", "mcp__a_b__c", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"])(
-    "%s is admitted",
-    async (name) => {
-      expect(await run(name)).toBeUndefined();
-    },
-  );
+  test.each([
+    "mcp__stub__echo",
+    "mcp__a_b__c",
+    "list_mcp_resources",
+    "list_mcp_resource_templates",
+    "read_mcp_resource",
+  ])("%s is admitted", async (name) => {
+    expect(await run(name)).toBeUndefined();
+  });
 
   test.each(["subagent", "mcp_stub_echo", "xmcp__stub__echo", "read_mcp_resources", "list_mcp"])(
     "%s is still blocked",

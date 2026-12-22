@@ -14,8 +14,9 @@
 // The answer is saved in pi's ProjectTrustStore under free-pi's agent dir,
 // the same store `free-pi-cli mcp` reads, so "start free-pi-cli in the project
 // to trust it" is true.
-import { createInterface } from "node:readline/promises";
+
 import { resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { hasTrustRequiringProjectResources, ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 
 import { styleYesNo } from "./prelaunch-style";

@@ -112,19 +112,37 @@ describe("credit tiers /model status", () => {
   test("with the server flag the line is credits, premium credits and the get line, even without the visible_allowance experiment", () => {
     resetAllowanceCache();
     updateAllowanceCache({
-      remaining_credits_today: 12_400, allowance_credits: 15_000, refill_at: "2026-11-05T00:00:00Z",
-      credit_tiers: true, premium_credits: 8_000, premium_get_line: "Buy: /buy-credits", visible_allowance: false,
+      remaining_credits_today: 12_400,
+      allowance_credits: 15_000,
+      refill_at: "2026-11-05T00:00:00Z",
+      credit_tiers: true,
+      premium_credits: 8_000,
+      premium_get_line: "Buy: /buy-credits",
+      visible_allowance: false,
     });
     expect(allowanceLine()).toBe("12,400 credits · 8,000 premium credits\nGet premium credits: Buy: /buy-credits");
   });
   test("referral credit is counted with credits on /model", () => {
     resetAllowanceCache();
-    updateAllowanceCache({ remaining_credits_today: 0, allowance_credits: 15_000, refill_at: "2026-11-05T00:00:00Z", credit_tiers: true, premium_credits: 0, regular_wallet_credits: 5_000 });
+    updateAllowanceCache({
+      remaining_credits_today: 0,
+      allowance_credits: 15_000,
+      refill_at: "2026-11-05T00:00:00Z",
+      credit_tiers: true,
+      premium_credits: 0,
+      regular_wallet_credits: 5_000,
+    });
     expect(allowanceLine()).toBe("5,000 credits · 0 premium credits");
   });
   test("without the flag nothing changes", () => {
     resetAllowanceCache();
-    updateAllowanceCache({ remaining_credits_today: 1, allowance_credits: 2, refill_at: "2026-11-05T00:00:00Z", premium_credits: 8_000, visible_allowance: false });
+    updateAllowanceCache({
+      remaining_credits_today: 1,
+      allowance_credits: 2,
+      refill_at: "2026-11-05T00:00:00Z",
+      premium_credits: 8_000,
+      visible_allowance: false,
+    });
     expect(allowanceLine()).toBeUndefined();
   });
 });
@@ -139,8 +157,12 @@ describe("zero-credit spare-capacity wording and credit cache helpers (#2217, #2
       lane: "fallback",
       visible_allowance: true,
     });
-    expect(allowanceLine(undefined, "America/Los_Angeles")).toBe("0 credits left today · running on spare capacity · resets 5:00 PM PDT");
-    expect(allowanceStatus(undefined, "America/Los_Angeles")).toBe("0 credits left today · running on spare capacity · resets 5:00 PM PDT");
+    expect(allowanceLine(undefined, "America/Los_Angeles")).toBe(
+      "0 credits left today · running on spare capacity · resets 5:00 PM PDT",
+    );
+    expect(allowanceStatus(undefined, "America/Los_Angeles")).toBe(
+      "0 credits left today · running on spare capacity · resets 5:00 PM PDT",
+    );
     expect(allowanceLine(undefined, "America/Los_Angeles")).not.toContain("$");
 
     updateAllowanceCache({

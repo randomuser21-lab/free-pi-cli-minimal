@@ -60,7 +60,11 @@ export interface BigTurnGuard {
   startFresh(): Promise<void>;
 }
 
-export function createBigTurnGuard(opts: { providerName: string; models: () => CatalogModel[]; getBalance: () => Promise<number | undefined> }): BigTurnGuard {
+export function createBigTurnGuard(opts: {
+  providerName: string;
+  models: () => CatalogModel[];
+  getBalance: () => Promise<number | undefined>;
+}): BigTurnGuard {
   let mode: { handleClearCommand?: () => Promise<void> } | undefined;
   // Once per conversation and model, unless a later turn is at least twice as large as the one asked about.
   const asked = new Map<string, number>();
@@ -112,7 +116,11 @@ export function createBigTurnGuard(opts: { providerName: string; models: () => C
         return "send";
       };
       const key = `${sessionId}\0${modelId}`;
-      if (entry?.tier === "premium" && entry.input_credits_per_mtok !== undefined && entry.output_credits_per_mtok !== undefined) {
+      if (
+        entry?.tier === "premium" &&
+        entry.input_credits_per_mtok !== undefined &&
+        entry.output_credits_per_mtok !== undefined
+      ) {
         const rates = { input: entry.input_credits_per_mtok, output: entry.output_credits_per_mtok };
         const estimate = estimateTurnCredits(inputTokens, rates);
         const before = asked.get(key);
@@ -147,7 +155,10 @@ export function createBigTurnGuard(opts: { providerName: string; models: () => C
       if (entry?.access === "free" && afterSwitch && inputTokens >= SWITCH_MIN_TOKENS && !notified.has(key)) {
         notified.add(key);
         const n = (Math.round(inputTokens / 1_000) * 1_000).toLocaleString("en-US");
-        notify?.(`You switched to ${entry.display_name ?? entry.name}. This first message reloads the prompt cache and sends the whole conversation again (about ${n} tokens), so it uses more of today's credits than usual. /new starts fresh.`, "info");
+        notify?.(
+          `You switched to ${entry.display_name ?? entry.name}. This first message reloads the prompt cache and sends the whole conversation again (about ${n} tokens), so it uses more of today's credits than usual. /new starts fresh.`,
+          "info",
+        );
       } else {
         maybeWarnLongSession();
       }
@@ -162,9 +173,16 @@ export function roughTokens(text: string): number {
 }
 
 /** premium_credits from /me, or undefined when unreadable (never blocks a send). */
-export async function fetchPremiumBalance(opts: { baseUrl: string; getToken: () => string | Promise<string>; fetchImpl?: typeof fetch }): Promise<number | undefined> {
+export async function fetchPremiumBalance(opts: {
+  baseUrl: string;
+  getToken: () => string | Promise<string>;
+  fetchImpl?: typeof fetch;
+}): Promise<number | undefined> {
   try {
-    const res = await (opts.fetchImpl ?? fetch)(`${opts.baseUrl}/me`, { headers: { Authorization: `Bearer ${await opts.getToken()}` }, signal: AbortSignal.timeout(5_000) });
+    const res = await (opts.fetchImpl ?? fetch)(`${opts.baseUrl}/me`, {
+      headers: { Authorization: `Bearer ${await opts.getToken()}` },
+      signal: AbortSignal.timeout(5_000),
+    });
     if (!res.ok) return undefined;
     const me = (await res.json()) as { premium_credits?: unknown };
     return typeof me.premium_credits === "number" ? me.premium_credits : undefined;

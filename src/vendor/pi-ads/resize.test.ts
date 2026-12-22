@@ -34,7 +34,8 @@ function fakeCtx() {
   const widgets = new Map<string, unknown>();
   const ctx = {
     ui: {
-      setWidget: (id: string, content: unknown) => (content === undefined ? widgets.delete(id) : widgets.set(id, content)),
+      setWidget: (id: string, content: unknown) =>
+        content === undefined ? widgets.delete(id) : widgets.set(id, content),
       theme,
     },
   } as unknown as ExtensionContext;
@@ -65,10 +66,14 @@ const visibleWidth = (s: string) => [...s.replace(/\x1b\]8;[^\x07]*\x07/g, "")].
 
 for (const [name, widgetId, show] of [
   ["banner", BANNER_WIDGET_ID, (ctx: ExtensionContext) => createBannerRenderer().render(deps, ctx, config)],
-  ["inline", INLINE_WIDGET_ID, async (ctx: ExtensionContext) => {
-    const inline = createInlineRenderer();
-    for (let i = 0; i < config.adInlineTurnFrequency; i++) await inline.onTurnEnd(deps, ctx, config);
-  }],
+  [
+    "inline",
+    INLINE_WIDGET_ID,
+    async (ctx: ExtensionContext) => {
+      const inline = createInlineRenderer();
+      for (let i = 0; i < config.adInlineTurnFrequency; i++) await inline.onTurnEnd(deps, ctx, config);
+    },
+  ],
 ] as const) {
   describe(`${name} widget follows the width pi renders it at`, () => {
     test("shrinking 160 -> 110 keeps every line within 110 columns with aligned borders", async () => {
@@ -110,9 +115,14 @@ for (const [name, widgetId, show] of [
 
 describe("widget keeps sanitizing and linking ad text at render time", () => {
   test("escape sequences in ad copy never reach the drawn lines; every card line is still one OSC 8 link", async () => {
-    const evil = { ...AD, creative: { ...AD.creative, headline: "Hi\x1b[2J\x1b]0;pwned\x07there", body: "a\x1b]8;;http://evil\x07b" } };
+    const evil = {
+      ...AD,
+      creative: { ...AD.creative, headline: "Hi\x1b[2J\x1b]0;pwned\x07there", body: "a\x1b]8;;http://evil\x07b" },
+    };
     const evilFetch = (async (input: string) =>
-      new URL(input.toString()).pathname === "/ads/next" ? Response.json(evil) : Response.json({ ok: true })) as unknown as typeof fetch;
+      new URL(input.toString()).pathname === "/ads/next"
+        ? Response.json(evil)
+        : Response.json({ ok: true })) as unknown as typeof fetch;
     const { ctx, widgets } = fakeCtx();
     await createBannerRenderer().render({ ...deps, fetchImpl: evilFetch }, ctx, config);
 
@@ -133,7 +143,9 @@ describe("a fetched ad with wide characters stays inside pi's width", () => {
   test("banner with a CJK headline at width 80: no line exceeds 80 cells (pi throws past that)", async () => {
     const cjk = { ...AD, creative: { ...AD.creative, headline: "界".repeat(40), body: "データベース".repeat(15) } };
     const cjkFetch = (async (input: string) =>
-      new URL(input.toString()).pathname === "/ads/next" ? Response.json(cjk) : Response.json({ ok: true })) as unknown as typeof fetch;
+      new URL(input.toString()).pathname === "/ads/next"
+        ? Response.json(cjk)
+        : Response.json({ ok: true })) as unknown as typeof fetch;
     const { ctx, widgets } = fakeCtx();
     await createBannerRenderer().render({ ...deps, fetchImpl: cjkFetch }, ctx, config);
 

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { renderMeter, resetMeterState } from "./meter";
 import { mapErrorCode } from "./errors";
+import { renderMeter, resetMeterState } from "./meter";
 
 function setup() {
   const widgets: string[] = [];
@@ -67,7 +67,11 @@ describe("good news is not drawn in the error color", () => {
       sessionId: "s",
       getToken: () => "github-jwt",
       fetchImpl: (async () =>
-        Response.json({ remaining_usd_today: 1, credit_usd: credit, ...(noticeFromServer ? { notice: noticeFromServer } : {}) })) as unknown as typeof fetch,
+        Response.json({
+          remaining_usd_today: 1,
+          credit_usd: credit,
+          ...(noticeFromServer ? { notice: noticeFromServer } : {}),
+        })) as unknown as typeof fetch,
     };
     return { ctx, deps, widgets, setCredit: (n: number) => (credit = n) };
   }
@@ -94,7 +98,13 @@ describe("good news is not drawn in the error color", () => {
 describe("earn reward mode", () => {
   beforeEach(resetMeterState);
   const NOW = Date.parse("2026-11-02T12:00:00Z");
-  const base = { label: "x", model_id: "m", model_name: "Opus 5.5", expires_at: "2026-11-03T12:00:00Z", remaining_micros: "500000" };
+  const base = {
+    label: "x",
+    model_id: "m",
+    model_name: "Opus 5.5",
+    expires_at: "2026-11-03T12:00:00Z",
+    remaining_micros: "500000",
+  };
 
   function run(earn_reward: unknown, columns = 80) {
     const statuses: (string | undefined)[] = [];
@@ -150,10 +160,14 @@ describe("earn reward mode", () => {
     }
   });
   test("pass with under a minute left rounds up to 1 min", async () => {
-    expect(plain(await run({ ...base, ends_at: new Date(NOW + 10_000).toISOString() }))).toBe("★ REWARD MODE · Opus 5.5 · 1 min left");
+    expect(plain(await run({ ...base, ends_at: new Date(NOW + 10_000).toISOString() }))).toBe(
+      "★ REWARD MODE · Opus 5.5 · 1 min left",
+    );
   });
   test("token balance shows about N tokens", async () => {
-    expect(plain(await run({ ...base, tokens_about: 31_000 }))).toBe("★ REWARD MODE · Opus 5.5 · about 31,000 tokens left");
+    expect(plain(await run({ ...base, tokens_about: 31_000 }))).toBe(
+      "★ REWARD MODE · Opus 5.5 · about 31,000 tokens left",
+    );
   });
   test("unstarted pass says it starts with the next message", async () => {
     expect(plain(await run(base))).toBe("★ REWARD MODE · Opus 5.5 · starts with your next Opus 5.5 message");
@@ -184,7 +198,13 @@ describe("reward_required error", () => {
 describe("credit tiers footer", () => {
   beforeEach(resetMeterState);
   const me = (extra: Record<string, unknown>) => ({
-    remaining_usd_today: 1, credit_usd: 0, remaining_credits_today: 12_400, allowance_credits: 15_000, refill_at: "2026-11-05T00:00:00Z", bonus_credits: 8_000, ...extra,
+    remaining_usd_today: 1,
+    credit_usd: 0,
+    remaining_credits_today: 12_400,
+    allowance_credits: 15_000,
+    refill_at: "2026-11-05T00:00:00Z",
+    bonus_credits: 8_000,
+    ...extra,
   });
   async function run(body: Record<string, unknown>, now = Date.parse("2026-11-04T00:00:00Z")) {
     const statuses: Array<string | undefined> = [];
@@ -196,7 +216,12 @@ describe("credit tiers footer", () => {
         theme: { fg: (_c: string, t: string) => t, bold: (t: string) => t },
       },
     } as unknown as ExtensionContext;
-    const deps = { baseUrl: "https://api.test", sessionId: "s", getToken: () => "t", fetchImpl: (async () => Response.json(body)) as unknown as typeof fetch };
+    const deps = {
+      baseUrl: "https://api.test",
+      sessionId: "s",
+      getToken: () => "t",
+      fetchImpl: (async () => Response.json(body)) as unknown as typeof fetch,
+    };
     await renderMeter(deps, ctx, { now });
     return { statuses, widgets };
   }
@@ -210,19 +235,38 @@ describe("credit tiers footer", () => {
     expect(statuses.at(-1)).toMatch(/^12,400 credits · resets .*   8,000 premium credits$/);
   });
   test("flag on: unspent referral credit is counted with credits, not hidden", async () => {
-    const { statuses } = await run(me({ credit_tiers: true, premium_credits: 0, remaining_credits_today: 0, regular_wallet_credits: 5_000 }));
+    const { statuses } = await run(
+      me({ credit_tiers: true, premium_credits: 0, remaining_credits_today: 0, regular_wallet_credits: 5_000 }),
+    );
     expect(statuses.at(-1)).toMatch(/^5,000 credits · resets .*   0 premium credits$/);
   });
   test("flag on, credits expiring: the footer says how many and when", async () => {
-    const { statuses } = await run(me({ credit_tiers: true, premium_credits: 8_000, premium_expiring_credits: 5_000, premium_expires_at: "2026-11-16T12:00:00Z" }));
+    const { statuses } = await run(
+      me({
+        credit_tiers: true,
+        premium_credits: 8_000,
+        premium_expiring_credits: 5_000,
+        premium_expires_at: "2026-11-16T12:00:00Z",
+      }),
+    );
     expect(statuses.at(-1)).toMatch(/8,000 premium credits \(5,000 expire Nov 16\)$/);
   });
   test("final day: a warning widget names the amount and the time", async () => {
-    const { widgets } = await run(me({ credit_tiers: true, premium_credits: 5_000, premium_expiring_credits: 5_000, premium_expires_at: "2026-11-04T20:00:00Z" }), Date.parse("2026-11-04T12:00:00Z"));
+    const { widgets } = await run(
+      me({
+        credit_tiers: true,
+        premium_credits: 5_000,
+        premium_expiring_credits: 5_000,
+        premium_expires_at: "2026-11-04T20:00:00Z",
+      }),
+      Date.parse("2026-11-04T12:00:00Z"),
+    );
     expect(widgets.at(-1)).toMatch(/^5,000 premium credits expire today at 3:00 PM ET/);
   });
   test("flag on with fallback lane: footer clarifies running on spare capacity alongside premium credits without dollar amounts", async () => {
-    const { statuses, widgets } = await run(me({ credit_tiers: true, lane: "fallback", remaining_credits_today: 0, premium_credits: 0, bonus_credits: 0 }));
+    const { statuses, widgets } = await run(
+      me({ credit_tiers: true, lane: "fallback", remaining_credits_today: 0, premium_credits: 0, bonus_credits: 0 }),
+    );
     expect(statuses.at(-1)).toBe("0 credits · running on spare capacity   0 premium credits");
     expect(widgets.at(-1)).toContain("spare capacity");
     expect(statuses.at(-1)).not.toContain("$");
@@ -243,8 +287,19 @@ describe("transient /me failure", () => {
     } as unknown as ExtensionContext;
     let fail = false;
     const deps = {
-      baseUrl: "https://api.test", sessionId: "s", getToken: () => "t",
-      fetchImpl: (async () => (fail ? new Response("x", { status: 500 }) : Response.json({ remaining_usd_today: 1, credit_usd: 0, remaining_credits_today: 12_400, allowance_credits: 15_000, refill_at: "2026-11-05T00:00:00Z" }))) as unknown as typeof fetch,
+      baseUrl: "https://api.test",
+      sessionId: "s",
+      getToken: () => "t",
+      fetchImpl: (async () =>
+        fail
+          ? new Response("x", { status: 500 })
+          : Response.json({
+              remaining_usd_today: 1,
+              credit_usd: 0,
+              remaining_credits_today: 12_400,
+              allowance_credits: 15_000,
+              refill_at: "2026-11-05T00:00:00Z",
+            })) as unknown as typeof fetch,
     };
     await renderMeter(deps, ctx, { now: Date.parse("2026-11-04T00:00:00Z") });
     expect(calls.some(([k, v]) => k === "status" && v?.includes("12,400"))).toBe(true);
@@ -265,15 +320,29 @@ describe("transient /me failure", () => {
     let fail = false;
     let token = "a";
     const deps = {
-      baseUrl: "https://api.test", sessionId: "s", getToken: () => token,
-      fetchImpl: (async () => (fail ? new Response("x", { status: 500 }) : Response.json({ remaining_usd_today: 1, credit_usd: 0, remaining_credits_today: 12_400, allowance_credits: 15_000, refill_at: "2026-11-05T00:00:00Z" }))) as unknown as typeof fetch,
+      baseUrl: "https://api.test",
+      sessionId: "s",
+      getToken: () => token,
+      fetchImpl: (async () =>
+        fail
+          ? new Response("x", { status: 500 })
+          : Response.json({
+              remaining_usd_today: 1,
+              credit_usd: 0,
+              remaining_credits_today: 12_400,
+              allowance_credits: 15_000,
+              refill_at: "2026-11-05T00:00:00Z",
+            })) as unknown as typeof fetch,
     };
     await renderMeter(deps, ctx, { now: Date.parse("2026-11-04T00:00:00Z") });
     fail = true;
     token = "b";
     calls.length = 0;
     await renderMeter(deps, ctx);
-    expect(calls).toEqual([["status", undefined], ["widget", undefined]]);
+    expect(calls).toEqual([
+      ["status", undefined],
+      ["widget", undefined],
+    ]);
   });
 });
 
@@ -283,7 +352,11 @@ describe("startup /me snapshot (#1912)", () => {
     const statuses: Array<string | undefined> = [];
     const seenMe: unknown[] = [];
     const ctx = {
-      ui: { setStatus: (_k: string, v: string | undefined) => statuses.push(v), setWidget: () => {}, theme: { fg: (_c: string, t: string) => t, bold: (t: string) => t } },
+      ui: {
+        setStatus: (_k: string, v: string | undefined) => statuses.push(v),
+        setWidget: () => {},
+        theme: { fg: (_c: string, t: string) => t, bold: (t: string) => t },
+      },
     } as unknown as ExtensionContext;
     let requests = 0;
     const deps = {
@@ -291,9 +364,18 @@ describe("startup /me snapshot (#1912)", () => {
       sessionId: "s",
       getToken: () => "t",
       onMe: (body: unknown) => seenMe.push(body),
-      fetchImpl: (async () => { requests++; return Response.json({}); }) as unknown as typeof fetch,
+      fetchImpl: (async () => {
+        requests++;
+        return Response.json({});
+      }) as unknown as typeof fetch,
     };
-    const me = { remaining_usd_today: 1, credit_usd: 0, remaining_credits_today: 12_400, allowance_credits: 15_000, refill_at: "2026-11-05T00:00:00Z" } as never;
+    const me = {
+      remaining_usd_today: 1,
+      credit_usd: 0,
+      remaining_credits_today: 12_400,
+      allowance_credits: 15_000,
+      refill_at: "2026-11-05T00:00:00Z",
+    } as never;
     await renderMeter(deps, ctx, { now: Date.parse("2026-11-04T00:00:00Z"), me });
     expect(requests).toBe(0);
     expect(seenMe).toEqual([me]);

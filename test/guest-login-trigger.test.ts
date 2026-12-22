@@ -23,7 +23,12 @@ async function harness(isGuest = true, device: "fail" | "slow" | "ok" = "fail") 
       if (url.pathname === "/auth/github/device") {
         deviceStarts++;
         if (device === "ok") {
-          return Response.json({ session_id: "s1", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 0 });
+          return Response.json({
+            session_id: "s1",
+            user_code: "ABCD-1234",
+            verification_uri: "https://github.com/login/device",
+            interval: 0,
+          });
         }
         if (device === "slow") await Bun.sleep(300);
         return new Response("stop here", { status: 500 });
@@ -82,16 +87,19 @@ const agentEnd = (stopReason: string) => ({
 });
 
 describe("guest sign-in prompt trigger", () => {
-  test.each(["toolUse", "aborted", "stop"])("a turn_end with stopReason %s does not start GitHub login", async (reason) => {
-    const h = await harness();
-    try {
-      await h.fire("turn_end", turnEnd(reason));
-      expect(h.starts()).toBe(0);
-      expect(h.notes).toEqual([]);
-    } finally {
-      h.stop();
-    }
-  });
+  test.each(["toolUse", "aborted", "stop"])(
+    "a turn_end with stopReason %s does not start GitHub login",
+    async (reason) => {
+      const h = await harness();
+      try {
+        await h.fire("turn_end", turnEnd(reason));
+        expect(h.starts()).toBe(0);
+        expect(h.notes).toEqual([]);
+      } finally {
+        h.stop();
+      }
+    },
+  );
 
   test("a finished task (agent_end, last assistant stop) starts login once", async () => {
     const h = await harness();
@@ -105,15 +113,18 @@ describe("guest sign-in prompt trigger", () => {
     }
   });
 
-  test.each(["toolUse", "aborted", "error"])("an agent_end whose last assistant message is %s does not start login", async (reason) => {
-    const h = await harness();
-    try {
-      await h.fire("agent_end", agentEnd(reason));
-      expect(h.starts()).toBe(0);
-    } finally {
-      h.stop();
-    }
-  });
+  test.each(["toolUse", "aborted", "error"])(
+    "an agent_end whose last assistant message is %s does not start login",
+    async (reason) => {
+      const h = await harness();
+      try {
+        await h.fire("agent_end", agentEnd(reason));
+        expect(h.starts()).toBe(0);
+      } finally {
+        h.stop();
+      }
+    },
+  );
 
   test("a multi-turn task (tool use, tool use, final stop) prompts exactly once, only at the end", async () => {
     const h = await harness();
@@ -151,7 +162,10 @@ describe("guest sign-in prompt trigger", () => {
   });
 
   const wall = (code: string, extra: Record<string, unknown> = {}) =>
-    turnEnd("error", `${code === "guest_unavailable" ? 403 : 429}: ${JSON.stringify({ code, message: "x", ...extra })}`);
+    turnEnd(
+      "error",
+      `${code === "guest_unavailable" ? 403 : 429}: ${JSON.stringify({ code, message: "x", ...extra })}`,
+    );
 
   test("guest_unavailable starts login with a line that fits both causes (guest mode off, model not allowed)", async () => {
     const h = await harness();
@@ -248,7 +262,10 @@ describe("guest sign-in prompt trigger", () => {
 
 describe("guest_allowance line depends on whether trial credits remain", () => {
   const allowance = (remaining?: number) =>
-    turnEnd("error", `429: ${JSON.stringify({ code: "guest_allowance", message: "x", ...(remaining !== undefined ? { remaining_credits_today: remaining } : {}) })}`);
+    turnEnd(
+      "error",
+      `429: ${JSON.stringify({ code: "guest_allowance", message: "x", ...(remaining !== undefined ? { remaining_credits_today: remaining } : {}) })}`,
+    );
 
   test("trial credits left (a shared guest budget ran out): 'Guest access is busy', and sign-in still starts", async () => {
     const h = await harness();

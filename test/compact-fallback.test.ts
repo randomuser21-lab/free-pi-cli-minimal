@@ -7,17 +7,21 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAgentSessionFromServices, createAgentSessionServices, SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+  createAgentSessionFromServices,
+  createAgentSessionServices,
+  SessionManager,
+} from "@earendil-works/pi-coding-agent";
 import {
   BRIEF_INSTRUCTIONS,
-  COMPACTION_IMAGE_PLACEHOLDER,
-  MAX_SUMMARY_CHUNKS,
-  TIGHT_RESERVE_TOKENS,
   buildDeterministicCheckpoint,
+  COMPACTION_IMAGE_PLACEHOLDER,
   formatCompactionError,
+  MAX_SUMMARY_CHUNKS,
   splitMessagesIntoChunks,
   stripImagesFromContext,
   stripImagesFromPreparation,
+  TIGHT_RESERVE_TOKENS,
 } from "../src/compact-fallback";
 import { buildRuntimeOptions, type LaunchOptions } from "../src/pi-launch";
 import { PROVIDER_NAME } from "../src/provider";
@@ -36,12 +40,16 @@ function reply(finish: "stop" | "length", text: string, promptTokens = 100): Res
   const base = { id: "r", object: "chat.completion.chunk", created: 1, model: "particle" };
   const body =
     frame({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] }) +
-    frame({ ...base, usage: { prompt_tokens: promptTokens, completion_tokens: 50, total_tokens: promptTokens + 50 }, choices: [{ index: 0, delta: {}, finish_reason: finish }] }) +
+    frame({
+      ...base,
+      usage: { prompt_tokens: promptTokens, completion_tokens: 50, total_tokens: promptTokens + 50 },
+      choices: [{ index: 0, delta: {}, finish_reason: finish }],
+    }) +
     "data: [DONE]\n\n";
   return new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
 
-let cleanup: (() => void)[] = [];
+const cleanup: (() => void)[] = [];
 afterEach(() => {
   for (const c of cleanup.splice(0)) c();
 });
@@ -58,7 +66,8 @@ function makeUiContext(notices: Array<{ message: string; level?: string }>) {
 }
 
 /** Session with a long history; the stub answers each summary request with the scripted responses in order. */
-type ScriptedReply = "stop" | "length" | { finish: "stop" | "length"; text: string } | { status: number; body: unknown };
+type ScriptedReply =
+  "stop" | "length" | { finish: "stop" | "length"; text: string } | { status: number; body: unknown };
 async function setup(script: Array<ScriptedReply>) {
   const requests: Array<{ raw: string; parsed: Record<string, unknown>; headers: Headers }> = [];
   const server = Bun.serve({
@@ -75,10 +84,20 @@ async function setup(script: Array<ScriptedReply>) {
     },
   });
   cleanup.push(() => void server.stop(true));
-  const opts: LaunchOptions = { baseUrl: server.url.toString().replace(/\/$/, ""), jwt: "test-jwt", agentDir: tmp("fp-cf-agentdir-"), models: [{ id: "particle", name: "Particle" }] };
+  const opts: LaunchOptions = {
+    baseUrl: server.url.toString().replace(/\/$/, ""),
+    jwt: "test-jwt",
+    agentDir: tmp("fp-cf-agentdir-"),
+    models: [{ id: "particle", name: "Particle" }],
+  };
   const cwd = tmp("fp-cf-cwd-");
   const { settingsManager, resourceLoaderOptions, tools } = buildRuntimeOptions(opts, "sess-1");
-  const services = await createAgentSessionServices({ cwd, agentDir: opts.agentDir, settingsManager, resourceLoaderOptions });
+  const services = await createAgentSessionServices({
+    cwd,
+    agentDir: opts.agentDir,
+    settingsManager,
+    resourceLoaderOptions,
+  });
   const sessionManager = SessionManager.inMemory(cwd);
   const model = services.modelRuntime.getModel(PROVIDER_NAME, "particle")!;
   const { session } = await createAgentSessionFromServices({ services, sessionManager, tools: [...tools], model });
@@ -87,12 +106,30 @@ async function setup(script: Array<ScriptedReply>) {
     uiContext: makeUiContext(notices),
   });
   cleanup.push(() => session.dispose());
-  const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const usage = {
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 2,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  };
   const big = "word ".repeat(1_600); // ~2k tokens per message; 40 turns are well past pi's keep-recent window
   for (let i = 0; i < 40; i++) {
-    sessionManager.appendMessage({ role: "user", content: [{ type: "text", text: `request ${i} ${big}` }], timestamp: Date.now() });
     sessionManager.appendMessage({
-      role: "assistant", content: [{ type: "text", text: `answer ${i} ${big}` }], api: model.api, provider: model.provider, model: model.id, usage, stopReason: "stop", timestamp: Date.now(),
+      role: "user",
+      content: [{ type: "text", text: `request ${i} ${big}` }],
+      timestamp: Date.now(),
+    });
+    sessionManager.appendMessage({
+      role: "assistant",
+      content: [{ type: "text", text: `answer ${i} ${big}` }],
+      api: model.api,
+      provider: model.provider,
+      model: model.id,
+      usage,
+      stopReason: "stop",
+      timestamp: Date.now(),
     } as never);
   }
   const compactionEntries = () => sessionManager.getEntries().filter((e) => e.type === "compaction");
@@ -112,7 +149,9 @@ describe("automatic compaction whose summary hits the output token cap", () => {
     expect(t.requests.length).toBe(2); // the capped attempt plus exactly one retry
     const retry = t.requests[1]!;
     expect(retry.raw).toContain(BRIEF_INSTRUCTIONS);
-    expect((retry.parsed.max_tokens as number | undefined) ?? 0).toBeLessThanOrEqual(Math.floor(0.8 * TIGHT_RESERVE_TOKENS));
+    expect((retry.parsed.max_tokens as number | undefined) ?? 0).toBeLessThanOrEqual(
+      Math.floor(0.8 * TIGHT_RESERVE_TOKENS),
+    );
     expect(retry.parsed.reasoning).toBeUndefined();
     // pi's request path: the login credential and session headers are still attached.
     expect(retry.headers.get("authorization")).toBe("Bearer test-jwt");
@@ -126,7 +165,11 @@ describe("automatic compaction whose summary hits the output token cap", () => {
     await t.waitFor(() => t.compactionEntries().length > 0);
 
     expect(t.compactionEntries()).toHaveLength(1);
-    expect(t.notices.some((n) => n.message === "Session compacted with a shorter summary. Send your last message again to continue.")).toBe(true);
+    expect(
+      t.notices.some(
+        (n) => n.message === "Session compacted with a shorter summary. Send your last message again to continue.",
+      ),
+    ).toBe(true);
   });
 
   test("when the retry is capped too: recovers with usable partial summary instead of leaving the session stuck", async () => {
@@ -192,7 +235,10 @@ describe("automatic compaction whose summary hits the output token cap", () => {
         requests.push({ isSummary });
         call++;
         if (call === 1) {
-          return Response.json({ error: { message: "prompt is too long: 430000 tokens > 420000 maximum" } }, { status: 400 });
+          return Response.json(
+            { error: { message: "prompt is too long: 430000 tokens > 420000 maximum" } },
+            { status: 400 },
+          );
         }
         if (isSummary) {
           // First summary hits length; retry with brevity instruction succeeds.
@@ -204,10 +250,20 @@ describe("automatic compaction whose summary hits the output token cap", () => {
     });
     cleanup.push(() => void server.stop(true));
 
-    const opts: LaunchOptions = { baseUrl: server.url.toString().replace(/\/$/, ""), jwt: "test-jwt", agentDir: tmp("fp-cf-ov-agentdir-"), models: [{ id: "particle", name: "Particle" }] };
+    const opts: LaunchOptions = {
+      baseUrl: server.url.toString().replace(/\/$/, ""),
+      jwt: "test-jwt",
+      agentDir: tmp("fp-cf-ov-agentdir-"),
+      models: [{ id: "particle", name: "Particle" }],
+    };
     const cwd = tmp("fp-cf-ov-cwd-");
     const { settingsManager, resourceLoaderOptions, tools } = buildRuntimeOptions(opts, "sess-ov");
-    const services = await createAgentSessionServices({ cwd, agentDir: opts.agentDir, settingsManager, resourceLoaderOptions });
+    const services = await createAgentSessionServices({
+      cwd,
+      agentDir: opts.agentDir,
+      settingsManager,
+      resourceLoaderOptions,
+    });
     const sessionManager = SessionManager.inMemory(cwd);
     const model = services.modelRuntime.getModel(PROVIDER_NAME, "particle")!;
     const { session } = await createAgentSessionFromServices({ services, sessionManager, tools: [...tools], model });
@@ -215,12 +271,30 @@ describe("automatic compaction whose summary hits the output token cap", () => {
     await session.bindExtensions({ uiContext: makeUiContext(notices) });
     cleanup.push(() => session.dispose());
 
-    const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    const usage = {
+      input: 1,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
     const big = "word ".repeat(1_600);
     for (let i = 0; i < 40; i++) {
-      sessionManager.appendMessage({ role: "user", content: [{ type: "text", text: `request ${i} ${big}` }], timestamp: Date.now() });
       sessionManager.appendMessage({
-        role: "assistant", content: [{ type: "text", text: `answer ${i} ${big}` }], api: model.api, provider: model.provider, model: model.id, usage, stopReason: "stop", timestamp: Date.now(),
+        role: "user",
+        content: [{ type: "text", text: `request ${i} ${big}` }],
+        timestamp: Date.now(),
+      });
+      sessionManager.appendMessage({
+        role: "assistant",
+        content: [{ type: "text", text: `answer ${i} ${big}` }],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage,
+        stopReason: "stop",
+        timestamp: Date.now(),
       } as never);
     }
 
@@ -301,21 +375,49 @@ describe("compaction on a limit-blocked model falls back to a free model", () =>
     };
     const cwd = tmp("fp-cf-limit-cwd-");
     const { settingsManager, resourceLoaderOptions, tools } = buildRuntimeOptions(opts, "sess-limit");
-    const services = await createAgentSessionServices({ cwd, agentDir: opts.agentDir, settingsManager, resourceLoaderOptions });
+    const services = await createAgentSessionServices({
+      cwd,
+      agentDir: opts.agentDir,
+      settingsManager,
+      resourceLoaderOptions,
+    });
     const sessionManager = SessionManager.inMemory(cwd);
     const ultrafast = services.modelRuntime.getModel(PROVIDER_NAME, "deepseek-v4.1-flash-1017-ultrafast")!;
-    const { session } = await createAgentSessionFromServices({ services, sessionManager, tools: [...tools], model: ultrafast });
+    const { session } = await createAgentSessionFromServices({
+      services,
+      sessionManager,
+      tools: [...tools],
+      model: ultrafast,
+    });
     const notices: Array<{ message: string; level?: string }> = [];
     await session.bindExtensions({
       uiContext: { notify: (message: string, level?: string) => notices.push({ message, level }) } as never,
     });
     cleanup.push(() => session.dispose());
-    const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    const usage = {
+      input: 1,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
     const big = "word ".repeat(1_600);
     for (let i = 0; i < 40; i++) {
-      sessionManager.appendMessage({ role: "user", content: [{ type: "text", text: `req ${i} ${big}` }], timestamp: Date.now() });
       sessionManager.appendMessage({
-        role: "assistant", content: [{ type: "text", text: `ans ${i} ${big}` }], api: ultrafast.api, provider: ultrafast.provider, model: ultrafast.id, usage, stopReason: "stop", timestamp: Date.now(),
+        role: "user",
+        content: [{ type: "text", text: `req ${i} ${big}` }],
+        timestamp: Date.now(),
+      });
+      sessionManager.appendMessage({
+        role: "assistant",
+        content: [{ type: "text", text: `ans ${i} ${big}` }],
+        api: ultrafast.api,
+        provider: ultrafast.provider,
+        model: ultrafast.id,
+        usage,
+        stopReason: "stop",
+        timestamp: Date.now(),
       } as never);
     }
 
@@ -346,7 +448,8 @@ describe("compaction on a limit-blocked model falls back to a free model", () =>
           return Response.json(
             {
               code: "model_requires_credits",
-              message: "This model needs premium credits. Get premium credits with /buy-credits, or switch to Particle-1 with /model.",
+              message:
+                "This model needs premium credits. Get premium credits with /buy-credits, or switch to Particle-1 with /model.",
             },
             { status: 403 },
           );
@@ -366,21 +469,49 @@ describe("compaction on a limit-blocked model falls back to a free model", () =>
     };
     const cwd = tmp("fp-cf-auto-cwd-");
     const { settingsManager, resourceLoaderOptions, tools } = buildRuntimeOptions(opts, "sess-auto-403");
-    const services = await createAgentSessionServices({ cwd, agentDir: opts.agentDir, settingsManager, resourceLoaderOptions });
+    const services = await createAgentSessionServices({
+      cwd,
+      agentDir: opts.agentDir,
+      settingsManager,
+      resourceLoaderOptions,
+    });
     const sessionManager = SessionManager.inMemory(cwd);
     const pro = services.modelRuntime.getModel(PROVIDER_NAME, "deepseek-v4-pro")!;
-    const { session } = await createAgentSessionFromServices({ services, sessionManager, tools: [...tools], model: pro });
+    const { session } = await createAgentSessionFromServices({
+      services,
+      sessionManager,
+      tools: [...tools],
+      model: pro,
+    });
     const notices: Array<{ message: string; level?: string }> = [];
     await session.bindExtensions({
       uiContext: { notify: (message: string, level?: string) => notices.push({ message, level }) } as never,
     });
     cleanup.push(() => session.dispose());
-    const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    const usage = {
+      input: 1,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
     const big = "word ".repeat(1_600);
     for (let i = 0; i < 40; i++) {
-      sessionManager.appendMessage({ role: "user", content: [{ type: "text", text: `req ${i} ${big}` }], timestamp: Date.now() });
       sessionManager.appendMessage({
-        role: "assistant", content: [{ type: "text", text: `ans ${i} ${big}` }], api: pro.api, provider: pro.provider, model: pro.id, usage, stopReason: "stop", timestamp: Date.now(),
+        role: "user",
+        content: [{ type: "text", text: `req ${i} ${big}` }],
+        timestamp: Date.now(),
+      });
+      sessionManager.appendMessage({
+        role: "assistant",
+        content: [{ type: "text", text: `ans ${i} ${big}` }],
+        api: pro.api,
+        provider: pro.provider,
+        model: pro.id,
+        usage,
+        stopReason: "stop",
+        timestamp: Date.now(),
       } as never);
     }
 
@@ -400,8 +531,7 @@ describe("compaction on a limit-blocked model falls back to a free model", () =>
   }, 20_000);
 });
 
-const SAMPLE_PNG_B64 =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const SAMPLE_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
 describe("compaction with image-bearing history and 403 image_input_not_allowed (#2852)", () => {
   test("proactively strips inline images and data URIs before summarization so a 403 image gate lets compaction succeed on the first try", async () => {
@@ -437,7 +567,12 @@ describe("compaction with image-bearing history and 403 image_input_not_allowed 
     };
     const cwd = tmp("fp-cf-img-cwd-");
     const { settingsManager, resourceLoaderOptions, tools } = buildRuntimeOptions(opts, "sess-img");
-    const services = await createAgentSessionServices({ cwd, agentDir: opts.agentDir, settingsManager, resourceLoaderOptions });
+    const services = await createAgentSessionServices({
+      cwd,
+      agentDir: opts.agentDir,
+      settingsManager,
+      resourceLoaderOptions,
+    });
     const sessionManager = SessionManager.inMemory(cwd);
     const model = services.modelRuntime.getModel(PROVIDER_NAME, "particle")!;
     const { session } = await createAgentSessionFromServices({ services, sessionManager, tools: [...tools], model });
@@ -447,7 +582,14 @@ describe("compaction with image-bearing history and 403 image_input_not_allowed 
     await session.bindExtensions({ uiContext: makeUiContext(notices) });
     cleanup.push(() => session.dispose());
 
-    const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    const usage = {
+      input: 1,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
     const big = "word ".repeat(1_600);
     for (let i = 0; i < 40; i++) {
       sessionManager.appendMessage({
@@ -467,7 +609,12 @@ describe("compaction with image-bearing history and 403 image_input_not_allowed 
         sessionManager.appendMessage({
           role: "assistant",
           content: [{ type: "toolCall", id: "tc-1", name: "read", arguments: { path: "shot.png" } }],
-          api: model.api, provider: model.provider, model: model.id, usage, stopReason: "toolUse", timestamp: Date.now(),
+          api: model.api,
+          provider: model.provider,
+          model: model.id,
+          usage,
+          stopReason: "toolUse",
+          timestamp: Date.now(),
         } as never);
         sessionManager.appendMessage({
           role: "toolResult",
@@ -479,7 +626,14 @@ describe("compaction with image-bearing history and 403 image_input_not_allowed 
         } as never);
       }
       sessionManager.appendMessage({
-        role: "assistant", content: [{ type: "text", text: `ans ${i} ${big}` }], api: model.api, provider: model.provider, model: model.id, usage, stopReason: "stop", timestamp: Date.now(),
+        role: "assistant",
+        content: [{ type: "text", text: `ans ${i} ${big}` }],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage,
+        stopReason: "stop",
+        timestamp: Date.now(),
       } as never);
     }
 
@@ -493,7 +647,9 @@ describe("compaction with image-bearing history and 403 image_input_not_allowed 
     expect(requests[0]!.raw).not.toContain("data:image/");
     expect(events.some((e) => e.type === "compaction_end" && e.errorMessage !== undefined)).toBe(false);
     // Original session entries retain their image content unmutated.
-    const firstMsg = sessionManager.getEntries().find((e) => e.type === "message") as { message: { content: Array<{ type: string }> } };
+    const firstMsg = sessionManager.getEntries().find((e) => e.type === "message") as {
+      message: { content: Array<{ type: string }> };
+    };
     expect(firstMsg.message.content.some((b) => b.type === "image")).toBe(true);
   });
 
@@ -530,14 +686,26 @@ describe("compaction with image-bearing history and 403 image_input_not_allowed 
     };
     const cwd = tmp("fp-cf-retry-img-cwd-");
     const { settingsManager, resourceLoaderOptions, tools } = buildRuntimeOptions(opts, "sess-retry-img");
-    const services = await createAgentSessionServices({ cwd, agentDir: opts.agentDir, settingsManager, resourceLoaderOptions });
+    const services = await createAgentSessionServices({
+      cwd,
+      agentDir: opts.agentDir,
+      settingsManager,
+      resourceLoaderOptions,
+    });
     const sessionManager = SessionManager.inMemory(cwd);
     const model = services.modelRuntime.getModel(PROVIDER_NAME, "particle")!;
     const { session } = await createAgentSessionFromServices({ services, sessionManager, tools: [...tools], model });
     await session.bindExtensions({ uiContext: makeUiContext([]) });
     cleanup.push(() => session.dispose());
 
-    const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    const usage = {
+      input: 1,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
     const big = "word ".repeat(1_600);
     for (let i = 0; i < 40; i++) {
       sessionManager.appendMessage({
@@ -546,7 +714,14 @@ describe("compaction with image-bearing history and 403 image_input_not_allowed 
         timestamp: Date.now(),
       } as never);
       sessionManager.appendMessage({
-        role: "assistant", content: [{ type: "text", text: `ans ${i} ${big}` }], api: model.api, provider: model.provider, model: model.id, usage, stopReason: "stop", timestamp: Date.now(),
+        role: "assistant",
+        content: [{ type: "text", text: `ans ${i} ${big}` }],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        usage,
+        stopReason: "stop",
+        timestamp: Date.now(),
       } as never);
     }
 
@@ -587,7 +762,9 @@ describe("compaction with image-bearing history and 403 image_input_not_allowed 
     await (t.session as any)._runAutoCompaction("threshold", false);
 
     const endEvent = events.find((e) => e.type === "compaction_end");
-    expect(endEvent?.errorMessage).toBe("Auto-compaction failed: Image input is not available for this account right now.");
+    expect(endEvent?.errorMessage).toBe(
+      "Auto-compaction failed: Image input is not available for this account right now.",
+    );
     expect(endEvent?.errorMessage).not.toContain("{");
     expect(endEvent?.errorMessage).not.toContain("free_pi_error");
   });
@@ -633,9 +810,7 @@ describe("compaction with image-bearing history and 403 image_input_not_allowed 
       { type: "text", text: COMPACTION_IMAGE_PLACEHOLDER },
     ]);
     expect(strippedPrep.messagesToSummarize[1].content[0].arguments).toEqual({ type: "file", path: "src" });
-    expect(strippedPrep.turnPrefixMessages[0].content).toEqual([
-      { type: "text", text: COMPACTION_IMAGE_PLACEHOLDER },
-    ]);
+    expect(strippedPrep.turnPrefixMessages[0].content).toEqual([{ type: "text", text: COMPACTION_IMAGE_PLACEHOLDER }]);
     expect((origPrep as any).messagesToSummarize[0].content[1].type).toBe("image");
 
     const ctx = stripImagesFromContext({
@@ -665,11 +840,9 @@ describe("compaction with image-bearing history and 403 image_input_not_allowed 
         'Context overflow recovery failed: Turn prefix summarization failed: 500: {"detail":"Upstream error"}',
       ),
     ).toBe("Context overflow recovery failed: Upstream error");
-    expect(
-      formatCompactionError("Auto-compaction failed: Summarization failed: 502: {not-valid-json}"),
-    ).toBe("Auto-compaction failed: Freepi is having trouble right now (HTTP 502). Try again in a minute.");
-    expect(
-      formatCompactionError("Summarization failed: unexpected value in {foo}"),
-    ).toBe("unexpected value in {foo}");
+    expect(formatCompactionError("Auto-compaction failed: Summarization failed: 502: {not-valid-json}")).toBe(
+      "Auto-compaction failed: Freepi is having trouble right now (HTTP 502). Try again in a minute.",
+    );
+    expect(formatCompactionError("Summarization failed: unexpected value in {foo}")).toBe("unexpected value in {foo}");
   });
 });

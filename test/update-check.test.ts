@@ -33,18 +33,45 @@ describe("checkClientVersion", () => {
 
 describe("checkClientVersion failures", () => {
   test("network error, non-200 and malformed body are flagged failed, never thrown", async () => {
-    const boom = (async () => { throw new Error("down"); }) as unknown as typeof fetch;
+    const boom = (async () => {
+      throw new Error("down");
+    }) as unknown as typeof fetch;
     expect(await checkClientVersion("https://api.test", "0.1.0", boom)).toEqual({ action: "ok", failed: true });
-    expect(await checkClientVersion("https://api.test", "0.1.0", fakeFetch(() => new Response("x", { status: 503 })))).toEqual({ action: "ok", failed: true });
-    expect(await checkClientVersion("https://api.test", "0.1.0", fakeFetch(() => Response.json({ nope: 1 })))).toEqual({ action: "ok", failed: true });
+    expect(
+      await checkClientVersion(
+        "https://api.test",
+        "0.1.0",
+        fakeFetch(() => new Response("x", { status: 503 })),
+      ),
+    ).toEqual({ action: "ok", failed: true });
+    expect(
+      await checkClientVersion(
+        "https://api.test",
+        "0.1.0",
+        fakeFetch(() => Response.json({ nope: 1 })),
+      ),
+    ).toEqual({ action: "ok", failed: true });
     // JSON.parse turns 1e999 into Infinity; the old zod schema rejected it.
-    const infiniteExperiment = new Response('{"min":"0.1.0","latest":"0.3.0","experiments":{"x":{"variant":"treatment","recent_hours":1e999}}}');
-    expect(await checkClientVersion("https://api.test", "0.1.0", fakeFetch(() => infiniteExperiment))).toEqual({ action: "ok", failed: true });
+    const infiniteExperiment = new Response(
+      '{"min":"0.1.0","latest":"0.3.0","experiments":{"x":{"variant":"treatment","recent_hours":1e999}}}',
+    );
+    expect(
+      await checkClientVersion(
+        "https://api.test",
+        "0.1.0",
+        fakeFetch(() => infiniteExperiment),
+      ),
+    ).toEqual({ action: "ok", failed: true });
   });
 
   test("a hung server times out (short injected timeout)", async () => {
     const hang = ((_u: unknown, init: RequestInit) =>
-      new Promise((_r, rej) => init.signal!.addEventListener("abort", () => rej(new Error("aborted"))))) as unknown as typeof fetch;
-    expect(await checkClientVersion("https://api.test", "0.1.0", hang, null, 20)).toEqual({ action: "ok", failed: true });
+      new Promise((_r, rej) =>
+        init.signal!.addEventListener("abort", () => rej(new Error("aborted"))),
+      )) as unknown as typeof fetch;
+    expect(await checkClientVersion("https://api.test", "0.1.0", hang, null, 20)).toEqual({
+      action: "ok",
+      failed: true,
+    });
   });
 });

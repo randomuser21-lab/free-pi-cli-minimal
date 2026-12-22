@@ -8,11 +8,9 @@ export const GUEST_NEAR_WALL_LINE = `A few guest requests left. ${LOGIN_VALUE_LI
 /** The device-code prompt's treatment line: that flow is GitHub only. */
 export const DEVICE_VALUE_LINE = LOGIN_VALUE_LINE.replace("on freepi.ai", "with GitHub");
 
-export const SIGNED_IN_CONTINUE_LINE =
-  "Signed in. Your conversation continues — full daily allowance is unlocked.";
+export const SIGNED_IN_CONTINUE_LINE = "Signed in. Your conversation continues — full daily allowance is unlocked.";
 
-export const HEADLESS_FALLBACK_LINE =
-  "No browser or clipboard here — open the URL and enter the code above.";
+export const HEADLESS_FALLBACK_LINE = "No browser or clipboard here — open the URL and enter the code above.";
 
 export const GUEST_HANDOFF_TREATMENT_LINE = LOGIN_VALUE_LINE;
 

@@ -17,8 +17,7 @@ export const LOOP_GUARD_ENV_DISABLE = "FREEPI_NO_LOOP_GUARD";
 export const LOOP_BYPASS_OPTION = "Continue without pausing this session";
 export const LOOP_STOP_OPTION = "Stop";
 
-export const loopContinueOption = (n: number): string =>
-  `Continue (allow ${n} more ${n === 1 ? "turn" : "turns"})`;
+export const loopContinueOption = (n: number): string => `Continue (allow ${n} more ${n === 1 ? "turn" : "turns"})`;
 
 export const compactContinueOption = (n: number): string =>
   `Continue (allow ${n} more ${n === 1 ? "compaction" : "compactions"})`;
@@ -85,7 +84,11 @@ export function resolveLoopLimits(opts: Pick<LoopGuardOptions, "maxTurns" | "max
   }
   return {
     maxTurns: parseThreshold(opts.maxTurns, env[LOOP_GUARD_ENV_TURNS], DEFAULT_MAX_AUTONOMOUS_TURNS),
-    maxCompactions: parseThreshold(opts.maxCompactions, env[LOOP_GUARD_ENV_COMPACTIONS], DEFAULT_MAX_AUTONOMOUS_COMPACTIONS),
+    maxCompactions: parseThreshold(
+      opts.maxCompactions,
+      env[LOOP_GUARD_ENV_COMPACTIONS],
+      DEFAULT_MAX_AUTONOMOUS_COMPACTIONS,
+    ),
   };
 }
 
@@ -132,7 +135,9 @@ export function createLoopGuardExtension(opts: LoopGuardOptions = {}): InlineExt
       prompting = true;
       try {
         const cont = kind === "turns" ? loopContinueOption(maxTurns!) : compactContinueOption(maxCompactions!);
-        const choice = await ctx.ui.select(promptTitle(kind, count), [cont, LOOP_BYPASS_OPTION, LOOP_STOP_OPTION]).catch(() => undefined);
+        const choice = await ctx.ui
+          .select(promptTitle(kind, count), [cont, LOOP_BYPASS_OPTION, LOOP_STOP_OPTION])
+          .catch(() => undefined);
         if (choice === cont) action = "continue";
         else if (choice === LOOP_BYPASS_OPTION) action = "bypass";
         else action = "stop";
@@ -188,7 +193,11 @@ export function createLoopGuardExtension(opts: LoopGuardOptions = {}): InlineExt
 
       pi.on("tool_call", () => {
         if (trippedThisRun) {
-          return { block: true, terminate: true, reason: "Paused by the loop circuit-breaker. Wait for human input to continue." };
+          return {
+            block: true,
+            terminate: true,
+            reason: "Paused by the loop circuit-breaker. Wait for human input to continue.",
+          };
         }
       });
 
@@ -197,7 +206,8 @@ export function createLoopGuardExtension(opts: LoopGuardOptions = {}): InlineExt
         if (!msg || msg.stopReason === "aborted") return;
         turnsSinceHuman += 1;
         if (bypassed || trippedThisRun || nextTurnPauseAt === null || turnsSinceHuman < nextTurnPauseAt) return;
-        const willContinue = (Array.isArray(event.toolResults) && event.toolResults.length > 0) || Boolean(ctx.hasPendingMessages?.());
+        const willContinue =
+          (Array.isArray(event.toolResults) && event.toolResults.length > 0) || Boolean(ctx.hasPendingMessages?.());
         if (!willContinue) return;
         const action = await handleTrip("turns", turnsSinceHuman, ctx);
         if (action === "continue") {
@@ -242,7 +252,13 @@ export function createLoopGuardExtension(opts: LoopGuardOptions = {}): InlineExt
           return;
         }
         compactionsSinceHuman += 1;
-        if (bypassed || trippedThisRun || nextCompactionPauseAt === null || compactionsSinceHuman < nextCompactionPauseAt) return;
+        if (
+          bypassed ||
+          trippedThisRun ||
+          nextCompactionPauseAt === null ||
+          compactionsSinceHuman < nextCompactionPauseAt
+        )
+          return;
         const action = await handleTrip("compactions", compactionsSinceHuman, ctx);
         if (action === "continue") {
           nextCompactionPauseAt = compactionsSinceHuman + maxCompactions!;
@@ -254,7 +270,13 @@ export function createLoopGuardExtension(opts: LoopGuardOptions = {}): InlineExt
       pi.on("session_compact_failed", async (event, ctx) => {
         if (event.aborted || event.reason === "manual") return;
         compactionsSinceHuman += 1;
-        if (bypassed || trippedThisRun || nextCompactionPauseAt === null || compactionsSinceHuman < nextCompactionPauseAt) return;
+        if (
+          bypassed ||
+          trippedThisRun ||
+          nextCompactionPauseAt === null ||
+          compactionsSinceHuman < nextCompactionPauseAt
+        )
+          return;
         const action = await handleTrip("compactions", compactionsSinceHuman, ctx);
         if (action === "continue") {
           nextCompactionPauseAt = compactionsSinceHuman + maxCompactions!;

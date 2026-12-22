@@ -55,7 +55,12 @@ export function parseCliArgs(argv: readonly string[]): CliCommand {
         if (argv[i] && !String(argv[i]).startsWith("--")) i += 1;
         continue;
       }
-      if (arg.startsWith("--session=") || arg.startsWith("--ref=") || arg.startsWith("--src=") || arg.startsWith("--model=")) {
+      if (
+        arg.startsWith("--session=") ||
+        arg.startsWith("--ref=") ||
+        arg.startsWith("--src=") ||
+        arg.startsWith("--model=")
+      ) {
         i += 1;
         continue;
       }

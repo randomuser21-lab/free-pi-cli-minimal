@@ -15,10 +15,10 @@
 // gate pins its hook surface; this is a separate, closed-listed extension.
 import { withoutModelPersistence } from "./default-model";
 import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
-import { formatLimitNotice } from "@freepi/shared/credits";
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
-import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
+import { formatLimitNotice } from "@freepi/shared/credits";
 import { createFreeFallbackPromptComponent, type FreeFallbackChoice } from "./free-fallback-prompt";
+import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
 
 export interface FreeModelCandidate {
   provider: string;
@@ -66,7 +66,9 @@ export interface CreateErrorNoticeOptions {
    */
   noServingRecovery?: boolean;
   /** Fire-and-forget experiment pings (offer_shown / offer_accepted / retry_succeeded). */
-  reportNoServing?: (event: "offer_shown" | "offer_accepted" | "offer_declined" | "retry_succeeded" | "paid_model_auto_switch") => void;
+  reportNoServing?: (
+    event: "offer_shown" | "offer_accepted" | "offer_declined" | "retry_succeeded" | "paid_model_auto_switch",
+  ) => void;
   /** Open the /model picker. Treatment `m` path. */
   openModelPicker?: (ctx: ExtensionContext) => void | Promise<void>;
 }
@@ -114,10 +116,12 @@ export function createActiveLimitTracker(): ActiveLimitTracker {
 export const UPSTREAM_ERROR_FRAME_MESSAGE = "upstream returned an error frame";
 
 /** Shown when a free account picks a model that needs premium credits. */
-export const PREMIUM_MODEL_NOTICE = "This model needs premium credits. Get some with /buy-credits, or switch to another model with /model. Check your balance at freepi.ai/dashboard.";
+export const PREMIUM_MODEL_NOTICE =
+  "This model needs premium credits. Get some with /buy-credits, or switch to another model with /model. Check your balance at freepi.ai/dashboard.";
 
 /** Shown for upstream_error (the model's provider failed); the server's own text is a bare status. */
-export const PROVIDER_FAILING_NOTICE = "This model's provider is failing right now. Try again in a moment, or switch models with /model.";
+export const PROVIDER_FAILING_NOTICE =
+  "This model's provider is failing right now. Try again in a moment, or switch models with /model.";
 
 /** Shown for a 401 envelope: the stored token is no longer valid. */
 export const SIGNIN_EXPIRED_NOTICE = "Your Freepi sign-in has expired. Run /login, or restart free-pi-cli.";
@@ -133,7 +137,8 @@ export const FREE_OFFER_ACCEPT = "Switch and resend";
 export const FREE_OFFER_DECLINE = "Stay on this model";
 export const PAID_OFFER_ACCEPT = "Use paid credits";
 export const PAID_OFFER_DECLINE = "Not now";
-export const paidOfferTitle = (name: string, credits: number) => `The free models are busy. Use your paid credits on ${name} to continue? (${credits.toLocaleString("en-US")} credits left)`;
+export const paidOfferTitle = (name: string, credits: number) =>
+  `The free models are busy. Use your paid credits on ${name} to continue? (${credits.toLocaleString("en-US")} credits left)`;
 export const paidOfferSwitched = (name: string) => `Switched to ${name} (paid credits). Sending your prompt again.`;
 export const FREE_OFFER_SWITCHED = "Switched to the free model. Sending your prompt again.";
 export const freeOfferSwitched = (name: string) => `Switched to ${name} (free). Sending your prompt again.`;
@@ -174,7 +179,9 @@ function asNoServingReason(value: unknown): NoServingReason | undefined {
 }
 
 /** Structured no_serving_step recovery from the server envelope. */
-export function parseNoServingRecovery(env: ParsedEnvelope): { reason: NoServingReason; suggestedModel?: string } | undefined {
+export function parseNoServingRecovery(
+  env: ParsedEnvelope,
+): { reason: NoServingReason; suggestedModel?: string } | undefined {
   if (!env.reason) return undefined;
   const suggested = env.suggested_model?.trim();
   return { reason: env.reason, suggestedModel: suggested || undefined };
@@ -290,17 +297,46 @@ export function formatLimitEnvelope(env: ParsedEnvelope, opts?: { timeZone?: str
 
 /** Expected walls (wait, buy, sign in): information with a next step, not a warning or error. */
 const LIMIT_CODES = new Set([
-  "guest_allowance", "daily_cap", "queue_wait", "rolling_cap", "hourly_ceiling", "concurrent",
-  "concurrent_session", "model_requires_credits", "global_cap", "upgrade_required", "guest_unavailable",
-  "account_review", "ads_required", "region_unavailable", "premium_allowance", "model_at_capacity",
-  "context_too_long_for_fallback", "context_too_long", "reward_required", "cap_hit",
-  "insufficient_credits", "credits_required", "premium_only", "premium_required", "insufficient_premium_credits",
+  "guest_allowance",
+  "daily_cap",
+  "queue_wait",
+  "rolling_cap",
+  "hourly_ceiling",
+  "concurrent",
+  "concurrent_session",
+  "model_requires_credits",
+  "global_cap",
+  "upgrade_required",
+  "guest_unavailable",
+  "account_review",
+  "ads_required",
+  "region_unavailable",
+  "premium_allowance",
+  "model_at_capacity",
+  "context_too_long_for_fallback",
+  "context_too_long",
+  "reward_required",
+  "cap_hit",
+  "insufficient_credits",
+  "credits_required",
+  "premium_only",
+  "premium_required",
+  "insufficient_premium_credits",
 ]);
 
 /** Codes whose text is owned by the spend_rules table (edited without a CLI release): show the server's message as is. */
 const SERVER_MESSAGE_CODES = new Set([
-  "concurrent", "reward_required", "premium_allowance", "model_at_capacity", "context_too_long_for_fallback", "context_too_long",
-  "insufficient_credits", "credits_required", "premium_only", "premium_required", "insufficient_premium_credits",
+  "concurrent",
+  "reward_required",
+  "premium_allowance",
+  "model_at_capacity",
+  "context_too_long_for_fallback",
+  "context_too_long",
+  "insufficient_credits",
+  "credits_required",
+  "premium_only",
+  "premium_required",
+  "insufficient_premium_credits",
 ]);
 
 /**
@@ -316,15 +352,14 @@ export const NON_RETRYABLE_LIMIT_CODES = new Set([
   "cap_hit",
   "concurrent_session",
 ]);
-export const NON_RETRYABLE_UNAVAILABLE_CODES = new Set([
-  "image_screen_unavailable",
-  "attribution_unavailable",
-]);
+export const NON_RETRYABLE_UNAVAILABLE_CODES = new Set(["image_screen_unavailable", "attribution_unavailable"]);
 
 /** Fixed non-retryable line for a NON_RETRYABLE_LIMIT_CODES wall whose server wording itself ever looks transient to pi's matcher. */
 export const HOURLY_LIMIT_FALLBACK = "This account hit its hourly limit; try again after it resets.";
-export const CAP_LIMIT_FALLBACK = "This account reached its usage limit; try again after it resets or use /buy-credits.";
-export const CONCURRENT_SESSION_FALLBACK = "Another Freepi session is already active; close it with /close-other-session or wait for it to finish.";
+export const CAP_LIMIT_FALLBACK =
+  "This account reached its usage limit; try again after it resets or use /buy-credits.";
+export const CONCURRENT_SESSION_FALLBACK =
+  "Another Freepi session is already active; close it with /close-other-session or wait for it to finish.";
 
 function nonRetryableFallbackFor(code: string): string {
   if (code === "concurrent_session") return CONCURRENT_SESSION_FALLBACK;
@@ -335,7 +370,8 @@ function nonRetryableFallbackFor(code: string): string {
 }
 
 /** Fixed non-retryable line for image screening / attribution 503 outages so pi prints it once instead of retrying 4 times (#2307). */
-export const IMAGE_SCREEN_UNAVAILABLE_FALLBACK = "Image safety checking is offline right now due to a server outage (your account is not restricted). Send your request without the image, or resend in a moment.";
+export const IMAGE_SCREEN_UNAVAILABLE_FALLBACK =
+  "Image safety checking is offline right now due to a server outage (your account is not restricted). Send your request without the image, or resend in a moment.";
 
 /**
  * Limits the free model is not subject to, so a switch-and-resend can succeed:
@@ -345,7 +381,14 @@ export const IMAGE_SCREEN_UNAVAILABLE_FALLBACK = "Image safety checking is offli
  * the requested model's own route (l.737, 1953); model_requires_credits is waived for a free model (`particleStrict`, l.799).
  * Account codes (ads_required, account_review, region_unavailable, concurrent_session, guest walls) and global_cap bind every model.
  */
-export const FREE_OFFER_CODES = new Set(["daily_cap", "queue_wait", "rolling_cap", "premium_allowance", "model_at_capacity", "model_requires_credits"]);
+export const FREE_OFFER_CODES = new Set([
+  "daily_cap",
+  "queue_wait",
+  "rolling_cap",
+  "premium_allowance",
+  "model_at_capacity",
+  "model_requires_credits",
+]);
 
 /** Codes that refuse a paid-model / credit-only turn when a free model can take over. */
 export const PAID_MODEL_REFUSAL_CODES = new Set([
@@ -361,11 +404,27 @@ export const PAID_MODEL_REFUSAL_CODES = new Set([
 
 /** Account-wide or global refusals that no model switch can bypass. */
 const ACCOUNT_OR_GLOBAL_BLOCK_CODES = new Set([
-  "ads_required", "account_review", "region_unavailable", "concurrent_session", "concurrent",
-  "guest_allowance", "guest_unavailable", "guest_login_required", "global_cap", "hourly_ceiling",
-  "upstream_error", "upgrade_required", "unauthorized", "consent_required", "ip_blocked",
-  "context_too_long", "context_too_long_for_fallback", "context_ceiling", "first_prompt_too_long",
-  "payload_too_large", "bad_request",
+  "ads_required",
+  "account_review",
+  "region_unavailable",
+  "concurrent_session",
+  "concurrent",
+  "guest_allowance",
+  "guest_unavailable",
+  "guest_login_required",
+  "global_cap",
+  "hourly_ceiling",
+  "upstream_error",
+  "upgrade_required",
+  "unauthorized",
+  "consent_required",
+  "ip_blocked",
+  "context_too_long",
+  "context_too_long_for_fallback",
+  "context_ceiling",
+  "first_prompt_too_long",
+  "payload_too_large",
+  "bad_request",
 ]);
 
 /** True when the refusal is a paid-model or credit-only rejection (402, spend_rule:free-credits-three-models, credits_required, premium_only, 429 credit-required). */
@@ -374,7 +433,8 @@ export function isPaidModelRefusal(env: ParsedEnvelope): boolean {
   if (PAID_MODEL_REFUSAL_CODES.has(env.code)) return true;
   if (env.status === 402) return true;
   if (env.status === 403 || env.status === 409 || env.status === 429) {
-    if (env.limit === "spend_breaker" || env.limit === "free_spend_stop" || env.limit === "free-credits-three-models") return true;
+    if (env.limit === "spend_breaker" || env.limit === "free_spend_stop" || env.limit === "free-credits-three-models")
+      return true;
     if (/\b(premium|credits?_only|requires?\s+credits?|insufficient\s+credits?)\b/i.test(env.message)) return true;
   }
   return false;
@@ -392,8 +452,7 @@ export function isDailyExhaustionRefusal(env: ParsedEnvelope): boolean {
     env.code === "rolling_cap" ||
     env.code === "queue_wait" ||
     env.code === "cap_hit" ||
-    (env.code === "insufficient_credits" &&
-      (env.remaining_credits_today === 0 || /free allowance/i.test(env.message)))
+    (env.code === "insufficient_credits" && (env.remaining_credits_today === 0 || /free allowance/i.test(env.message)))
   );
 }
 
@@ -476,9 +535,13 @@ function envelopeOf(raw: unknown): ParsedEnvelope | undefined {
 
 // The server's overloaded text (a free request with no paid fallback, outside US/CA/AU/NZ) is shown as sent; other upstream_error text stays generic.
 const friendlyText = (env: ParsedEnvelope, timeZone?: string): string =>
-  env.code === "upstream_error" ? (/\boverloaded\b/i.test(env.message) ? env.message : PROVIDER_FAILING_NOTICE)
-    : env.code === "unauthorized" ? SIGNIN_EXPIRED_NOTICE
-    : formatLimitEnvelope(env, { timeZone });
+  env.code === "upstream_error"
+    ? /\boverloaded\b/i.test(env.message)
+      ? env.message
+      : PROVIDER_FAILING_NOTICE
+    : env.code === "unauthorized"
+      ? SIGNIN_EXPIRED_NOTICE
+      : formatLimitEnvelope(env, { timeZone });
 
 /** True for the providers that talk to the free-pi server; another provider's errors (FREEPI_KEEP_ENV_PROVIDERS) stay raw. */
 export const isFreePiProvider = (provider: unknown): boolean =>
@@ -492,7 +555,10 @@ export function friendlyRawText(raw: string): string | undefined {
   const http = /^(5\d\d)(?: status code \(no body\)$|\s*<(?:!doctype html|html)\b)/i.exec(text);
   if (http) return `${PROVIDER_FAILING_NOTICE} (HTTP ${http[1]})`;
   const finish = /^Provider finish_reason: (\w+)$/.exec(text);
-  if (finish) return finish[1] === "content_filter" ? CONTENT_FILTER_NOTICE : `${PROVIDER_FAILING_NOTICE} (${finish[1]!.replace(/_/g, " ")})`;
+  if (finish)
+    return finish[1] === "content_filter"
+      ? CONTENT_FILTER_NOTICE
+      : `${PROVIDER_FAILING_NOTICE} (${finish[1]!.replace(/_/g, " ")})`;
   return undefined;
 }
 
@@ -503,7 +569,6 @@ export function friendlyError(raw: string | undefined, timeZone?: string): strin
   return env ? friendlyText(env, timeZone) : friendlyRawText(raw);
 }
 
-
 /**
  * The replacement text for a NON_RETRYABLE_LIMIT_CODES wall (#1959): the friendly line, or a fixed
  * non-retryable fallback when that still reads transient to pi's retry matcher. Undefined when the
@@ -512,10 +577,18 @@ export function friendlyError(raw: string | undefined, timeZone?: string): strin
  * Shared by the lead's message_end rewrite and the subagent no-retry extension (#2100).
  * Context window 0 = the text check only.
  */
-export function nonRetryableErrorText(msg: { errorMessage?: unknown }, friendly: string, code = "hourly_ceiling"): string | undefined {
-  const text = isRetryableAssistantError({ ...msg, errorMessage: friendly } as never) ? nonRetryableFallbackFor(code) : friendly;
+export function nonRetryableErrorText(
+  msg: { errorMessage?: unknown },
+  friendly: string,
+  code = "hourly_ceiling",
+): string | undefined {
+  const text = isRetryableAssistantError({ ...msg, errorMessage: friendly } as never)
+    ? nonRetryableFallbackFor(code)
+    : friendly;
   const next = { ...msg, errorMessage: text } as never;
-  return !isRetryableAssistantError(next) && isContextOverflow(next, 0) === isContextOverflow(msg as never, 0) ? text : undefined;
+  return !isRetryableAssistantError(next) && isContextOverflow(next, 0) === isContextOverflow(msg as never, 0)
+    ? text
+    : undefined;
 }
 
 function isNonRetryableTerminalEnvelope(env: ParsedEnvelope): boolean {
@@ -526,9 +599,14 @@ function isNonRetryableTerminalEnvelope(env: ParsedEnvelope): boolean {
   );
 }
 
-function terminalErrorText(msg: { errorMessage?: unknown }, env: ParsedEnvelope, timeZone?: string): string | undefined {
+function terminalErrorText(
+  msg: { errorMessage?: unknown },
+  env: ParsedEnvelope,
+  timeZone?: string,
+): string | undefined {
   if (!isNonRetryableTerminalEnvelope(env)) return undefined;
-  const fallbackCode = PAID_MODEL_REFUSAL_CODES.has(env.code) || isPaidModelRefusal(env) ? "model_requires_credits" : env.code;
+  const fallbackCode =
+    PAID_MODEL_REFUSAL_CODES.has(env.code) || isPaidModelRefusal(env) ? "model_requires_credits" : env.code;
   return nonRetryableErrorText(msg, friendlyText(env, timeZone), fallbackCode);
 }
 
@@ -537,10 +615,9 @@ function terminalErrorText(msg: { errorMessage?: unknown }, env: ParsedEnvelope,
  * NON_RETRYABLE_UNAVAILABLE_CODES) across main sessions and subagents.
  * Returns the replacement message (carrying RAW_ERROR_FIELD) or undefined if untouched.
  */
-export function rewriteNonRetryableLimitMessage<T extends { role?: string; provider?: unknown; stopReason?: string; errorMessage?: unknown }>(
-  msg: T,
-  timeZone?: string,
-): (T & { errorMessage: string; [RAW_ERROR_FIELD]: string }) | undefined {
+export function rewriteNonRetryableLimitMessage<
+  T extends { role?: string; provider?: unknown; stopReason?: string; errorMessage?: unknown },
+>(msg: T, timeZone?: string): (T & { errorMessage: string; [RAW_ERROR_FIELD]: string }) | undefined {
   if (msg.role !== "assistant" || msg.stopReason !== "error" || typeof msg.errorMessage !== "string") return undefined;
   if (!isFreePiProvider(msg.provider)) return undefined;
   const env = envelopeOf(msg.errorMessage);
@@ -572,7 +649,11 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
   const displayText = (env: ParsedEnvelope): string =>
     treatment && env.reason ? noServingReasonLine(env.reason) : friendlyText(env, timeZone);
 
-  const nonInteractiveHintFor = (env: ParsedEnvelope, ctx?: Partial<ExtensionContext>, nowMs?: number): string | undefined => {
+  const nonInteractiveHintFor = (
+    env: ParsedEnvelope,
+    ctx?: Partial<ExtensionContext>,
+    nowMs?: number,
+  ): string | undefined => {
     if (isInteractiveTerminal(ctx)) return undefined;
     // Call now() only when a hint can actually be produced. The injected clock
     // in error-notice tests is one tick per retry, so an extra tick here
@@ -595,7 +676,12 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
   let pendingRetry = false;
 
   /** Treatment-only: explain no_serving_step and offer Enter retry / m picker. */
-  async function offerNoServing(pi: ExtensionAPI, env: ParsedEnvelope, entryId: string | undefined, ctx: ExtensionContext): Promise<boolean> {
+  async function offerNoServing(
+    pi: ExtensionAPI,
+    env: ParsedEnvelope,
+    entryId: string | undefined,
+    ctx: ExtensionContext,
+  ): Promise<boolean> {
     if (!treatment || !parseNoServingRecovery(env)) return false;
     const t = now();
     if (limitTracker.isAccountLimitActive(t) || limitTracker.isFreeModelLimitActive(t)) return true;
@@ -639,7 +725,9 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
       opts.reportNoServing?.("offer_declined");
       return true;
     }
-    const listedFree = [...(opts.freeModels?.() ?? []), ...(opts.allowanceFreeModels?.() ?? [])].some((m) => m.id === picked.target.id);
+    const listedFree = [...(opts.freeModels?.() ?? []), ...(opts.allowanceFreeModels?.() ?? [])].some(
+      (m) => m.id === picked.target.id,
+    );
     if (!listedFree) {
       opts.reportNoServing?.("paid_model_auto_switch");
       return true;
@@ -654,7 +742,12 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
   }
 
   /** Ask once with a one-keystroke prompt (or select fallback); on accept switch to the free model and replay the prompt via agent_before_settle. */
-  async function offerFreeModel(pi: ExtensionAPI, env: ParsedEnvelope, entryId: string | undefined, ctx: ExtensionContext): Promise<void> {
+  async function offerFreeModel(
+    pi: ExtensionAPI,
+    env: ParsedEnvelope,
+    entryId: string | undefined,
+    ctx: ExtensionContext,
+  ): Promise<void> {
     if (!hasFreeFallback || !isInteractiveTerminal(ctx) || !isFreeOfferEligible(env)) return;
     const t = now();
     if (limitTracker.isAccountLimitActive(t) || limitTracker.isFreeModelLimitActive(t)) return;
@@ -685,9 +778,24 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
   }
 
   /** Mirror of offerFreeModel: the free models are overloaded and the user holds premium credit, so ask before moving to a paid model. Nothing is billed without a yes. */
-  async function offerPaidModel(pi: ExtensionAPI, env: ParsedEnvelope, entryId: string | undefined, ctx: ExtensionContext): Promise<void> {
-    const atCapacity = env.code === "model_at_capacity" || (env.code === "upstream_error" && env.limit === "free_overloaded");
-    if (!atCapacity || !opts.freeModels || !opts.paidModels || !opts.premiumCredits || opts.terminal !== true || ctx.mode !== "tui" || !ctx.hasUI) return;
+  async function offerPaidModel(
+    pi: ExtensionAPI,
+    env: ParsedEnvelope,
+    entryId: string | undefined,
+    ctx: ExtensionContext,
+  ): Promise<void> {
+    const atCapacity =
+      env.code === "model_at_capacity" || (env.code === "upstream_error" && env.limit === "free_overloaded");
+    if (
+      !atCapacity ||
+      !opts.freeModels ||
+      !opts.paidModels ||
+      !opts.premiumCredits ||
+      opts.terminal !== true ||
+      ctx.mode !== "tui" ||
+      !ctx.hasUI
+    )
+      return;
     if (limitTracker.isAccountLimitActive(now())) return;
     if (!opts.freeModels().some((m) => m.provider === ctx.model?.provider && m.id === ctx.model?.id)) return;
     const prompt = lastUserEntryId(ctx);
@@ -697,7 +805,9 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
     const target = opts.paidModels().find((m) => ctx.modelRegistry.find(m.provider, m.id));
     if (!target) return;
     offered.add(prompt);
-    const choice = await ctx.ui.select(paidOfferTitle(target.name, credits), [PAID_OFFER_ACCEPT, PAID_OFFER_DECLINE]).catch(() => undefined);
+    const choice = await ctx.ui
+      .select(paidOfferTitle(target.name, credits), [PAID_OFFER_ACCEPT, PAID_OFFER_DECLINE])
+      .catch(() => undefined);
     if (choice !== PAID_OFFER_ACCEPT) return;
     const model = ctx.modelRegistry.find(target.provider, target.id);
     if (!model || !(await switchForRecovery(pi, model))) return;
@@ -722,10 +832,17 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
           let text = hint && !isInteractiveTerminal(ctx) ? `${friendly}\n${hint}` : friendly;
           const retryable = isRetryableAssistantError(msg as never);
           const overflow = isContextOverflow(msg as never, 0);
-          if (retryable && !isRetryableAssistantError({ ...msg, errorMessage: text } as never)) text += ` (HTTP ${env.status})`;
+          if (retryable && !isRetryableAssistantError({ ...msg, errorMessage: text } as never))
+            text += ` (HTTP ${env.status})`;
           const next = { ...msg, errorMessage: text } as never;
           if (isRetryableAssistantError(next) === retryable && isContextOverflow(next, 0) === overflow) {
-            return { message: { ...msg, errorMessage: text, [RAW_ERROR_FIELD]: msg.errorMessage } as unknown as typeof event.message };
+            return {
+              message: {
+                ...msg,
+                errorMessage: text,
+                [RAW_ERROR_FIELD]: msg.errorMessage,
+              } as unknown as typeof event.message,
+            };
           }
         }
         const nonRetryable = rewriteNonRetryableLimitMessage(msg, timeZone);
@@ -748,18 +865,28 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
         const retryable = isRetryableAssistantError(msg as never);
         const overflow = isContextOverflow(msg as never, 0);
         let text = friendly;
-        if (env && retryable && !isRetryableAssistantError({ ...msg, errorMessage: text } as never)) text += ` (HTTP ${env.status})`;
+        if (env && retryable && !isRetryableAssistantError({ ...msg, errorMessage: text } as never))
+          text += ` (HTTP ${env.status})`;
         const hint = env ? nonInteractiveHintFor(env, ctx) : undefined;
         if (hint) {
           const withHint = `${text}\n${hint}`;
           const nextWithHint = { ...msg, errorMessage: withHint } as never;
-          if (isRetryableAssistantError(nextWithHint) === retryable && isContextOverflow(nextWithHint, 0) === overflow) {
+          if (
+            isRetryableAssistantError(nextWithHint) === retryable &&
+            isContextOverflow(nextWithHint, 0) === overflow
+          ) {
             text = withHint;
           }
         }
         const next = { ...msg, errorMessage: text } as never;
         if (isRetryableAssistantError(next) !== retryable || isContextOverflow(next, 0) !== overflow) return;
-        return { message: { ...msg, errorMessage: text, [RAW_ERROR_FIELD]: msg.errorMessage } as unknown as typeof event.message };
+        return {
+          message: {
+            ...msg,
+            errorMessage: text,
+            [RAW_ERROR_FIELD]: msg.errorMessage,
+          } as unknown as typeof event.message,
+        };
       });
       pi.on("turn_end", async (event, ctx) => {
         lastTurnEntryId = event.messageEntryId;
@@ -779,7 +906,9 @@ export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}):
         const env = envelopeOf(rawErrorMessage(msg));
         if (!env) return;
         const t = now();
-        const isOnFree = Boolean(opts.freeModels?.().some((m) => m.provider === ctx.model?.provider && m.id === ctx.model?.id));
+        const isOnFree = Boolean(
+          opts.freeModels?.().some((m) => m.provider === ctx.model?.provider && m.id === ctx.model?.id),
+        );
         limitTracker.record(env, isOnFree, t);
         if (env.code === "upgrade_required" && opts.onUpgradeRequired) {
           const result = await opts.onUpgradeRequired(ctx, env);

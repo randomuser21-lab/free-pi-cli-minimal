@@ -48,14 +48,18 @@ out(base + "/a.txt\\0" + (args.includes("--ignore-case") ? "2:" : "1:") + line);
 describe("fast grep execution", () => {
   test("parses NUL-separated matches, relative paths and flags", async () => {
     await withFakeRg(async (_agentDir, cwd) => {
-      const res = (await fastGrepExecute(cwd, { pattern: "foo" }, undefined, { cwd }, async () => ({ fallback: true }))) as {
+      const res = (await fastGrepExecute(cwd, { pattern: "foo" }, undefined, { cwd }, async () => ({
+        fallback: true,
+      }))) as {
         content: Array<{ text: string }>;
         details?: unknown;
       };
       expect(res.content[0]!.text).toBe("a.txt:1: match foo");
       expect(res.details).toBeUndefined();
 
-      const newline = (await fastGrepExecute(cwd, { pattern: "newline" }, undefined, { cwd }, async () => ({ fallback: true }))) as {
+      const newline = (await fastGrepExecute(cwd, { pattern: "newline" }, undefined, { cwd }, async () => ({
+        fallback: true,
+      }))) as {
         content: Array<{ text: string }>;
       };
       expect(newline.content[0]!.text).toBe("new\nline.txt:1: match newline");
@@ -67,13 +71,15 @@ describe("fast grep execution", () => {
         { cwd },
         async () => ({ fallback: true }),
       )) as { content: Array<{ text: string }> };
-      expect(insensitive.content[0]!.text).toBe("a.txt:2: literal \"foo\"");
+      expect(insensitive.content[0]!.text).toBe('a.txt:2: literal "foo"');
     });
   });
 
   test("stops at the limit and reports truncation details", async () => {
     await withFakeRg(async (_agentDir, cwd) => {
-      const many = (await fastGrepExecute(cwd, { pattern: "many", limit: 2 }, undefined, { cwd }, async () => ({ fallback: true }))) as {
+      const many = (await fastGrepExecute(cwd, { pattern: "many", limit: 2 }, undefined, { cwd }, async () => ({
+        fallback: true,
+      }))) as {
         content: Array<{ text: string }>;
         details?: Record<string, unknown>;
       };
@@ -82,7 +88,9 @@ describe("fast grep execution", () => {
       );
       expect(many.details?.matchLimitReached).toBe(2);
 
-      const long = (await fastGrepExecute(cwd, { pattern: "long" }, undefined, { cwd }, async () => ({ fallback: true }))) as {
+      const long = (await fastGrepExecute(cwd, { pattern: "long" }, undefined, { cwd }, async () => ({
+        fallback: true,
+      }))) as {
         content: Array<{ text: string }>;
         details?: Record<string, unknown>;
       };
@@ -94,19 +102,25 @@ describe("fast grep execution", () => {
 
   test("handles no matches, errors, abort and missing paths", async () => {
     await withFakeRg(async (_agentDir, cwd) => {
-      const none = (await fastGrepExecute(cwd, { pattern: "none" }, undefined, { cwd }, async () => ({ fallback: true }))) as {
+      const none = (await fastGrepExecute(cwd, { pattern: "none" }, undefined, { cwd }, async () => ({
+        fallback: true,
+      }))) as {
         content: Array<{ text: string }>;
         details?: unknown;
       };
       expect(none.content[0]!.text).toBe("No matches found");
       expect(none.details).toBeUndefined();
 
-      await expect(fastGrepExecute(cwd, { pattern: "err" }, undefined, { cwd }, async () => ({ fallback: true }))).rejects.toThrow("rg failed");
-      await expect(fastGrepExecute(cwd, { pattern: "foo" }, AbortSignal.abort(), { cwd }, async () => ({ fallback: true }))).rejects.toThrow(
-        "Operation aborted",
-      );
       await expect(
-        fastGrepExecute(cwd, { pattern: "foo", path: "missing-dir" }, undefined, { cwd }, async () => ({ fallback: true })),
+        fastGrepExecute(cwd, { pattern: "err" }, undefined, { cwd }, async () => ({ fallback: true })),
+      ).rejects.toThrow("rg failed");
+      await expect(
+        fastGrepExecute(cwd, { pattern: "foo" }, AbortSignal.abort(), { cwd }, async () => ({ fallback: true })),
+      ).rejects.toThrow("Operation aborted");
+      await expect(
+        fastGrepExecute(cwd, { pattern: "foo", path: "missing-dir" }, undefined, { cwd }, async () => ({
+          fallback: true,
+        })),
       ).rejects.toThrow("Path not found:");
     });
   });

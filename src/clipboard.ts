@@ -59,9 +59,16 @@ function resolveOnPath(command: string, env: NodeJS.ProcessEnv, platform: NodeJS
   const dirs = (env.PATH ?? "").split(win ? win32.delimiter : hostDelimiter);
   // A bare name on Windows also matches name + each PATHEXT extension
   // (clip.exe); the exact name itself is tried first.
-  const names = win && !command.includes(".")
-    ? [command, ...(env.PATHEXT ?? ".COM;.EXE").split(";").filter((ext) => WINDOWS_SPAWNABLE_EXT.test(ext)).map((ext) => `${command}${ext}`)]
-    : [command];
+  const names =
+    win && !command.includes(".")
+      ? [
+          command,
+          ...(env.PATHEXT ?? ".COM;.EXE")
+            .split(";")
+            .filter((ext) => WINDOWS_SPAWNABLE_EXT.test(ext))
+            .map((ext) => `${command}${ext}`),
+        ]
+      : [command];
   for (const rawDir of dirs) {
     const dir = win ? rawDir.trim().replace(/^"+|"+$/g, "") : rawDir;
     if (!dir) continue;

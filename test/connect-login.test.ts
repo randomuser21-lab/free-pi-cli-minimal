@@ -3,13 +3,13 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LoginAlreadyUsedError } from "../src/auth-flow";
-import { CONSENT_TEXT } from "../src/consent";
-import { run, type RunDeps } from "../src/run";
-import { browserLikelyAvailable } from "../src/login-ux";
-import { loadJwt } from "../src/credentials";
 import { parseCliArgs } from "../src/cli-args";
+import { CONSENT_TEXT } from "../src/consent";
+import { loadJwt } from "../src/credentials";
+import { browserLikelyAvailable } from "../src/login-ux";
+import { type RunDeps, run } from "../src/run";
 
-const CONNECT_URL = "https://freepi.ai/connect#t=" + "T".repeat(43);
+const CONNECT_URL = `https://freepi.ai/connect#t=${"T".repeat(43)}`;
 const CONFIRM = "K7QM-2XPD";
 const CONNECT_JWT = "connect-jwt";
 const DEVICE_JWT = "device-jwt";
@@ -21,7 +21,9 @@ interface Stub {
   stop: () => void;
 }
 
-function startStub(opts: { connectStart?: number; poll?: Array<Record<string, unknown> | { status: number; body: unknown }> } = {}): Stub {
+function startStub(
+  opts: { connectStart?: number; poll?: Array<Record<string, unknown> | { status: number; body: unknown }> } = {},
+): Stub {
   const paths: string[] = [];
   const bodies: Record<string, unknown[]> = {};
   const poll = opts.poll ?? [{ status: "pending" }, { token: CONNECT_JWT }];
@@ -32,7 +34,8 @@ function startStub(opts: { connectStart?: number; poll?: Array<Record<string, un
       const url = new URL(req.url);
       paths.push(`${req.method} ${url.pathname}`);
       if (req.method === "POST") (bodies[url.pathname] ??= []).push(await req.json().catch(() => null));
-      if (url.pathname === "/auth/guest") return Response.json({ code: "guest_unavailable", reason: "disabled" }, { status: 403 });
+      if (url.pathname === "/auth/guest")
+        return Response.json({ code: "guest_unavailable", reason: "disabled" }, { status: 403 });
       if (url.pathname === "/auth/connect/start") {
         if (opts.connectStart && opts.connectStart !== 200) return new Response("nope", { status: opts.connectStart });
         return Response.json({
@@ -51,7 +54,12 @@ function startStub(opts: { connectStart?: number; poll?: Array<Record<string, un
         return Response.json(next);
       }
       if (url.pathname === "/auth/github/device") {
-        return Response.json({ session_id: "sess-dev", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 0 });
+        return Response.json({
+          session_id: "sess-dev",
+          user_code: "ABCD-1234",
+          verification_uri: "https://github.com/login/device",
+          interval: 0,
+        });
       }
       if (url.pathname === "/auth/consent") return Response.json({ ok: true });
       if (url.pathname === "/auth/token") return Response.json({ token: DEVICE_JWT });
@@ -170,12 +178,18 @@ describe("browser sign-in", () => {
     expect(stub.paths.filter((p) => p === "POST /auth/connect/poll").length).toBe(2);
     expect(stub.paths).not.toContain("POST /auth/github/device");
     expect(stub.paths).not.toContain("POST /auth/consent");
-    const start = stub.bodies["/auth/connect/start"]![0] as { consent_version: string; client: { os: string; cli_version: string } };
+    const start = stub.bodies["/auth/connect/start"]![0] as {
+      consent_version: string;
+      client: { os: string; cli_version: string };
+    };
     expect(start.consent_version).toBe("4");
     expect(start.client.os).toBe(process.platform);
     expect(await loadJwt(d.base.credentialsPath)).toBe(CONNECT_JWT);
     // Polling carries the CLI-only secret; the secret is never printed or opened.
-    expect(stub.bodies["/auth/connect/poll"]![0]).toMatchObject({ session_id: "11111111-1111-4111-8111-111111111111", poll_secret: "P".repeat(43) });
+    expect(stub.bodies["/auth/connect/poll"]![0]).toMatchObject({
+      session_id: "11111111-1111-4111-8111-111111111111",
+      poll_secret: "P".repeat(43),
+    });
     expect(out).not.toContain("P".repeat(43));
     expect(d.opened.join(" ")).not.toContain("P".repeat(43));
   });

@@ -2,7 +2,13 @@
 // and (same component) when no_serving_step recovery offers a free healthy model.
 // Y / Enter switches to the best available free model and replays the prompt; N / Esc cancels cleanly.
 // no_serving: Enter retries; m opens the model picker.
-import { decodeKittyPrintable, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import {
+  decodeKittyPrintable,
+  matchesKey,
+  truncateToWidth,
+  visibleWidth,
+  wrapTextWithAnsi,
+} from "@earendil-works/pi-tui";
 
 export type FreeFallbackChoice = "accept" | "decline" | "picker";
 

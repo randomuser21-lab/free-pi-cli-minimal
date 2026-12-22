@@ -6,10 +6,11 @@
 // identically to foreground and background runs. When
 // sandboxed, `taken.finish()` is held until the background process exits or is
 // stopped (never run prematurely while the child is alive).
-import type { AgentToolResult, BashSpawnHook, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import type { AgentToolResult, BashSpawnHook, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 export const BG_OUTPUT_TOOL_NAME = "bg_output";
@@ -377,7 +378,9 @@ export function resolveTimeoutMs(timeoutSeconds: number | undefined): number | u
   return ms;
 }
 
-export function buildShellEnv(ctx?: Pick<ExtensionContext, "model" | "thinkingLevel" | "sessionManager">): NodeJS.ProcessEnv {
+export function buildShellEnv(
+  ctx?: Pick<ExtensionContext, "model" | "thinkingLevel" | "sessionManager">,
+): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   delete env.PI_SESSION_ID;
   delete env.PI_SESSION_FILE;
@@ -632,7 +635,10 @@ export class BgShellManager {
   readOutput(
     jobId: string,
     opts: { offset?: number; tailLines?: number; maxBytes?: number } = {},
-  ): { found: false } | { found: true; job: BgJobSnapshot; mode: "range"; read: RingReadResult } | { found: true; job: BgJobSnapshot; mode: "tail"; tail: RingTailResult } {
+  ):
+    | { found: false }
+    | { found: true; job: BgJobSnapshot; mode: "range"; read: RingReadResult }
+    | { found: true; job: BgJobSnapshot; mode: "tail"; tail: RingTailResult } {
     const job = this.jobs.get(jobId);
     if (!job) return { found: false };
     const maxBytes = opts.maxBytes ?? this.maxOutputReturnBytes;
@@ -723,7 +729,7 @@ export function formatJobsList(jobs: readonly BgJobSnapshot[], now = Date.now())
 }
 
 const BG_OUTPUT_PARAMS = Type.Object({
-  job_id: Type.String({ description: "Background job id returned by bash (for example \"bg-1\")." }),
+  job_id: Type.String({ description: 'Background job id returned by bash (for example "bg-1").' }),
   offset: Type.Optional(
     Type.Number({
       description:
@@ -740,7 +746,7 @@ const BG_OUTPUT_PARAMS = Type.Object({
 });
 
 const BG_STOP_PARAMS = Type.Object({
-  job_id: Type.String({ description: "Background job id to terminate (for example \"bg-1\")." }),
+  job_id: Type.String({ description: 'Background job id to terminate (for example "bg-1").' }),
 });
 
 const BG_LIST_PARAMS = Type.Object({});
@@ -787,7 +793,12 @@ export function registerBackgroundShellToolsAndCommands(
       });
       if (!res.found) {
         return {
-          content: [{ type: "text", text: `Unknown background job "${params.job_id}". Call ${BG_LIST_TOOL_NAME} to list jobs.` }],
+          content: [
+            {
+              type: "text",
+              text: `Unknown background job "${params.job_id}". Call ${BG_LIST_TOOL_NAME} to list jobs.`,
+            },
+          ],
           details: undefined,
           isError: true,
         };
@@ -828,7 +839,9 @@ export function registerBackgroundShellToolsAndCommands(
       const { read } = res;
       const notes: string[] = [];
       if (read.truncatedBefore) {
-        notes.push(`older output truncated (${formatBytes(read.droppedBytes)} dropped; buffer holds last ${formatBytes(read.bufferedBytes)})`);
+        notes.push(
+          `older output truncated (${formatBytes(read.droppedBytes)} dropped; buffer holds last ${formatBytes(read.bufferedBytes)})`,
+        );
       }
       const noteLine = notes.length ? `\n[${notes.join("; ")}]` : "";
       const emptyLabel = params.offset === undefined && read.totalBytes > 0 ? "(no new output)" : "(no output)";
@@ -872,7 +885,12 @@ export function registerBackgroundShellToolsAndCommands(
       const res = await manager.stop(params.job_id);
       if (!res.found) {
         return {
-          content: [{ type: "text", text: `Unknown background job "${params.job_id}". Call ${BG_LIST_TOOL_NAME} to list jobs.` }],
+          content: [
+            {
+              type: "text",
+              text: `Unknown background job "${params.job_id}". Call ${BG_LIST_TOOL_NAME} to list jobs.`,
+            },
+          ],
           details: undefined,
           isError: true,
         };
@@ -885,7 +903,12 @@ export function registerBackgroundShellToolsAndCommands(
       return {
         content: [{ type: "text", text }],
         details: { jobId: job.id, status: job.status, exitCode: job.exitCode, pid: job.pid, alreadyStopped },
-        structuredContent: { job_id: job.id, status: job.status, exit_code: job.exitCode, already_stopped: alreadyStopped },
+        structuredContent: {
+          job_id: job.id,
+          status: job.status,
+          exit_code: job.exitCode,
+          already_stopped: alreadyStopped,
+        },
       };
     },
   });
@@ -893,7 +916,8 @@ export function registerBackgroundShellToolsAndCommands(
   pi.registerTool({
     name: BG_LIST_TOOL_NAME,
     label: "List Background Jobs",
-    description: "List all background shell jobs in this session with their job_id, status, pid, duration, and command.",
+    description:
+      "List all background shell jobs in this session with their job_id, status, pid, duration, and command.",
     promptSnippet: "List running and recent background shell jobs",
     parameters: BG_LIST_PARAMS,
     async execute(_id, _params, _signal, _onUpdate, ctx) {
@@ -926,7 +950,8 @@ export function registerBackgroundShellToolsAndCommands(
 
   if (opts.registerCommand !== false && typeof pi.registerCommand === "function") {
     pi.registerCommand("jobs", {
-      description: "List, inspect, or stop background shell jobs: /jobs, /jobs stop <id|all>, /jobs output <id>, /jobs clear",
+      description:
+        "List, inspect, or stop background shell jobs: /jobs, /jobs stop <id|all>, /jobs output <id>, /jobs clear",
       getArgumentCompletions: (prefix) => {
         const trimmed = prefix.trimStart();
         const parts = trimmed.split(/\s+/);
@@ -958,7 +983,12 @@ export function registerBackgroundShellToolsAndCommands(
         }
         if (verb === "clear") {
           const cleared = manager.clearFinished();
-          ctx.ui.notify(cleared > 0 ? `Cleared ${cleared} finished background job${cleared === 1 ? "" : "s"}.` : "No finished jobs to clear.", "info");
+          ctx.ui.notify(
+            cleared > 0
+              ? `Cleared ${cleared} finished background job${cleared === 1 ? "" : "s"}.`
+              : "No finished jobs to clear.",
+            "info",
+          );
           return;
         }
         if (verb === "stop") {
@@ -968,7 +998,10 @@ export function registerBackgroundShellToolsAndCommands(
           }
           if (target.toLowerCase() === "all") {
             const count = await manager.stopAll();
-            ctx.ui.notify(count > 0 ? `Stopped ${count} background job${count === 1 ? "" : "s"}.` : "No running background jobs.", "info");
+            ctx.ui.notify(
+              count > 0 ? `Stopped ${count} background job${count === 1 ? "" : "s"}.` : "No running background jobs.",
+              "info",
+            );
             return;
           }
           const res = await manager.stop(target);
@@ -977,7 +1010,9 @@ export function registerBackgroundShellToolsAndCommands(
             return;
           }
           ctx.ui.notify(
-            res.alreadyStopped ? `Job ${res.job.id} already ${formatJobStatus(res.job)}.` : `Stopped background job ${res.job.id}.`,
+            res.alreadyStopped
+              ? `Job ${res.job.id} already ${formatJobStatus(res.job)}.`
+              : `Stopped background job ${res.job.id}.`,
             "info",
           );
           return;

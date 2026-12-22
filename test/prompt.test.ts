@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CONSENT_TEXT, CONSENT_VERSION, NON_INTERACTIVE_CONSENT_TEXT, parseConsentAnswer } from "../src/consent";
-import { promptConsent, type ConsentPromptDeps } from "../src/prompt";
+import { type ConsentPromptDeps, promptConsent } from "../src/prompt";
 
 function recorder(overrides: Partial<ConsentPromptDeps> = {}) {
   const logs: string[] = [];

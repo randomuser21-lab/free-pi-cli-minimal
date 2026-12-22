@@ -26,7 +26,14 @@ export function parseSignupSrc(raw: unknown): string | undefined {
 export const SIGNUP_SRC_YEAR_RECAP = "year_recap";
 
 /** The CLI's "How did you find free-pi?" answers: the only values POST /me/signup-src accepts. */
-export const ASKED_SIGNUP_SRCS = ["asked-youtube", "asked-search", "asked-x", "asked-reddit", "asked-friend", "asked-other"] as const;
+export const ASKED_SIGNUP_SRCS = [
+  "asked-youtube",
+  "asked-search",
+  "asked-x",
+  "asked-reddit",
+  "asked-friend",
+  "asked-other",
+] as const;
 
 /** A signup_src without a trailing ad-click token (`<tag>_<10 base36 characters>`): the part analytics may see. */
 export function baseSignupSrc(src: string): string {

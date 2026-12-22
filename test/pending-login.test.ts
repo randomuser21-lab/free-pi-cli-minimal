@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearJwt, loadCredentials, loadJwt, saveJwt } from "../src/credentials";
 import { CONSENT_VERSION } from "../src/consent";
+import { clearJwt, loadCredentials, loadJwt, saveJwt } from "../src/credentials";
 import { runLogout } from "../src/logout";
 import {
   FINISH_SIGNIN_LINE,
@@ -17,7 +17,7 @@ import {
   pendingLoginPath,
   savePendingLogin,
 } from "../src/pending-login";
-import { run, type RunDeps } from "../src/run";
+import { type RunDeps, run } from "../src/run";
 
 let previousHome: string | undefined;
 beforeEach(() => {

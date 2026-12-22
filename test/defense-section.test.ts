@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { buildProviderConfig, contextWindowFor, DEFENSE_PROVIDER_NAME, PROVIDER_NAME, splitCatalogModels } from "../src/provider";
+import {
+  buildProviderConfig,
+  contextWindowFor,
+  DEFENSE_PROVIDER_NAME,
+  PROVIDER_NAME,
+  splitCatalogModels,
+} from "../src/provider";
 
 const MODELS = [
   { id: "deepseek-v4-flash", name: "DeepSeek V4 Flash" },
@@ -18,7 +24,8 @@ describe("defense picker section", () => {
     const a = buildProviderConfig("http://x.test", "jwt", "s1", MODELS);
     // Every model, both providers, reports its own window (contextWindowFor) so pi compacts above window - 16,384.
     const b0 = buildProviderConfig("http://x.test", "jwt", "s1", MODELS, DEFENSE_PROVIDER_NAME);
-    for (const m of [...a.models!, ...b0.models!]) expect("contextWindow" in m && m.contextWindow).toBe(contextWindowFor(m.id));
+    for (const m of [...a.models!, ...b0.models!])
+      expect("contextWindow" in m && m.contextWindow).toBe(contextWindowFor(m.id));
     const b = buildProviderConfig("http://x.test", "jwt", "s1", [MODELS[1]!], DEFENSE_PROVIDER_NAME);
     expect(b.name).toBe(DEFENSE_PROVIDER_NAME);
     expect(b.baseUrl).toBe(a.baseUrl);
@@ -43,14 +50,21 @@ describe("launch wiring", () => {
   const { mkdtempSync } = require("node:fs");
   const { tmpdir } = require("node:os");
   const { join } = require("node:path");
-  const base = () => ({ baseUrl: "http://example.test", jwt: "t", agentDir: mkdtempSync(join(tmpdir(), "free-pi-def-")) });
+  const base = () => ({
+    baseUrl: "http://example.test",
+    jwt: "t",
+    agentDir: mkdtempSync(join(tmpdir(), "free-pi-def-")),
+  });
 
   async function registered(models: Array<{ id: string; name: string; section?: string }> | undefined) {
     const { buildRuntimeOptions } = await import("../src/pi-launch");
     const opts = buildRuntimeOptions({ ...base(), models }, "s1");
     const ext = opts.resourceLoaderOptions.extensionFactories!.find((e: any) => e.name === "free-pi-provider") as any;
     const seen: Array<{ name: string; ids: string[] }> = [];
-    ext.factory({ on: () => {}, registerProvider: (name: string, cfg: any) => seen.push({ name, ids: cfg.models.map((m: any) => m.id) }) });
+    ext.factory({
+      on: () => {},
+      registerProvider: (name: string, cfg: any) => seen.push({ name, ids: cfg.models.map((m: any) => m.id) }),
+    });
     return { seen, opts };
   }
 
@@ -80,7 +94,10 @@ describe("launch wiring", () => {
     const { pickerScopeFor } = await import("../src/pi-launch");
     const known = new Map([
       [`${PROVIDER_NAME}/deepseek-v4-flash`, { provider: PROVIDER_NAME, id: "deepseek-v4-flash" }],
-      [`${DEFENSE_PROVIDER_NAME}/abliterated-large-flash`, { provider: DEFENSE_PROVIDER_NAME, id: "abliterated-large-flash" }],
+      [
+        `${DEFENSE_PROVIDER_NAME}/abliterated-large-flash`,
+        { provider: DEFENSE_PROVIDER_NAME, id: "abliterated-large-flash" },
+      ],
     ]);
     const runtime = { getModel: (p: string, id: string) => known.get(`${p}/${id}`) as never };
     const scope = pickerScopeFor(runtime, { baseUrl: "x", jwt: "t", agentDir: "x", models: MODELS });
@@ -98,7 +115,9 @@ describe("launch wiring", () => {
       getModel: (p: string, id: string) => (ids[p]?.includes(id) ? ({ provider: p, id } as never) : undefined),
     });
     const order = (rt: ReturnType<typeof mk>, m: typeof models) =>
-      pickerScopeFor(rt, { baseUrl: "x", jwt: "t", agentDir: "x", models: m }).map((s) => (s.model as { id: string }).id);
+      pickerScopeFor(rt, { baseUrl: "x", jwt: "t", agentDir: "x", models: m }).map(
+        (s) => (s.model as { id: string }).id,
+      );
     const rt = mk({
       [PROVIDER_NAME]: ["deepseek-v4-flash", "other"],
       [DEFENSE_PROVIDER_NAME]: ["abliterated-large-flash"],

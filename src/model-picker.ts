@@ -43,7 +43,8 @@ export function setPickerEntries(
 export const pickerEntry = (provider: string, id: string): PickerEntry | undefined => registry.get(keyOf(provider, id));
 
 /** True for the models that sit above Credit-only models (Free Unlimited and Free Daily Allowance). */
-export const isTopGroup = (e: PickerEntry | undefined): boolean => e?.access === "free_unlimited" || e?.access === "free";
+export const isTopGroup = (e: PickerEntry | undefined): boolean =>
+  e?.access === "free_unlimited" || e?.access === "free";
 
 /** Resolves the display group for a picker entry: Free Unlimited, Free Daily Allowance, Credit-only, or other (BYO). */
 export function pickerGroupOf(e: PickerEntry | undefined): PickerGroup {
@@ -74,7 +75,11 @@ export function pickerGroupHeader(group: PickerGroup, style: (c: string, t: stri
 }
 
 /** Groups by access tier (Free Unlimited, then Free Daily Allowance, then Credit-only), with default first inside each tier, then alphabetical by shown name. */
-export function orderPicker<T>(items: T[], entryOf: (t: T) => PickerEntry | undefined, defaultId: string | undefined): T[] {
+export function orderPicker<T>(
+  items: T[],
+  entryOf: (t: T) => PickerEntry | undefined,
+  defaultId: string | undefined,
+): T[] {
   const nameOf = (t: T) => entryOf(t)?.display_name ?? entryOf(t)?.id ?? "";
   return [...items].sort((a, b) => {
     const ea = entryOf(a);
@@ -96,10 +101,14 @@ export function usageSentence(e: PickerEntry): string | undefined {
   const x = e.usage_x == null ? NaN : Number(e.usage_x);
   if (!Number.isFinite(x) || x <= 0) {
     if (e.usage_x?.startsWith("<")) return `Uses ${e.usage_x}x the credits, so your credits last longer`;
-    return e.access === "premium_only" ? "Requires purchased or bonus credits (not covered by free daily allowance)" : undefined;
+    return e.access === "premium_only"
+      ? "Requires purchased or bonus credits (not covered by free daily allowance)"
+      : undefined;
   }
   if (x >= 0.95 && x <= 1.05) return "Uses the standard amount of credits";
-  return x < 1 ? `Uses ${num(e.usage_x!)}x the credits, so your credits last longer` : `Uses ${num(e.usage_x!)}x the credits, so it costs more`;
+  return x < 1
+    ? `Uses ${num(e.usage_x!)}x the credits, so your credits last longer`
+    : `Uses ${num(e.usage_x!)}x the credits, so it costs more`;
 }
 
 const LABEL: Record<Access, [string, string]> = {
@@ -125,7 +134,13 @@ function padRight(text: string, targetCols: number): string {
 /** Formats one row of the /model picker. Passing `nameColWidth` enables column-aligned layout (name | badge | multiplier). */
 export function formatPickerRow(
   e: PickerEntry,
-  opts: { selected: boolean; current: boolean; style?: (c: string, t: string) => string; nameColWidth?: number; badgeColWidth?: number },
+  opts: {
+    selected: boolean;
+    current: boolean;
+    style?: (c: string, t: string) => string;
+    nameColWidth?: number;
+    badgeColWidth?: number;
+  },
 ): string {
   const style = opts.style ?? identityStyle;
   const knownUnhealthy = e.healthy === false || cachedModelHealth(e.id) === false;
@@ -156,7 +171,8 @@ export function formatPickerRow(
 
   const checkpoint = cp ? ` ${style("muted", `(${cp})`)}` : "";
   const [label, color] = e.access ? LABEL[e.access] : ["", "dim"];
-  const x = e.access !== "free_unlimited" && e.usage_x ? ` ${e.usage_x.startsWith("<") ? "" : "~"}${num(e.usage_x)}x` : "";
+  const x =
+    e.access !== "free_unlimited" && e.usage_x ? ` ${e.usage_x.startsWith("<") ? "" : "~"}${num(e.usage_x)}x` : "";
   const tag = e.access ? ` ${style(color, `[${label}]${x}`)}` : "";
   const defense = e.defense ? ` ${style("muted", "[defense]")}` : "";
   const route = knownUnhealthy ? ` ${style("dim", "[no route]")}` : "";
@@ -203,7 +219,8 @@ export function installModelPicker(): void {
   const P = ModelSelectorComponent.prototype as unknown as Sel;
   const origUpdate = P.updateList;
   const origFilter = P.filterModels;
-  const style = (c: string, t: string) => ((globalThis as Record<symbol, { fg(c: string, t: string): string } | undefined>)[THEME]?.fg(c, t)) ?? t;
+  const style = (c: string, t: string) =>
+    (globalThis as Record<symbol, { fg(c: string, t: string): string } | undefined>)[THEME]?.fg(c, t) ?? t;
   const groupOfItem = (i: Item | undefined) => pickerGroupOf(i ? registry.get(keyOf(i.provider, i.id)) : undefined);
 
   // Compact single-line scope header instead of two stacked lines.
@@ -212,9 +229,7 @@ export function installModelPicker(): void {
     const scopedText = this.scope === "scoped" ? style("accent", "scoped") : style("muted", "scoped");
     return `  ${style("muted", "Scope:")} ${allText} ${style("dim", "|")} ${scopedText}  ${style("dim", "· Tab to switch")}`;
   };
-  P.getScopeHintText = function () {
-    return "";
-  };
+  P.getScopeHintText = () => "";
 
   P.filterModels = function (this: Sel, q: string) {
     origFilter.call(this, q);
@@ -243,7 +258,9 @@ export function installModelPicker(): void {
         const e = registry.get(keyOf(item.provider, item.id));
         if (!e) continue;
         const cp = e.checkpoint?.trim();
-        const w = visibleWidth(`${e.access === "free_unlimited" ? "🔥 " : ""}${e.display_name ?? e.id}${cp ? ` (${cp})` : ""}`);
+        const w = visibleWidth(
+          `${e.access === "free_unlimited" ? "🔥 " : ""}${e.display_name ?? e.id}${cp ? ` (${cp})` : ""}`,
+        );
         if (w > nameColWidth) nameColWidth = w;
       }
       nameColWidth = Math.min(32, nameColWidth);
@@ -269,7 +286,9 @@ export function installModelPicker(): void {
         }
       }
       // Align scroll counter and drop redundant "Model Name:" prefix on the detail line.
-      const counter = kids.find((c) => typeof c.text === "string" && /^\s*\(\d+\/\d+\)\s*$/.test(c.text.replace(/\x1b\[[0-9;]*m/g, "")));
+      const counter = kids.find(
+        (c) => typeof c.text === "string" && /^\s*\(\d+\/\d+\)\s*$/.test(c.text.replace(/\x1b\[[0-9;]*m/g, "")),
+      );
       if (counter?.setText) {
         counter.setText(style("dim", `  ${this.selectedIndex + 1} / ${items.length}`));
       }
@@ -296,13 +315,19 @@ export function installModelPicker(): void {
     if (cached) {
       const notice = style("dim", `  ${CACHED_LIST_PICKER_NOTICE}`);
       const statusChild = kids.find(
-        (c) => typeof c.text === "string" && (c.text.includes("Model catalogs refreshed.") || c.text.includes("Refreshing model catalogs")),
+        (c) =>
+          typeof c.text === "string" &&
+          (c.text.includes("Model catalogs refreshed.") || c.text.includes("Refreshing model catalogs")),
       );
       if (statusChild?.setText) {
         statusChild.setText(notice);
       } else if (!kids.some((c) => typeof c.text === "string" && c.text.includes(CACHED_LIST_PICKER_NOTICE))) {
         const TextCtor = kids.find((c) => typeof c.setText === "function")?.constructor as
-          | (new (t: string, x: number, y: number) => { text?: string; setText?(t: string): void })
+          | (new (
+              t: string,
+              x: number,
+              y: number,
+            ) => { text?: string; setText?(t: string): void })
           | undefined;
         if (TextCtor) kids.push(new TextCtor(notice, 0, 0));
       }

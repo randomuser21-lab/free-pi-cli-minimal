@@ -2,9 +2,9 @@
 // scripts/sync-public-cli.ts from packages/shared/src/index.ts; do not edit here.
 // Server-only modules (tiers, lane, and the full config) are not part of this package.
 export * from "./api";
-export * from "./errors";
 export * from "./config";
-export * from "./version";
-export * from "./credits";
-export * from "./money";
 export * from "./credit-tiers";
+export * from "./credits";
+export * from "./errors";
+export * from "./money";
+export * from "./version";

@@ -1,7 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { parseSkillBlock, type ExtensionAPI, type InlineExtension } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type InlineExtension, parseSkillBlock } from "@earendil-works/pi-coding-agent";
+import {
+  type BigTurnChoice,
+  type BigTurnGuard,
+  CANCEL,
+  COMPACT,
+  createBigTurnGuard,
+  FRESH,
+  roughTokens,
+  SEND,
+} from "../src/big-turn";
 import { checkBigTurnInput, createFreePiCommandsExtension } from "../src/commands";
-import { CANCEL, COMPACT, createBigTurnGuard, FRESH, roughTokens, SEND, type BigTurnChoice, type BigTurnGuard } from "../src/big-turn";
 import type { CatalogModel } from "../src/provider";
 import type { SavedCreditsGuard } from "../src/saved-credits";
 import { createSkillToolExtension, SKILL_TOOL_NAME } from "../src/skill-tool";
@@ -10,9 +19,24 @@ const release = "a".repeat(64);
 const name = "references/ref.md";
 const id = "browser-extension";
 const resource = `${release}/${id}/${name}`;
-const skill = { kind: "skill", id, description: "Build extensions", release, variant: "default", content: "Use MV3.", resources: [{ name, handle: resource }] };
+const skill = {
+  kind: "skill",
+  id,
+  description: "Build extensions",
+  release,
+  variant: "default",
+  content: "Use MV3.",
+  resources: [{ name, handle: resource }],
+};
 
-function setup(answer: (body: any) => unknown | Promise<unknown>, provider = "free-pi", token = "jwt", extra: InlineExtension[] = [], before: InlineExtension[] = [], bigTurn?: { guard: BigTurnGuard; freeModels?: () => Array<{ provider: string; id: string }> }) {
+function setup(
+  answer: (body: any) => unknown | Promise<unknown>,
+  provider = "free-pi",
+  token = "jwt",
+  extra: InlineExtension[] = [],
+  before: InlineExtension[] = [],
+  bigTurn?: { guard: BigTurnGuard; freeModels?: () => Array<{ provider: string; id: string }> },
+) {
   const handlers: Record<string, ((...args: any[]) => any)[]> = {};
   const entries: any[] = [];
   const requests: { url: string; init: RequestInit; body: any }[] = [];
@@ -23,12 +47,16 @@ function setup(answer: (body: any) => unknown | Promise<unknown>, provider = "fr
   let contextTokens = 0;
   let selectAnswer: string | undefined;
   const ctx = {
-    model: { provider, id: "model-x" }, cwd: "/work/private-path", isProjectTrusted: () => true,
+    model: { provider, id: "model-x" },
+    cwd: "/work/private-path",
+    isProjectTrusted: () => true,
     sessionManager: { getBranch: () => entries, getSessionId: () => "test-session" },
     getContextUsage: () => ({ tokens: contextTokens }),
     modelRegistry: { find: () => ({ provider: "free-pi", id: "free-model" }) },
     isIdle: () => true,
-    compact: (options: unknown) => { compactCalls.push(options); },
+    compact: (options: unknown) => {
+      compactCalls.push(options);
+    },
     ui: {
       addAutocompleteProvider: () => {},
       notify: () => {},
@@ -42,11 +70,17 @@ function setup(answer: (body: any) => unknown | Promise<unknown>, provider = "fr
   };
   let tool: any;
   const pi = {
-    registerTool(t: any) { tool = t; },
-    on(event: string, cb: (...args: any[]) => any) { (handlers[event] ??= []).push(cb); },
+    registerTool(t: any) {
+      tool = t;
+    },
+    on(event: string, cb: (...args: any[]) => any) {
+      (handlers[event] ??= []).push(cb);
+    },
     getCommands: () => [{ name: "skill:local", source: "skill" }],
     getActiveTools: () => activeTools,
-    appendEntry(type: string, data: unknown) { entries.push({ type: "custom", customType: type, data }); },
+    appendEntry(type: string, data: unknown) {
+      entries.push({ type: "custom", customType: type, data });
+    },
     registerCommand() {},
     registerMcpServer() {},
     getMcpServers: () => [],
@@ -59,11 +93,16 @@ function setup(answer: (body: any) => unknown | Promise<unknown>, provider = "fr
     return response instanceof Response ? response : Response.json(response);
   }) as typeof fetch;
   const skillOptions: Parameters<typeof createSkillToolExtension>[0] = {
-    baseUrl: "https://api.test", getToken: () => token, fetchImpl,
-    version: "1.0.0", stacks: () => ["flutter-mobile"], publicTools: ["read", "edit", SKILL_TOOL_NAME],
+    baseUrl: "https://api.test",
+    getToken: () => token,
+    fetchImpl,
+    version: "1.0.0",
+    stacks: () => ["flutter-mobile"],
+    publicTools: ["read", "edit", SKILL_TOOL_NAME],
   };
-  if (bigTurn) skillOptions.checkBigTurnInput = (pi, context, measuredText, restoreText) =>
-    checkBigTurnInput(bigTurn.guard, bigTurn.freeModels, pi, context, measuredText, restoreText);
+  if (bigTurn)
+    skillOptions.checkBigTurnInput = (pi, context, measuredText, restoreText) =>
+      checkBigTurnInput(bigTurn.guard, bigTurn.freeModels, pi, context, measuredText, restoreText);
   for (const addon of before) {
     if (typeof addon === "function") addon(pi);
     else addon.factory(pi);
@@ -77,20 +116,30 @@ function setup(answer: (body: any) => unknown | Promise<unknown>, provider = "fr
   }
   for (const handler of handlers.session_start ?? []) handler({}, ctx);
   return {
-    requests, entries, ctx, tool,
-    setActiveTools: (tools: string[]) => { activeTools = tools; },
-    setContextTokens: (tokens: number) => { contextTokens = tokens; },
-    setSelectAnswer: (answer: string | undefined) => { selectAnswer = answer; },
+    requests,
+    entries,
+    ctx,
+    tool,
+    setActiveTools: (tools: string[]) => {
+      activeTools = tools;
+    },
+    setContextTokens: (tokens: number) => {
+      contextTokens = tokens;
+    },
+    setSelectAnswer: (answer: string | undefined) => {
+      selectAnswer = answer;
+    },
     editorTexts,
     compactCalls,
-    waitForEditorText: (text: string) => new Promise<void>(resolve => {
-      if (editorTexts.includes(text)) return resolve();
-      const waiters = editorWaiters.get(text) ?? [];
-      waiters.push(resolve);
-      editorWaiters.set(text, waiters);
-    }),
+    waitForEditorText: (text: string) =>
+      new Promise<void>((resolve) => {
+        if (editorTexts.includes(text)) return resolve();
+        const waiters = editorWaiters.get(text) ?? [];
+        waiters.push(resolve);
+        editorWaiters.set(text, waiters);
+      }),
     emit: async (event: string, data: any = {}) => {
-      let result;
+      let result: any;
       for (const handler of handlers[event] ?? []) result = await handler(data, ctx);
       return result;
     },
@@ -106,7 +155,11 @@ function setup(answer: (body: any) => unknown | Promise<unknown>, provider = "fr
     },
     run: async (args: object, signal?: AbortSignal, toolCallId = "call", recordOrigin = true) => {
       if (recordOrigin) {
-        const message = { role: "assistant", provider: ctx.model.provider, content: [{ type: "toolCall", id: toolCallId, name: SKILL_TOOL_NAME, arguments: args }] };
+        const message = {
+          role: "assistant",
+          provider: ctx.model.provider,
+          content: [{ type: "toolCall", id: toolCallId, name: SKILL_TOOL_NAME, arguments: args }],
+        };
         for (const handler of handlers.message_end ?? []) handler({ message }, ctx);
       }
       return tool.execute(toolCallId, args, signal, undefined, ctx);
@@ -131,15 +184,20 @@ describe("find_skill", () => {
   });
 
   test("sends only public capabilities and a short query, then loads the pinned reference", async () => {
-    const s = setup(body => body.resource ? { kind: "resource", name, release, id, content: "Appendix" } : skill);
+    const s = setup((body) => (body.resource ? { kind: "resource", name, release, id, content: "Appendix" } : skill));
     const found = await s.run({ query: "Build a Firefox add-on" });
     const request = s.requests[0]!;
     expect(request.url).toBe("https://api.test/tools/skills");
     expect(request.init.redirect).toBe("error");
     expect(new Headers(request.init.headers).get("authorization")).toBe("Bearer jwt");
     expect(request.body).toEqual({
-      query: "Build a Firefox add-on", client: "cli", model: "model-x", tools: ["read", "edit", SKILL_TOOL_NAME],
-      stacks: ["flutter-mobile"], platform: process.platform, version: "1.0.0",
+      query: "Build a Firefox add-on",
+      client: "cli",
+      model: "model-x",
+      tools: ["read", "edit", SKILL_TOOL_NAME],
+      stacks: ["flutter-mobile"],
+      platform: process.platform,
+      version: "1.0.0",
     });
     expect(found.content[0].text).toContain("MV3");
     expect(s.entries.at(-1).data.pins).toEqual([{ id, release }]);
@@ -168,15 +226,29 @@ describe("find_skill", () => {
     const checks: number[] = [];
     const longGuide = { ...skill, content: "Browser extension guidance. ".repeat(160) };
     const savedCredits: SavedCreditsGuard = {
-      check: async () => { timeline.push("saved-credits"); return { decision: "send" }; },
-      accept: () => {}, reset: () => {}, mode: () => "ask", setMode: () => true,
+      check: async () => {
+        timeline.push("saved-credits");
+        return { decision: "send" };
+      },
+      accept: () => {},
+      reset: () => {},
+      mode: () => "ask",
+      setMode: () => true,
     };
     const freeModel = { provider: "free-pi", id: "free-model" };
     const premiumModel: CatalogModel = {
-      id: "premium-model", name: "Premium", tier: "premium", access: "premium_only",
-      input_credits_per_mtok: 1_000, output_credits_per_mtok: 1_000,
+      id: "premium-model",
+      name: "Premium",
+      tier: "premium",
+      access: "premium_only",
+      input_credits_per_mtok: 1_000,
+      output_credits_per_mtok: 1_000,
     };
-    const guard = createBigTurnGuard({ providerName: "free-pi", models: () => [premiumModel], getBalance: async () => 100_000 });
+    const guard = createBigTurnGuard({
+      providerName: "free-pi",
+      models: () => [premiumModel],
+      getBalance: async () => 100_000,
+    });
     await guard.check({ model: freeModel, sessionId: "test-session", inputTokens: 10, select: async () => SEND });
     const bigTurn: BigTurnGuard = {
       attach: guard.attach,
@@ -184,16 +256,32 @@ describe("find_skill", () => {
         timeline.push("big-turn");
         checks.push(inputTokens);
         return guard.check({
-          model: { provider: "free-pi", id: premiumModel.id }, sessionId: "test-session", inputTokens,
+          model: { provider: "free-pi", id: premiumModel.id },
+          sessionId: "test-session",
+          inputTokens,
           select: async () => SEND,
         });
       },
       startFresh: guard.startFresh,
     };
     const commands = createFreePiCommandsExtension({
-      baseUrl: "https://api.test", getToken: () => "jwt", savedCredits, bigTurn, deferSkillBigTurn: true,
+      baseUrl: "https://api.test",
+      getToken: () => "jwt",
+      savedCredits,
+      bigTurn,
+      deferSkillBigTurn: true,
     });
-    const s = setup(body => { timeline.push("skill-fetch"); return longGuide; }, "free-pi", "jwt", [], [commands], { guard: bigTurn });
+    const s = setup(
+      (_body) => {
+        timeline.push("skill-fetch");
+        return longGuide;
+      },
+      "free-pi",
+      "jwt",
+      [],
+      [commands],
+      { guard: bigTurn },
+    );
     s.ctx.model.id = premiumModel.id;
     s.setSelectAnswer(SEND);
     s.setContextTokens(19_500);
@@ -206,7 +294,7 @@ describe("find_skill", () => {
     expect(result.action).toBe("transform");
     expect(result.text).toContain(longGuide.content);
     expect(s.requests).toHaveLength(1);
-    expect(s.entries.filter(entry => entry.customType === "freepi_skill_pins")).toHaveLength(1);
+    expect(s.entries.filter((entry) => entry.customType === "freepi_skill_pins")).toHaveLength(1);
     expect(s.entries.at(-1).data.pins).toEqual([{ id, release }]);
   });
 
@@ -214,11 +302,17 @@ describe("find_skill", () => {
     const checks: number[] = [];
     const guard: BigTurnGuard = {
       attach: () => {},
-      check: async args => { checks.push(args.inputTokens); return "send"; },
+      check: async (args) => {
+        checks.push(args.inputTokens);
+        return "send";
+      },
       startFresh: async () => {},
     };
     const commands = createFreePiCommandsExtension({
-      baseUrl: "https://api.test", getToken: () => "jwt", bigTurn: guard, deferSkillBigTurn: true,
+      baseUrl: "https://api.test",
+      getToken: () => "jwt",
+      bigTurn: guard,
+      deferSkillBigTurn: true,
     });
     const s = setup(() => skill, "free-pi", "jwt", [], [commands], { guard });
     s.setContextTokens(100);
@@ -241,33 +335,68 @@ describe("find_skill", () => {
       const checks: number[] = [];
       const freeModel = { provider: "free-pi", id: "free-model" };
       const premiumModel: CatalogModel = {
-        id: "premium-model", name: "Premium", tier: "premium", access: "premium_only",
-        input_credits_per_mtok: 1_000, output_credits_per_mtok: 1_000,
+        id: "premium-model",
+        name: "Premium",
+        tier: "premium",
+        access: "premium_only",
+        input_credits_per_mtok: 1_000,
+        output_credits_per_mtok: 1_000,
       };
-      const guard = createBigTurnGuard({ providerName: "free-pi", models: () => [premiumModel], getBalance: async () => 100_000 });
+      const guard = createBigTurnGuard({
+        providerName: "free-pi",
+        models: () => [premiumModel],
+        getBalance: async () => 100_000,
+      });
       await guard.check({ model: freeModel, sessionId: "test-session", inputTokens: 10, select: async () => SEND });
       const answer = choice === "cancel" ? CANCEL : choice === "fresh" ? FRESH : COMPACT;
       const savedCredits: SavedCreditsGuard = {
-        check: async () => { timeline.push("saved-credits"); return { decision: "send" }; },
-        accept: () => {}, reset: () => {}, mode: () => "ask", setMode: () => true,
+        check: async () => {
+          timeline.push("saved-credits");
+          return { decision: "send" };
+        },
+        accept: () => {},
+        reset: () => {},
+        mode: () => "ask",
+        setMode: () => true,
       };
       const bigTurn: BigTurnGuard = {
         attach: guard.attach,
-        check: async args => {
+        check: async (args) => {
           timeline.push("big-turn");
           checks.push(args.inputTokens);
-          return guard.check({ ...args, model: { provider: "free-pi", id: premiumModel.id }, sessionId: "test-session" });
+          return guard.check({
+            ...args,
+            model: { provider: "free-pi", id: premiumModel.id },
+            sessionId: "test-session",
+          });
         },
-        startFresh: async () => { await guard.startFresh(); timeline.push("fresh-start"); },
+        startFresh: async () => {
+          await guard.startFresh();
+          timeline.push("fresh-start");
+        },
       };
       const commands = createFreePiCommandsExtension({
-        baseUrl: "https://api.test", getToken: () => "jwt", savedCredits, bigTurn,
+        baseUrl: "https://api.test",
+        getToken: () => "jwt",
+        savedCredits,
+        bigTurn,
         deferSkillBigTurn: true,
         freeModels: () => [{ provider: "free-pi", id: "free-model" }],
       });
-      const s = setup(body => { timeline.push("skill-fetch"); return longGuide; }, "free-pi", "jwt", [], [commands], {
-        guard: bigTurn, freeModels: () => [{ provider: "free-pi", id: "free-model" }],
-      });
+      const s = setup(
+        (_body) => {
+          timeline.push("skill-fetch");
+          return longGuide;
+        },
+        "free-pi",
+        "jwt",
+        [],
+        [commands],
+        {
+          guard: bigTurn,
+          freeModels: () => [{ provider: "free-pi", id: "free-model" }],
+        },
+      );
       s.ctx.model.id = premiumModel.id;
       s.setSelectAnswer(answer);
       s.setContextTokens(context);
@@ -284,24 +413,35 @@ describe("find_skill", () => {
       expect(s.editorTexts.at(-1)).toBe(raw);
       expect(JSON.stringify(result)).not.toContain(longGuide.content);
       expect(s.requests).toHaveLength(1);
-      expect(s.entries.filter(entry => entry.customType === "freepi_skill_pins")).toHaveLength(0);
-      expect(timeline).toEqual(["saved-credits", "skill-fetch", "big-turn", ...(choice === "fresh" ? ["fresh-start"] : [])]);
+      expect(s.entries.filter((entry) => entry.customType === "freepi_skill_pins")).toHaveLength(0);
+      expect(timeline).toEqual([
+        "saved-credits",
+        "skill-fetch",
+        "big-turn",
+        ...(choice === "fresh" ? ["fresh-start"] : []),
+      ]);
       if (choice === "compact") expect(s.compactCalls).toHaveLength(1);
     }
   });
 
   test("only resolves reviewed local helper names, without executing anything", async () => {
     const s = setup(() => ({ ...skill, content: "node {{helper:validate-findings.cjs}}" }));
-    expect(JSON.parse((await s.run({ id })).content[0].text).content).toMatch(/skill-helpers[\\/]validate-findings\.cjs/);
+    expect(JSON.parse((await s.run({ id })).content[0].text).content).toMatch(
+      /skill-helpers[\\/]validate-findings\.cjs/,
+    );
     expect((await setup(() => ({ ...skill, content: "{{helper:../unknown}}" })).run({ id })).isError).toBe(true);
   });
 
   test("refuses malformed, mismatched, redirected and oversized responses", async () => {
     for (const response of [
-      { ...skill, id: "../etc" }, { ...skill, release: "bad" }, { ...skill, id: "other" },
+      { ...skill, id: "../etc" },
+      { ...skill, release: "bad" },
+      { ...skill, id: "other" },
       { ...skill, resources: [{ name, handle: "https://example.test" }] },
-      new Response("", { status: 302 }), new Response("x".repeat(128 * 1024 + 1)),
-    ]) expect((await setup(() => response).run({ id })).isError).toBe(true);
+      new Response("", { status: 302 }),
+      new Response("x".repeat(128 * 1024 + 1)),
+    ])
+      expect((await setup(() => response).run({ id })).isError).toBe(true);
   });
 
   test("forwards a serving-model hint until the model changes", async () => {
@@ -317,7 +457,7 @@ describe("find_skill", () => {
 
   test("initializes profile tracking from the first real provider request", async () => {
     const profile = "c".repeat(24);
-    const s = setup(body => body.profile === profile ? { ...skill, content: "Profile matched" } : skill);
+    const s = setup((body) => (body.profile === profile ? { ...skill, content: "Profile matched" } : skill));
     const model = s.ctx.model;
     s.ctx.model = undefined as any;
     await s.emit("session_start", { reason: "new" });
@@ -331,7 +471,7 @@ describe("find_skill", () => {
 
   test("ignores a provider profile response from a model selected away mid-request", async () => {
     const profile = "d".repeat(24);
-    const s = setup(body => body.profile === profile ? { ...skill, content: "Stale profile body" } : skill);
+    const s = setup((body) => (body.profile === profile ? { ...skill, content: "Stale profile body" } : skill));
     await s.emit("before_provider_request", { payload: { messages: [] } });
     s.ctx.model = { provider: "free-pi", id: "model-y" } as any;
     await s.emit("model_select", { model: s.ctx.model });
@@ -343,7 +483,7 @@ describe("find_skill", () => {
 
   test("revalidates after compaction and respects a later recall without injecting stale instructions", async () => {
     let recalled = false;
-    const s = setup(() => recalled ? { kind: "none" } : skill);
+    const s = setup(() => (recalled ? { kind: "none" } : skill));
     await s.run({ id });
     s.entries.push({ type: "compaction" });
     s.emit("session_start");
@@ -359,7 +499,7 @@ describe("find_skill", () => {
   test("overflow retry restores the latest guide through context without before_agent_start", async () => {
     const newerRelease = "b".repeat(64);
     let current = skill;
-    const s = setup(body => body.release === release ? skill : current);
+    const s = setup((body) => (body.release === release ? skill : current));
     await s.run({ id });
     current = { ...skill, release: newerRelease, content: "Unpinned newer guide", resources: [] };
 
@@ -379,7 +519,7 @@ describe("find_skill", () => {
 
   test("overflow context restoration omits recalled guides and respects activation and local guards", async () => {
     let recalled = false;
-    const recalledSession = setup(body => body.release === release && recalled ? { kind: "none" } : skill);
+    const recalledSession = setup((body) => (body.release === release && recalled ? { kind: "none" } : skill));
     await recalledSession.run({ id });
     recalled = true;
     const recalledMessages = [{ role: "user", content: "Continue after recall" }];
@@ -403,7 +543,8 @@ describe("find_skill", () => {
 
   test("overflow recovery ignores resource and stale variant results but skips the current guide", async () => {
     const toolResult = (value: unknown) => ({
-      role: "toolResult", toolName: SKILL_TOOL_NAME,
+      role: "toolResult",
+      toolName: SKILL_TOOL_NAME,
       content: [{ type: "text", text: JSON.stringify(value) }],
     });
     const scenarios = [
@@ -411,15 +552,33 @@ describe("find_skill", () => {
       { present: toolResult({ ...skill, variant: "older", content: "Older variant text" }), inject: true },
       { present: toolResult(skill), inject: false },
       {
-        present: { role: "custom", customType: "freepi-skill", display: false, content: skill.content, details: { id, release } },
+        present: {
+          role: "custom",
+          customType: "freepi-skill",
+          display: false,
+          content: skill.content,
+          details: { id, release },
+        },
         inject: false,
       },
       {
-        present: { role: "custom", customType: "freepi-skill", display: false, content: skill.content, details: { id, release, variant: "older" } },
+        present: {
+          role: "custom",
+          customType: "freepi-skill",
+          display: false,
+          content: skill.content,
+          details: { id, release, variant: "older" },
+        },
         inject: true,
       },
       {
-        present: { role: "custom", customType: "freepi-skill", display: false, content: "Older custom guide", details: { id, release } },
+        present: {
+          role: "custom",
+          customType: "freepi-skill",
+          display: false,
+          content: "Older custom guide",
+          details: { id, release },
+        },
         inject: true,
       },
     ];
@@ -429,7 +588,12 @@ describe("find_skill", () => {
       const context = await contextAfterOverflow(s, [scenario.present]);
       expect(context).toHaveLength(scenario.inject ? 2 : 1);
       if (scenario.inject) {
-        expect(context.at(-1)).toMatchObject({ role: "custom", customType: "freepi-skill", content: skill.content, details: { id, release } });
+        expect(context.at(-1)).toMatchObject({
+          role: "custom",
+          customType: "freepi-skill",
+          content: skill.content,
+          details: { id, release },
+        });
       } else {
         expect(context).toEqual([scenario.present]);
       }
@@ -439,7 +603,7 @@ describe("find_skill", () => {
 
   test("does not retry after a failure in the same user turn, recovers next turn", async () => {
     let available = false;
-    const s = setup(() => available ? skill : new Response("", { status: 503 }));
+    const s = setup(() => (available ? skill : new Response("", { status: 503 })));
     expect((await s.run({ id })).isError).toBe(true);
     expect((await s.run({ id })).content[0].text).toContain("already failed");
     expect(s.requests).toHaveLength(1);
@@ -454,12 +618,17 @@ describe("find_skill", () => {
   test("a repeated query for a pinned id cannot replace or expose a newer release", async () => {
     const newerRelease = "b".repeat(64);
     let queryCount = 0;
-    const s = setup(body => {
+    const s = setup((body) => {
       if (body.id === id && body.release === release) return skill;
       queryCount++;
       return queryCount === 1
         ? skill
-        : { ...skill, release: newerRelease, content: "NEW RELEASE CONTENT", resources: [{ name, handle: `${newerRelease}/${id}/${name}` }] };
+        : {
+            ...skill,
+            release: newerRelease,
+            content: "NEW RELEASE CONTENT",
+            resources: [{ name, handle: `${newerRelease}/${id}/${name}` }],
+          };
     });
     await s.run({ query: "first matching lookup" });
     const repeated = await s.run({ query: "repeat matching lookup" });
@@ -467,20 +636,27 @@ describe("find_skill", () => {
     expect(repeated.content[0].text).not.toContain("NEW RELEASE CONTENT");
     expect(repeated.content[0].text).not.toContain(newerRelease);
     expect(s.entries.at(-1).data.pins).toEqual([{ id, release }]);
-    expect(s.requests.slice(1).some(r => r.body.id === id && r.body.release === release)).toBe(true);
+    expect(s.requests.slice(1).some((r) => r.body.id === id && r.body.release === release)).toBe(true);
   });
 
   test("concurrent lookups cannot replace a revision pin accepted by the first result", async () => {
     const newerRelease = "c".repeat(64);
     let calls = 0;
     let releaseStale: (() => void) | undefined;
-    const staleReady = new Promise<void>(resolve => { releaseStale = resolve; });
-    const s = setup(async body => {
+    const staleReady = new Promise<void>((resolve) => {
+      releaseStale = resolve;
+    });
+    const s = setup(async (body) => {
       if (body.id === id && body.release === release) return skill;
       calls++;
       if (calls === 1) {
         await staleReady;
-        return { ...skill, release: newerRelease, content: "STALE CONCURRENT RELEASE", resources: [{ name, handle: `${newerRelease}/${id}/${name}` }] };
+        return {
+          ...skill,
+          release: newerRelease,
+          content: "STALE CONCURRENT RELEASE",
+          resources: [{ name, handle: `${newerRelease}/${id}/${name}` }],
+        };
       }
       return skill;
     });
@@ -497,12 +673,19 @@ describe("find_skill", () => {
   test("a concurrent exact lookup rechecks the pin accepted while it was pending", async () => {
     const newerRelease = "d".repeat(64);
     let releasePending: (() => void) | undefined;
-    const pending = new Promise<void>(resolve => { releasePending = resolve; });
-    const s = setup(async body => {
+    const pending = new Promise<void>((resolve) => {
+      releasePending = resolve;
+    });
+    const s = setup(async (body) => {
       if (body.id === id && body.release === release) return skill;
       if (body.id === id) {
         await pending;
-        return { ...skill, release: newerRelease, content: "UNPINNED EXACT RESULT", resources: [{ name, handle: `${newerRelease}/${id}/${name}` }] };
+        return {
+          ...skill,
+          release: newerRelease,
+          content: "UNPINNED EXACT RESULT",
+          resources: [{ name, handle: `${newerRelease}/${id}/${name}` }],
+        };
       }
       return skill;
     });
@@ -526,7 +709,9 @@ describe("find_skill", () => {
 
   test("a lookup started before session_start cannot append its result to the new session", async () => {
     let complete: ((value: unknown) => void) | undefined;
-    const pendingReply = new Promise<unknown>(resolve => { complete = resolve; });
+    const pendingReply = new Promise<unknown>((resolve) => {
+      complete = resolve;
+    });
     const s = setup(() => pendingReply);
     const lookup = s.run({ query: "old session skill" });
     s.emit("session_start");
@@ -540,7 +725,7 @@ describe("find_skill", () => {
 
   test("an unvaulted credential is never sent in a search", async () => {
     const s = setup(() => skill);
-    const query = "read this with ghp_" + "w".repeat(36);
+    const query = `read this with ghp_${"w".repeat(36)}`;
     expect((await s.run({ query })).isError).toBe(true);
     expect(s.requests).toHaveLength(0);
   });
@@ -559,7 +744,9 @@ describe("find_skill", () => {
 
   test("a guide keeps its release while a model change selects a different body", async () => {
     const flash = "1".repeat(24);
-    const s = setup(body => body.profile === flash ? { ...skill, content: "Flash instructions", variant: flash } : skill);
+    const s = setup((body) =>
+      body.profile === flash ? { ...skill, content: "Flash instructions", variant: flash } : skill,
+    );
     await s.emit("before_provider_request", { payload: { messages: [] } });
     await s.emit("after_provider_response", { headers: { "x-freepi-skill-profile": flash } });
     expect((await s.run({ id })).content[0].text).toContain("Flash instructions");
@@ -572,7 +759,9 @@ describe("find_skill", () => {
   });
 
   test("a resumed session can reopen a returned resource from its pinned guide", async () => {
-    const s = setup(body => body.resource ? { kind: "resource", name, release, id, content: "Appendix after resume" } : skill);
+    const s = setup((body) =>
+      body.resource ? { kind: "resource", name, release, id, content: "Appendix after resume" } : skill,
+    );
     await s.run({ query: "load guide and resource" });
     s.emit("session_start", { reason: "resume" });
     const resourceResult = await s.run({ resource });
@@ -581,10 +770,14 @@ describe("find_skill", () => {
   });
 
   test("session tree changes cannot reuse resource handles from another branch", async () => {
-    const branchA = setup(body => body.resource ? { kind: "resource", name, release, id, content: "Branch A resource" } : skill);
+    const branchA = setup((body) =>
+      body.resource ? { kind: "resource", name, release, id, content: "Branch A resource" } : skill,
+    );
     await branchA.run({ query: "load branch A guide" });
     branchA.entries.splice(0, branchA.entries.length, {
-      type: "custom", customType: "freepi_skill_pins", data: { pins: [{ id: "other-guide", release: "b".repeat(64) }] },
+      type: "custom",
+      customType: "freepi_skill_pins",
+      data: { pins: [{ id: "other-guide", release: "b".repeat(64) }] },
     });
     await branchA.emit("session_tree", { newLeafId: "branch-b", oldLeafId: "branch-a" });
     const requestsBefore = branchA.requests.length;
@@ -616,5 +809,4 @@ describe("find_skill", () => {
     expect(parseSkillBlock(withoutArgs.text)?.name).toBe(id);
     expect(withoutArgs.text.endsWith("</skill>")).toBe(true);
   });
-
 });

@@ -4,7 +4,17 @@
 // package without mutating packages/cli/dist/, and also verifies scripts/check-cli-bundle.ts
 // and split-chunk fast-path isolation.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HELP_TEXT, versionLine } from "../src/cli-text";
@@ -61,7 +71,12 @@ function homeEnv(home: string, extra: Record<string, string | undefined> = {}): 
   return cleanEnv({ HOME: home, USERPROFILE: home, ...extra });
 }
 
-async function runNode(entry: string, args: string[], env: Record<string, string | undefined> = {}, timeoutMs = 15_000) {
+async function runNode(
+  entry: string,
+  args: string[],
+  env: Record<string, string | undefined> = {},
+  timeoutMs = 15_000,
+) {
   const proc = Bun.spawn(["node", entry, ...args], {
     stdin: "ignore",
     stdout: "pipe",
@@ -203,14 +218,10 @@ describe("built dist/index.js artifact under Node", () => {
       const res = await runDist(["logout"], homeEnv(home, { FREEPI_BASE_URL: baseUrl }));
       expect(res.stderr).toBe("");
       expect(res.code).toBe(0);
-      expect(calls).toEqual([
-        { method: "POST", path: "/auth/logout-all", auth: "Bearer dist-logout-jwt" },
-      ]);
+      expect(calls).toEqual([{ method: "POST", path: "/auth/logout-all", auth: "Bearer dist-logout-jwt" }]);
       expect(existsSync(credPath)).toBe(false);
     } finally {
       server.stop(true);
     }
   }, 15_000);
-
-
 });

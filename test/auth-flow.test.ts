@@ -166,7 +166,9 @@ describe("startDeviceFlow", () => {
   test("HTTP 500 -> throws with the status after exactly ONE request (retry is network-only; HTTP responses are returned as-is)", async () => {
     const stub = startScriptedStub([{ status: 500 }]);
     try {
-      await expect(startDeviceFlow(stub.url)).rejects.toThrow("Freepi is having trouble right now (HTTP 500). Try again in a minute.");
+      await expect(startDeviceFlow(stub.url)).rejects.toThrow(
+        "Freepi is having trouble right now (HTTP 500). Try again in a minute.",
+      );
       // The whole point of postJsonRetry's contract: a server that ANSWERED
       // must not be hammered three more times just because it answered 5xx.
       expect(stub.requests.length).toBe(1);
@@ -221,7 +223,16 @@ describe("pollForToken — response branches", () => {
     let clock = 0;
     const sleeps: number[] = [];
     try {
-      const token = await pollForToken(stub.url, "sess-1", 2, async (ms) => { sleeps.push(ms); clock += ms; }, { now: () => clock, slowAfterMs: 3000 });
+      const token = await pollForToken(
+        stub.url,
+        "sess-1",
+        2,
+        async (ms) => {
+          sleeps.push(ms);
+          clock += ms;
+        },
+        { now: () => clock, slowAfterMs: 3000 },
+      );
       expect(token).toBe("jwt-slow");
       expect(sleeps).toEqual([2000, 2000, 10000]);
     } finally {
@@ -235,9 +246,19 @@ describe("pollForToken — response branches", () => {
     const polls: number[] = [];
     const fetchImpl = (async () => {
       polls.push(clock);
-      return new Response(JSON.stringify(clock >= 24_000 ? { token: "jwt-late" } : { status: "pending" }), { status: 200 });
+      return new Response(JSON.stringify(clock >= 24_000 ? { token: "jwt-late" } : { status: "pending" }), {
+        status: 200,
+      });
     }) as unknown as typeof fetch;
-    const token = await pollForToken("http://x", "sess-1", 10, async (ms) => { clock += ms; }, { now: () => clock, deadline: 25_000, fetchImpl, pollSecret: "s" });
+    const token = await pollForToken(
+      "http://x",
+      "sess-1",
+      10,
+      async (ms) => {
+        clock += ms;
+      },
+      { now: () => clock, deadline: 25_000, fetchImpl, pollSecret: "s" },
+    );
     expect(token).toBe("jwt-late");
     expect(polls).toEqual([0, 10_000, 20_000, 25_000]);
   });
@@ -245,8 +266,21 @@ describe("pollForToken — response branches", () => {
   test("web connect: still pending after the final deadline poll times out", async () => {
     let clock = 0;
     let polls = 0;
-    const fetchImpl = (async () => { polls++; return new Response(JSON.stringify({ status: "pending" }), { status: 200 }); }) as unknown as typeof fetch;
-    await expect(pollForToken("http://x", "sess-1", 10, async (ms) => { clock += ms; }, { now: () => clock, deadline: 25_000, fetchImpl, pollSecret: "s" })).rejects.toBeInstanceOf(LoginTimeoutError);
+    const fetchImpl = (async () => {
+      polls++;
+      return new Response(JSON.stringify({ status: "pending" }), { status: 200 });
+    }) as unknown as typeof fetch;
+    await expect(
+      pollForToken(
+        "http://x",
+        "sess-1",
+        10,
+        async (ms) => {
+          clock += ms;
+        },
+        { now: () => clock, deadline: 25_000, fetchImpl, pollSecret: "s" },
+      ),
+    ).rejects.toBeInstanceOf(LoginTimeoutError);
     expect(polls).toBe(4);
   });
 
@@ -264,9 +298,7 @@ describe("pollForToken — response branches", () => {
   });
 
   test("a 200 body carrying code=consent_required -> the actionable error (twin of firstrun's 403 test)", async () => {
-    const stub = startScriptedStub([
-      { status: 200, body: { code: "consent_required", message: "consent required" } },
-    ]);
+    const stub = startScriptedStub([{ status: 200, body: { code: "consent_required", message: "consent required" } }]);
     try {
       await expect(pollForToken(stub.url, "sess-1", 0, async () => {})).rejects.toThrow(/consent_required/);
     } finally {
@@ -308,13 +340,9 @@ describe("pollForToken — response branches", () => {
   });
 
   test("502 expired_token -> DeviceCodeExpiredError so login can remint", async () => {
-    const stub = startScriptedStub([
-      { status: 502, body: { code: "upstream_error", message: "expired_token" } },
-    ]);
+    const stub = startScriptedStub([{ status: 502, body: { code: "upstream_error", message: "expired_token" } }]);
     try {
-      await expect(pollForToken(stub.url, "sess-1", 0, async () => {})).rejects.toBeInstanceOf(
-        DeviceCodeExpiredError,
-      );
+      await expect(pollForToken(stub.url, "sess-1", 0, async () => {})).rejects.toBeInstanceOf(DeviceCodeExpiredError);
     } finally {
       stub.stop();
     }
@@ -329,9 +357,15 @@ describe("pollForToken — response branches", () => {
     const slept: number[] = [];
     const slowed: number[] = [];
     try {
-      const token = await pollForToken(stub.url, "sess-1", 1, async (ms) => {
-        slept.push(ms);
-      }, { onSlowDown: (n) => slowed.push(n) });
+      const token = await pollForToken(
+        stub.url,
+        "sess-1",
+        1,
+        async (ms) => {
+          slept.push(ms);
+        },
+        { onSlowDown: (n) => slowed.push(n) },
+      );
       expect(token).toBe("jwt-sticky");
       expect(slept).toEqual([9_000, 9_000]);
       expect(slowed).toEqual([9]);
@@ -454,7 +488,11 @@ describe("checkToken", () => {
 // standard envelope. The CLI must show that text, not "HTTP 403".
 describe("server refusal text (region_unavailable and other 4xx envelopes)", () => {
   const MESSAGE = "Freepi is not available in your region.";
-  const envelope = (code: string, message: string) => ({ code, message, error: { message, code, type: "free_pi_error" } });
+  const envelope = (code: string, message: string) => ({
+    code,
+    message,
+    error: { message, code, type: "free_pi_error" },
+  });
   const region = { status: 403, body: envelope("region_unavailable", MESSAGE) };
 
   test("device start refused with region_unavailable -> throws the server message after one request", async () => {
@@ -518,11 +556,15 @@ describe("server refusal text (region_unavailable and other 4xx envelopes)", () 
   });
 
   test("consent_required keeps its actionable text, and a 5xx keeps the HTTP status line", async () => {
-    const consent = startScriptedStub([{ status: 403, body: envelope("consent_required", "consent required before sign-in") }]);
+    const consent = startScriptedStub([
+      { status: 403, body: envelope("consent_required", "consent required before sign-in") },
+    ]);
     const boom = startScriptedStub([{ status: 500, body: envelope("upstream_error", "boom") }]);
     try {
       await expect(pollForToken(consent.url, "s", 0, async () => {})).rejects.toThrow(/consent_required/);
-      await expect(startDeviceFlow(boom.url)).rejects.toThrow("Freepi is having trouble right now (HTTP 500). Try again in a minute.");
+      await expect(startDeviceFlow(boom.url)).rejects.toThrow(
+        "Freepi is having trouble right now (HTTP 500). Try again in a minute.",
+      );
     } finally {
       consent.stop();
       boom.stop();
@@ -537,7 +579,7 @@ describe("timezone and locale report", () => {
   };
   const withBrokenIntl = async (fn: () => Promise<void>) => {
     const original = Intl.DateTimeFormat;
-    (Intl as { DateTimeFormat: unknown }).DateTimeFormat = function () {
+    (Intl as { DateTimeFormat: unknown }).DateTimeFormat = () => {
       throw new Error("no ICU");
     };
     try {
@@ -584,10 +626,13 @@ describe("timezone and locale report", () => {
 
 describe("plain-language sign-in failures", () => {
   const RATE = "Too many sign-in attempts from your network. Wait a minute and try again.";
-  const UNEXPECTED = "Freepi sent an unexpected reply. If you're on public wifi, sign in to the network first, then try again.";
+  const UNEXPECTED =
+    "Freepi sent an unexpected reply. If you're on public wifi, sign in to the network first, then try again.";
 
   test("guest start 429 -> the rate-limit sentence, not the server's developer text", async () => {
-    const stub = startScriptedStub([{ status: 429, body: { code: "rate_limited", message: "too many guest-start requests" } }]);
+    const stub = startScriptedStub([
+      { status: 429, body: { code: "rate_limited", message: "too many guest-start requests" } },
+    ]);
     try {
       await expect(startGuestSession(stub.url, "4")).rejects.toThrow(RATE);
     } finally {
@@ -596,7 +641,9 @@ describe("plain-language sign-in failures", () => {
   });
 
   test("device flow 429 -> the rate-limit sentence", async () => {
-    const stub = startScriptedStub([{ status: 429, body: { code: "rate_limited", message: "too many device-flow requests" } }]);
+    const stub = startScriptedStub([
+      { status: 429, body: { code: "rate_limited", message: "too many device-flow requests" } },
+    ]);
     try {
       await expect(startDeviceFlow(stub.url)).rejects.toThrow(RATE);
     } finally {
@@ -608,7 +655,9 @@ describe("plain-language sign-in failures", () => {
     const down = startScriptedStub([{ status: 500 }]);
     const bad = startScriptedStub([{ status: 400, body: { message: "bad consent version" } }]);
     try {
-      await expect(startGuestSession(down.url, "4")).rejects.toThrow("Freepi is having trouble right now (HTTP 500). Try again in a minute.");
+      await expect(startGuestSession(down.url, "4")).rejects.toThrow(
+        "Freepi is having trouble right now (HTTP 500). Try again in a minute.",
+      );
       await expect(startGuestSession(bad.url, "4")).rejects.toThrow("bad consent version");
     } finally {
       down.stop();
@@ -928,9 +977,7 @@ describe("pollForToken — terminal error codes end the poll without retries", (
         { status: 200, body: { token: "jwt" } },
       ]);
       try {
-        await expect(pollForToken(stub.url, "sess-1", 0, async () => {})).rejects.toBeInstanceOf(
-          LoginAlreadyUsedError,
-        );
+        await expect(pollForToken(stub.url, "sess-1", 0, async () => {})).rejects.toBeInstanceOf(LoginAlreadyUsedError);
         expect(stub.requests).toHaveLength(1);
       } finally {
         stub.stop();

@@ -2,13 +2,19 @@
 // after every turn end (see index.ts). Stateless — unlike banner/inline it
 // never posts an impression, so it needs no per-instance dedup state.
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { AdsDeps } from "./api";
-import { fetchMe } from "./api";
-import { formatLowAllowanceWarning, formatVisibleAllowanceStatus, SLOW_LANE_METER_LINE, SLOW_LANE_NOTICE, usdToCredits } from "@freepi/shared/credits";
-import { formatTieredFooter, premiumExpiryWarning } from "@freepi/shared/credit-tiers";
-import { inferErrorFromRemainingBudget, mapErrorCode } from "./errors";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import type { EarnRewardSurface, MeResponse } from "@freepi/shared/api";
+import { formatTieredFooter, premiumExpiryWarning } from "@freepi/shared/credit-tiers";
+import {
+  formatLowAllowanceWarning,
+  formatVisibleAllowanceStatus,
+  SLOW_LANE_METER_LINE,
+  SLOW_LANE_NOTICE,
+  usdToCredits,
+} from "@freepi/shared/credits";
+import type { AdsDeps } from "./api";
+import { fetchMe } from "./api";
+import { inferErrorFromRemainingBudget, mapErrorCode } from "./errors";
 import { osc8, renderErrorLine, renderWarningLine, sanitizeText, type ThemeLike } from "./style";
 
 export const METER_WIDGET_ID = "freepi-meter";
@@ -66,7 +72,11 @@ function appendStreakStatus(status: string, streak: MeResponse["streak"]): strin
 }
 
 /** Footer line for an active earn reward, or undefined when there is nothing to show. Minutes are computed from ends_at at render time. */
-export function formatRewardStatus(r: EarnRewardSurface | null | undefined, now: number, columns: number): string | undefined {
+export function formatRewardStatus(
+  r: EarnRewardSurface | null | undefined,
+  now: number,
+  columns: number,
+): string | undefined {
   if (!r || typeof r.model_name !== "string") return undefined;
   const model = sanitizeText(r.model_name);
   let tail: string;
@@ -86,7 +96,7 @@ export function formatRewardStatus(r: EarnRewardSurface | null | undefined, now:
 export async function renderMeter(
   deps: AdsDeps,
   ctx: ExtensionContext,
-  opts: { now?: number; columns?: number; /** An already-fetched /me body; skips the request. */ me?: MeResponse } = {},
+  opts: { now?: number; columns?: number /** An already-fetched /me body; skips the request. */; me?: MeResponse } = {},
 ): Promise<void> {
   const me = opts.me ?? (await fetchMe(deps));
   if (opts.me && me) {
@@ -110,7 +120,11 @@ export async function renderMeter(
   ctx.ui.setStatus(METER_STATUS_KEY, undefined);
   const theme = ctx.ui.theme as ThemeLike;
   // An active earn reward owns the footer status; every branch below keeps it.
-  const reward = formatRewardStatus(me.earn_reward, opts.now ?? Date.now(), opts.columns ?? (process.stdout.columns || 80));
+  const reward = formatRewardStatus(
+    me.earn_reward,
+    opts.now ?? Date.now(),
+    opts.columns ?? (process.stdout.columns || 80),
+  );
   if (reward) ctx.ui.setStatus(METER_STATUS_KEY, reward);
   const credit = typeof me.credit_usd === "number" ? me.credit_usd : undefined;
   const token = await deps.getToken();
@@ -153,9 +167,7 @@ export async function renderMeter(
       me.streak,
     );
     ctx.ui.setStatus(METER_STATUS_KEY, reward ?? theme.fg("muted", fallbackStatus));
-    ctx.ui.setWidget(METER_WIDGET_ID, [
-      renderWarningLine(`${SLOW_LANE_NOTICE}${buyMore(me.buy_url)}`, theme),
-    ]);
+    ctx.ui.setWidget(METER_WIDGET_ID, [renderWarningLine(`${SLOW_LANE_NOTICE}${buyMore(me.buy_url)}`, theme)]);
     return;
   }
   if (
@@ -167,33 +179,31 @@ export async function renderMeter(
     if (!Number.isNaN(refill.getTime()) && me.lane !== "wait") {
       const left = me.remaining_credits_today;
       // Purchased credits ride along in the footer as Premium credits; the low warning below stays on free credits.
-      const bought = typeof me.bonus_credits === "number" && me.bonus_credits > 0
-        ? `, ${me.bonus_credits.toLocaleString("en-US")} Premium credits`
-        : "";
+      const bought =
+        typeof me.bonus_credits === "number" && me.bonus_credits > 0
+          ? `, ${me.bonus_credits.toLocaleString("en-US")} Premium credits`
+          : "";
       const refill = new Date(me.refill_at);
       const treatment = me.visible_allowance === true;
       // Credit tiers (server flag; absent = unchanged): "N credits · resets T   M premium credits (K expire D)".
       const tiered = me.credit_tiers === true && typeof me.premium_credits === "number";
-      const status = appendStreakStatus(
-        tiered
-          ? formatTieredFooter({
-              remaining: left,
-              regularWallet: me.regular_wallet_credits,
-              premium: me.premium_credits as number,
-              expiring: me.premium_expiring_credits,
-              expiresAt: me.premium_expires_at,
-              refillAt: refill,
-            })
-          : treatment
+      const status = tiered
+        ? formatTieredFooter({
+            remaining: left,
+            regularWallet: me.regular_wallet_credits,
+            premium: me.premium_credits as number,
+            expiring: me.premium_expiring_credits,
+            expiresAt: me.premium_expires_at,
+            refillAt: refill,
+          })
+        : treatment
           ? formatVisibleAllowanceStatus({
               remaining: left,
               bonusCredits: typeof me.bonus_credits === "number" ? me.bonus_credits : undefined,
               refillAt: refill,
               guest: me.guest === true,
             })
-          : `${left.toLocaleString("en-US")} free credits${bought}`,
-        me.streak,
-      );
+          : `${left.toLocaleString("en-US")} free credits${bought}`;
       ctx.ui.setStatus(METER_STATUS_KEY, reward ?? theme.fg("muted", status));
       const low = left > 0 && left <= me.allowance_credits * LOW_CREDIT_FRACTION;
       const warning = treatment
@@ -207,11 +217,19 @@ export async function renderMeter(
       // Final day of expiring premium credits: the warning names the amount and the time and wins over the low-credit line.
       const expiryWarning =
         tiered && typeof me.premium_expiring_credits === "number" && typeof me.premium_expires_at === "string"
-          ? premiumExpiryWarning({ expiring: me.premium_expiring_credits, expiresAt: me.premium_expires_at, now: new Date(opts.now ?? Date.now()) })
+          ? premiumExpiryWarning({
+              expiring: me.premium_expiring_credits,
+              expiresAt: me.premium_expires_at,
+              now: new Date(opts.now ?? Date.now()),
+            })
           : undefined;
       ctx.ui.setWidget(
         METER_WIDGET_ID,
-        expiryWarning ? [renderWarningLine(expiryWarning, theme)] : low ? [renderWarningLine(warning, theme)] : undefined,
+        expiryWarning
+          ? [renderWarningLine(expiryWarning, theme)]
+          : low
+            ? [renderWarningLine(warning, theme)]
+            : undefined,
       );
       return;
     }

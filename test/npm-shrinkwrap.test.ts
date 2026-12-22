@@ -30,6 +30,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import {
+  type BunLock,
+  type BunLockPackage,
   closureLockProblems,
   compatFields,
   edgesOf,
@@ -39,8 +41,6 @@ import {
   parseBunLock,
   runtimeClosure,
   unresolvedLockEdges,
-  type BunLock,
-  type BunLockPackage,
 } from "./shrinkwrap-graph";
 
 const PKG_DIR = join(import.meta.dir, "..");
@@ -182,7 +182,17 @@ describe("npm-shrinkwrap.json", () => {
       writeFileSync(join(stage, "npm-shrinkwrap.json"), JSON.stringify(sw));
       const npm = process.platform === "win32" ? "npm.cmd" : "npm";
       const run = Bun.spawnSync(
-        [npm, "ci", "--dry-run", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", "--cache", join(stage, "cache")],
+        [
+          npm,
+          "ci",
+          "--dry-run",
+          "--offline",
+          "--ignore-scripts",
+          "--no-audit",
+          "--no-fund",
+          "--cache",
+          join(stage, "cache"),
+        ],
         { cwd: stage },
       );
       if (run.exitCode !== 0) throw new Error(run.stderr.toString());
@@ -334,9 +344,7 @@ describe("shrinkwrap-graph semantics", () => {
     const broken = fakeLock({
       app: pkgEntry("app@1.0.0", { peerDependencies: { react: "^19.0.0" } }),
     });
-    expect(() => runtimeClosure(broken, { app: "1.0.0" }, Bun.semver.satisfies)).toThrow(
-      /app -> react@\^19\.0\.0/,
-    );
+    expect(() => runtimeClosure(broken, { app: "1.0.0" }, Bun.semver.satisfies)).toThrow(/app -> react@\^19\.0\.0/);
   });
 
   test("root resolution checks the declared spec, not just the name", () => {
@@ -347,9 +355,7 @@ describe("shrinkwrap-graph semantics", () => {
     // And a root with no bun.lock entry must fail, not silently drop.
     expect(() => runtimeClosure(lock, { ghost: "1.0.0" }, Bun.semver.satisfies)).toThrow(/no entry/);
     // A non-registry root spec can never become a registry pin.
-    expect(() => runtimeClosure(lock, { dep: "workspace:*" }, Bun.semver.satisfies)).toThrow(
-      /not a registry spec/,
-    );
+    expect(() => runtimeClosure(lock, { dep: "workspace:*" }, Bun.semver.satisfies)).toThrow(/not a registry spec/);
   });
 
   test("workspace-local roots and their nested dependencies are projected into the standalone package", () => {
@@ -368,8 +374,9 @@ describe("shrinkwrap-graph semantics", () => {
       ["node_modules/hoisted", "hoisted@3.0.0"],
       ["node_modules/dep/node_modules/child", "child@2.0.0"],
     ]);
-    expect(() => runtimeClosure(lock, { dep: "1.0.0" }, Bun.semver.satisfies, "packages/cli"))
-      .toThrow(/free-pi-cli\/dep.*does not satisfy/);
+    expect(() => runtimeClosure(lock, { dep: "1.0.0" }, Bun.semver.satisfies, "packages/cli")).toThrow(
+      /free-pi-cli\/dep.*does not satisfy/,
+    );
   });
 
   test("a workspace dependency can be keyed by the workspace path", () => {
@@ -402,8 +409,16 @@ describe("shrinkwrap-graph semantics", () => {
     });
     const closure = runtimeClosure(lock, { a: "1.0.0", b: "2.0.0" }, Bun.semver.satisfies);
     const clean = {
-      "node_modules/a": { version: "1.0.0", resolved: "https://registry.npmjs.org/a/-/a-1.0.0.tgz", integrity: "sha512-good" },
-      "node_modules/b": { version: "2.0.0", resolved: "https://registry.npmjs.org/b/-/b-2.0.0.tgz", integrity: "sha512-keep" },
+      "node_modules/a": {
+        version: "1.0.0",
+        resolved: "https://registry.npmjs.org/a/-/a-1.0.0.tgz",
+        integrity: "sha512-good",
+      },
+      "node_modules/b": {
+        version: "2.0.0",
+        resolved: "https://registry.npmjs.org/b/-/b-2.0.0.tgz",
+        integrity: "sha512-keep",
+      },
     };
     expect(closureLockProblems(closure, clean)).toEqual([]);
     // Right name and path, wrong tarball hash.
@@ -412,7 +427,11 @@ describe("shrinkwrap-graph semantics", () => {
     // Same name, version rewritten — and a resolved URL pointing elsewhere.
     const rewrote = {
       ...clean,
-      "node_modules/a": { version: "9.9.9", resolved: "https://registry.npmjs.org/a/-/a-9.9.9.tgz", integrity: "sha512-good" },
+      "node_modules/a": {
+        version: "9.9.9",
+        resolved: "https://registry.npmjs.org/a/-/a-9.9.9.tgz",
+        integrity: "sha512-good",
+      },
     };
     const problems = closureLockProblems(closure, rewrote).join("\n");
     expect(problems).toContain("!= bun.lock 1.0.0");
@@ -433,10 +452,7 @@ describe("shrinkwrap-graph semantics", () => {
     const gap = compatFields(pkgEntry("a@1.0.0"), manifests);
     expect(gap).toEqual({ bin: { a: "bin.js" }, engines: { node: ">=20" }, hasInstallScript: true });
     // bun.lock meta is the reviewed source — it beats the manifest.
-    const own = compatFields(
-      pkgEntry("a@1.0.0", { engines: { node: ">=22" }, os: ["linux"] }),
-      manifests,
-    );
+    const own = compatFields(pkgEntry("a@1.0.0", { engines: { node: ">=22" }, os: ["linux"] }), manifests);
     expect(own).toEqual({ os: ["linux"], bin: { a: "bin.js" }, engines: { node: ">=22" }, hasInstallScript: true });
   });
 

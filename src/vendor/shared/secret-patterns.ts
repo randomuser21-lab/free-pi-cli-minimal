@@ -60,7 +60,8 @@ const ASSIGNMENT =
 
 export function redactSecrets(text: string): string {
   let out = text;
-  for (const [type, re, lit] of SECRET_PATTERNS) if (!lit || out.includes(lit)) out = out.replace(re, `[REDACTED:${type}]`);
+  for (const [type, re, lit] of SECRET_PATTERNS)
+    if (!lit || out.includes(lit)) out = out.replace(re, `[REDACTED:${type}]`);
   return out.replace(ASSIGNMENT, (m: string, _q: string, _name: string, _sep: string, value: string) => {
     const head = m.slice(0, m.length - value.length);
     const q = value[0] === '"' || value[0] === "'" ? value[0] : "";
@@ -72,7 +73,10 @@ export function redactSecrets(text: string): string {
 // sources (the shared `g` regexes are stateful under .test()), stopping at the first hit.
 // `i` is preserved — dropping it (a bare `new RegExp(re.source)` did) made detection disagree
 // with redaction on the case-insensitive patterns.
-const SECRET_TESTS = SECRET_PATTERNS.map(([, re, lit]) => ({ re: new RegExp(re.source, re.ignoreCase ? "i" : ""), lit }));
+const SECRET_TESTS = SECRET_PATTERNS.map(([, re, lit]) => ({
+  re: new RegExp(re.source, re.ignoreCase ? "i" : ""),
+  lit,
+}));
 const ASSIGNMENT_TEST = new RegExp(ASSIGNMENT.source, "i");
 
 /**
@@ -154,7 +158,6 @@ export function scanSecretSpans(text: string): SecretSpan[] {
   ASSIGNMENT.lastIndex = 0;
   let am: RegExpExecArray | null;
   while ((am = ASSIGNMENT.exec(text)) !== null) {
-    const keyName = am[2];
     const value = am[4];
     if (!value) continue;
     // Never treat our own Secret Shield placeholder as a `SECRET:value` assignment.

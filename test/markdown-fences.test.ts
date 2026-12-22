@@ -4,14 +4,21 @@
 // code block as a codeBlockBorder-styled ``` fence line, styled code lines, and a styled
 // closing fence, while a fence that failed to parse survives as plain text.
 import { describe, expect, test } from "bun:test";
-import { AssistantMessageComponent, getMarkdownTheme, initTheme } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { installTestTheme } from "./test-theme";
 
-initTheme("dark");
+installTestTheme();
 const mdTheme = getMarkdownTheme();
 
 const render = (text: string, w = 80): string[] =>
-  new AssistantMessageComponent({ role: "assistant", content: [{ type: "text", text }], stopReason: "stop" } as never, false, undefined, "Thinking…", 1).render(w);
+  new AssistantMessageComponent(
+    { role: "assistant", content: [{ type: "text", text }], stopReason: "stop" } as never,
+    false,
+    undefined,
+    "Thinking…",
+    1,
+  ).render(w);
 
 const plain = (lines: string[]) => lines.map((l) => stripTerminalSequences(l).trim()).filter(Boolean);
 
@@ -23,7 +30,7 @@ const sameAsBaseline = (lines: string[]) => expect(plain(lines)).toEqual(baselin
 
 /** Counts fence lines drawn through the code-block path (border-styled) vs leaked as plain/code text. */
 const fences = (lines: string[], lang = "js") => ({
-  open: lines.filter((l) => l.includes(mdTheme.codeBlockBorder("```" + lang))).length,
+  open: lines.filter((l) => l.includes(mdTheme.codeBlockBorder(`\`\`\`${lang}`))).length,
   close: lines.filter((l) => l.includes(mdTheme.codeBlockBorder("```"))).length,
   all: lines.filter((l) => l.includes("```")).length,
 });

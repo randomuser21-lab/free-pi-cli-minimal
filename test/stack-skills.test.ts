@@ -27,7 +27,7 @@ describe("stack-skills auto-detection", () => {
   });
 
   test("detects godot-game-ui from project.godot", () => {
-    writeFileSync(join(dir, "project.godot"), "[application]\nconfig/name=\"Demo\"\n");
+    writeFileSync(join(dir, "project.godot"), '[application]\nconfig/name="Demo"\n');
     expect(detectStackSkills(dir, "linux")).toEqual(["godot-game-ui"]);
   });
 

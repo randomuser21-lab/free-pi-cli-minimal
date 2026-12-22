@@ -1,20 +1,46 @@
 import { describe, expect, test } from "bun:test";
-import { BIG_TURN_MIN_CREDITS, BIG_TURN_PERCENT, CANCEL, COMPACT, createBigTurnGuard, estimateTurnCredits, FRESH, isBigTurn, LONG_SESSION_THRESHOLDS, SEND } from "../src/big-turn";
+import {
+  BIG_TURN_MIN_CREDITS,
+  BIG_TURN_PERCENT,
+  CANCEL,
+  COMPACT,
+  createBigTurnGuard,
+  estimateTurnCredits,
+  FRESH,
+  isBigTurn,
+  LONG_SESSION_THRESHOLDS,
+  SEND,
+} from "../src/big-turn";
 
 const models = [
-  { id: "astra", name: "Astra", display_name: "GPT-6.2 Astra", tier: "premium" as const, access: "premium_only" as const, input_credits_per_mtok: 200_000, output_credits_per_mtok: 1_000_000 },
+  {
+    id: "astra",
+    name: "Astra",
+    display_name: "GPT-6.2 Astra",
+    tier: "premium" as const,
+    access: "premium_only" as const,
+    input_credits_per_mtok: 200_000,
+    output_credits_per_mtok: 1_000_000,
+  },
   { id: "flash", name: "Flash", display_name: "DeepSeek V4 Flash", tier: "regular" as const, access: "free" as const },
   { id: "particle", name: "Particle", tier: "regular" as const, access: "free_unlimited" as const },
 ];
 const mk = (balance: number | "unset" = 30_000) => {
   let cleared = 0;
-  const guard = createBigTurnGuard({ providerName: "free-pi", models: () => models, getBalance: async () => (balance === "unset" ? undefined : balance) });
+  const guard = createBigTurnGuard({
+    providerName: "free-pi",
+    models: () => models,
+    getBalance: async () => (balance === "unset" ? undefined : balance),
+  });
   guard.attach({ handleClearCommand: async () => void cleared++ });
   return { guard, cleared: () => cleared };
 };
 const ask = (answer: string | undefined) => {
   const titles: string[] = [];
-  return { titles, select: async (t: string, o: string[]) => (titles.push(t), expect(o).toEqual([SEND, FRESH, CANCEL]), answer) };
+  return {
+    titles,
+    select: async (t: string, o: string[]) => (titles.push(t), expect(o).toEqual([SEND, FRESH, CANCEL]), answer),
+  };
 };
 const big = { model: { provider: "free-pi", id: "astra" }, sessionId: "s1", inputTokens: 159_000 };
 
@@ -91,7 +117,8 @@ describe("big-turn guard", () => {
   test("asks once per conversation and model, again when the estimate doubles, and again in a new conversation", async () => {
     const a = ask(SEND);
     const { guard } = mk(10_000);
-    const c = (sessionId: string, inputTokens: number) => guard.check({ model: big.model, sessionId, inputTokens, select: a.select });
+    const c = (sessionId: string, inputTokens: number) =>
+      guard.check({ model: big.model, sessionId, inputTokens, select: a.select });
     await c("s1", 20_000); // ~5,000 credits: over 25% of 10,000
     await c("s1", 20_000);
     await c("s1", 30_000);
@@ -107,8 +134,14 @@ describe("model-switch warnings", () => {
   const flash = { provider: "free-pi", id: "flash" };
   const astra = { provider: "free-pi", id: "astra" };
   const particle = { provider: "free-pi", id: "particle" };
-  const check = (guard: ReturnType<typeof createBigTurnGuard>, model: typeof flash, sessionId: string, inputTokens: number, select: Parameters<typeof guard.check>[0]["select"], notify?: (m: string) => void) =>
-    guard.check({ model, sessionId, inputTokens, select, notify });
+  const check = (
+    guard: ReturnType<typeof createBigTurnGuard>,
+    model: typeof flash,
+    sessionId: string,
+    inputTokens: number,
+    select: Parameters<typeof guard.check>[0]["select"],
+    notify?: (m: string) => void,
+  ) => guard.check({ model, sessionId, inputTokens, select, notify });
 
   test("the first message of a session never mentions a switch — it gets the share question at most", async () => {
     const a = ask(SEND);
@@ -202,7 +235,9 @@ describe("model-switch warnings", () => {
     await check(guard, flash, "s1", 30_000, a.select);
     expect(await check(guard, astra, "s1", 65_000, a.select)).toBe("send");
     expect(a.titles).toHaveLength(2);
-    expect(a.titles[1]).toBe("You switched to GPT-6.2 Astra. This first message reloads the prompt cache and sends the whole conversation again: about 14,000 credits. Send it?");
+    expect(a.titles[1]).toBe(
+      "You switched to GPT-6.2 Astra. This first message reloads the prompt cache and sends the whole conversation again: about 14,000 credits. Send it?",
+    );
   });
 });
 
@@ -247,8 +282,20 @@ describe("long-session context cost warnings (#2779)", () => {
   test("jumping over multiple thresholds at once emits only a single warning for the highest threshold", async () => {
     const notes: string[] = [];
     const { guard } = mk(100_000);
-    await guard.check({ model: flash, sessionId: "s1", inputTokens: 350_000, select: ask(SEND).select, notify: (m) => notes.push(m) });
-    await guard.check({ model: flash, sessionId: "s1", inputTokens: 400_000, select: ask(SEND).select, notify: (m) => notes.push(m) });
+    await guard.check({
+      model: flash,
+      sessionId: "s1",
+      inputTokens: 350_000,
+      select: ask(SEND).select,
+      notify: (m) => notes.push(m),
+    });
+    await guard.check({
+      model: flash,
+      sessionId: "s1",
+      inputTokens: 400_000,
+      select: ask(SEND).select,
+      notify: (m) => notes.push(m),
+    });
     expect(notes).toHaveLength(1);
     expect(notes[0]).toContain("350k tokens");
   });
@@ -256,10 +303,22 @@ describe("long-session context cost warnings (#2779)", () => {
   test("resetLongContext lets the warning fire again after compaction", async () => {
     const notes: string[] = [];
     const { guard } = mk(100_000);
-    await guard.check({ model: flash, sessionId: "s1", inputTokens: 160_000, select: ask(SEND).select, notify: (m) => notes.push(m) });
+    await guard.check({
+      model: flash,
+      sessionId: "s1",
+      inputTokens: 160_000,
+      select: ask(SEND).select,
+      notify: (m) => notes.push(m),
+    });
     expect(notes).toHaveLength(1);
     guard.resetLongContext?.("s1");
-    await guard.check({ model: flash, sessionId: "s1", inputTokens: 165_000, select: ask(SEND).select, notify: (m) => notes.push(m) });
+    await guard.check({
+      model: flash,
+      sessionId: "s1",
+      inputTokens: 165_000,
+      select: ask(SEND).select,
+      notify: (m) => notes.push(m),
+    });
     expect(notes).toHaveLength(2);
   });
 
@@ -269,7 +328,13 @@ describe("long-session context cost warnings (#2779)", () => {
     const { guard } = mk(100_000);
 
     await guard.check({ model: particle, sessionId: "s1", inputTokens: 200_000, select: ask(SEND).select, notify });
-    await guard.check({ model: { provider: "openai", id: "astra" }, sessionId: "s1", inputTokens: 200_000, select: ask(SEND).select, notify });
+    await guard.check({
+      model: { provider: "openai", id: "astra" },
+      sessionId: "s1",
+      inputTokens: 200_000,
+      select: ask(SEND).select,
+      notify,
+    });
     expect(notes).toEqual([]);
 
     // Cancelled premium turn does not warn or consume the threshold

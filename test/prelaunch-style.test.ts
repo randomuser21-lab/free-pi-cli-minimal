@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { CONSENT_TEXT, CONSENT_PROMPT } from "../src/consent";
+import { CONSENT_PROMPT, CONSENT_TEXT } from "../src/consent";
 import { INTRO_TEXT } from "../src/onboarding";
-import { PROJECT_TRUST_PROMPT } from "../src/project-trust";
 import { styleConsent, styleIntro, styleYesNo } from "../src/prelaunch-style";
+import { PROJECT_TRUST_PROMPT } from "../src/project-trust";
 
 const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
 

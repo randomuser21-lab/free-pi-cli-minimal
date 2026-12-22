@@ -5,8 +5,8 @@
 // (@earendil-works/pi-coding-agent@1.2.0, dist/core/extensions/types.d.ts).
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
 import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT } from "@freepi/shared/constants";
-import { CLI_VERSION } from "./version";
 import { MAX_OUTPUT_TOKENS } from "./output-limit";
+import { CLI_VERSION } from "./version";
 
 export const PROVIDER_NAME = "free-pi";
 /** Second provider for the Defense models; pi badges each picker row with its provider name.
@@ -25,24 +25,42 @@ const UNKNOWN_MODEL_WINDOW = 262_144;
  * migrations 0201, 0035) and the server's per-model prompt caps (MODEL_PROMPT_TOKENS_MAX in spend-rules.ts).
  */
 const CONTEXT_WINDOWS: Record<string, number> = {
-  "particle": 850_000, "deepseek-v4-flash": 850_000, "deepseek-v4-pro": 850_000, "glm-5.3-flash": 850_000, "hy4-flash": 850_000,
+  particle: 850_000,
+  "deepseek-v4-flash": 850_000,
+  "deepseek-v4-pro": 850_000,
+  "glm-5.3-flash": 850_000,
+  "hy4-flash": 850_000,
   "ling-3.1-flash": 850_000,
-  "gemini-4-hydrogen": 850_000, "gemini-4-argon": 850_000, "gemini-4-argon-flex": 850_000,
-  "claude-opus-5.6": 850_000, "claude-sonnet-5.6": 850_000,
+  "gemini-4-hydrogen": 850_000,
+  "gemini-4-argon": 850_000,
+  "gemini-4-argon-flex": 850_000,
   // Solar Mini 4 has a 524,288-token context window (0201); 85% margin here.
   "solar-mini-4": 445_000,
-  "ling-3.0-tiny": 262_144, "ling-3.0-flash": 262_144, "qwen3.5-35b-darkbloom": 262_144, "gpt-oss-20b": 131_072,
-  "qwen3.7-flash": 185_000, "gpt-6.2-astra": 195_000, "gpt-6.3-astra": 195_000,
+  "ling-3.0-tiny": 262_144,
+  "ling-3.0-flash": 262_144,
+  "qwen3.5-35b-darkbloom": 262_144,
+  "gpt-oss-20b": 131_072,
+  "qwen3.7-flash": 185_000,
+  "gpt-6.2-astra": 195_000,
+  "gpt-6.3-astra": 195_000,
   // Savant 1.4: 4M-token window; the server caps it at 4,000,000 estimated tokens (prompt-size-cap-savant-1-4), 85% of that here.
   "savant-1.4": 3_400_000,
   // Real windows unverified; pinned low until confirmed.
-  "deepseek-v4.1-flash-1017-ultrafast": 200_000, "deepseek-v4.1-flash-600tps": 200_000, "abliterated-large-v2": 200_000,
+  "deepseek-v4.1-flash-1017-ultrafast": 200_000,
+  "deepseek-v4.1-flash-600tps": 200_000,
+  "abliterated-large-v2": 200_000,
   "qwen4-35b-a3b-fp8-uncensored": 131_072,
 };
 export const contextWindowFor = (modelId: string): number => {
   const id = modelId.slice(modelId.lastIndexOf("/") + 1); // MODEL_ID is "deepseek/deepseek-v4-flash"
   const lower = id.toLowerCase();
-  return CONTEXT_WINDOWS[id] ?? CONTEXT_WINDOWS[lower] ?? (lower.startsWith("deepseek-v4.1-flash") || lower.startsWith("deepseek-v4-flash") ? CONTEXT_WINDOW : UNKNOWN_MODEL_WINDOW);
+  return (
+    CONTEXT_WINDOWS[id] ??
+    CONTEXT_WINDOWS[lower] ??
+    (lower.startsWith("deepseek-v4.1-flash") || lower.startsWith("deepseek-v4-flash")
+      ? CONTEXT_WINDOW
+      : UNKNOWN_MODEL_WINDOW)
+  );
 };
 export const MODEL_ID = "deepseek/deepseek-v4-flash";
 /** Savant 1.4, the long-context model (4M-token window). */

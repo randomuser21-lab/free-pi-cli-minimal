@@ -13,19 +13,20 @@ test("a URL row wraps by terminal columns: wide characters, emoji and tabs never
 });
 
 test("wrapByWidth keeps every character of a plain URL", () => {
-  const url = "https://example.com/" + "a".repeat(100);
+  const url = `https://example.com/${"a".repeat(100)}`;
   expect(wrapByWidth(url, 30).join("")).toBe(url);
 });
 
 test("a compact row (non-raw) is truncated to the width", () => {
   for (const w of [10, 76]) {
-    for (const l of component([{ text: "✓ Ran " + "🔥".repeat(100), error: false }], theme, 2).render(w)) expect(visibleWidth(l)).toBeLessThanOrEqual(w);
+    for (const l of component([{ text: `✓ Ran ${"🔥".repeat(100)}`, error: false }], theme, 2).render(w))
+      expect(visibleWidth(l)).toBeLessThanOrEqual(w);
   }
 });
 
 test("installWidthGuard cuts an over-wide line in a pi container and leaves image lines alone", async () => {
   const { installWidthGuard } = await import("../src/footer-align");
-  const img = "\x1b_Gf=100;AAAA\x1b\\" + "x".repeat(50);
+  const img = `\x1b_Gf=100;AAAA\x1b\\${"x".repeat(50)}`;
   const mode = { chatContainer: { render: (_w: number) => ["漢".repeat(40), "ok", img] } };
   installWidthGuard(mode);
   const out = mode.chatContainer.render(10);
@@ -35,21 +36,33 @@ test("installWidthGuard cuts an over-wide line in a pi container and leaves imag
 });
 
 test("wrapByWidth drops ANSI color and OSC 8 sequences instead of showing their payload", () => {
-  expect(wrapByWidth("\x1b[32mhttps://example.com/p\x1b[0m \x1b]8;;https://x.test\x07link\x1b]8;;\x07", 80).join("")).toBe("https://example.com/p link");
+  expect(
+    wrapByWidth("\x1b[32mhttps://example.com/p\x1b[0m \x1b]8;;https://x.test\x07link\x1b]8;;\x07", 80).join(""),
+  ).toBe("https://example.com/p link");
 });
 
 test("a finished row colors only the check (success) and the rest (dim); the verb stays plain text", async () => {
   const { toolLines } = await import("../src/tool-view");
   const tag = { fg: (c: string, t: string) => `<${c}>${t}</${c}>` };
   const ok = toolLines({ name: "read", args: { path: "a.ts" }, result: { content: [{ type: "text", text: "x\ny" }] } });
-  expect(component(ok, tag, 1).render(80)).toEqual([" <success>✓</success> <text>Read</text><dim> a.ts · 2 lines</dim>"]);
-  const bad = toolLines({ name: "bash", args: { command: "cat x" }, result: { content: [{ type: "text", text: "no such file\nCommand exited with code 1" }] }, isError: true });
-  expect(component(bad, tag, 1).render(80)).toEqual([" <error>✗ Ran</error><dim> cat x · exit 1</dim>", " <error>  no such file</error>"]);
+  expect(component(ok, tag, 1).render(80)).toEqual([
+    " <success>✓</success> <text>Read</text><dim> a.ts · 2 lines</dim>",
+  ]);
+  const bad = toolLines({
+    name: "bash",
+    args: { command: "cat x" },
+    result: { content: [{ type: "text", text: "no such file\nCommand exited with code 1" }] },
+    isError: true,
+  });
+  expect(component(bad, tag, 1).render(80)).toEqual([
+    " <error>✗ Ran</error><dim> cat x · exit 1</dim>",
+    " <error>  no such file</error>",
+  ]);
 });
 
 test("createLineClamp matches clampLines, measures an unchanged line once per width, never caches images", async () => {
   const { createLineClamp, clampLines } = await import("../src/footer-align");
-  const img = "\x1b_Gf=100;AAAA\x1b\\" + "x".repeat(50);
+  const img = `\x1b_Gf=100;AAAA\x1b\\${"x".repeat(50)}`;
   const lines = ["漢".repeat(40), "ok", img, "ok"];
   let calls = 0;
   const c = createLineClamp(100, (l, w) => (calls++, clampLines(l, w)));

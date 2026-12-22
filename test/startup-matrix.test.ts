@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { CONSENT_VERSION } from "../src/consent";
 import { saveJwt } from "../src/credentials";
 import type { LaunchOptions } from "../src/pi-launch";
-import { run, SIGNIN_NEEDS_TERMINAL_LINE, type RunDeps } from "../src/run";
+import { type RunDeps, run, SIGNIN_NEEDS_TERMINAL_LINE } from "../src/run";
 import { STARTER_EXPERIMENT } from "../src/starter";
 import { checkClientVersion } from "../src/update-check";
 
@@ -141,7 +141,7 @@ describe("run() startup matrix", () => {
     const stub = startStartupStub();
     try {
       let consentCalls = 0;
-      let resumePrompts = 0;
+      const resumePrompts = 0;
       let guestPrompts = 0;
       const beforeLaunchRequests: Array<{ method: string; path: string; auth: string | null }> = [];
       const { deps, credentialsPath, launches } = makeDeps(stub.url, {
@@ -264,8 +264,6 @@ describe("run() startup matrix", () => {
       stub.stop();
     }
   });
-
-
 
   test("--model with unknown id still launches and queues a non-fatal warning in startupNotes", async () => {
     const stub = startStartupStub();

@@ -41,7 +41,11 @@ function createIntactSdkFixture(): { root: string; entryDir: string } {
   const entryDir = join(root, "dist");
   mkdirSync(entryDir, { recursive: true });
 
-  writeFixtureFile(root, "node_modules/@earendil-works/pi-coding-agent/package.json", '{"name":"@earendil-works/pi-coding-agent"}');
+  writeFixtureFile(
+    root,
+    "node_modules/@earendil-works/pi-coding-agent/package.json",
+    '{"name":"@earendil-works/pi-coding-agent"}',
+  );
   writeFixtureFile(root, "node_modules/@earendil-works/pi-coding-agent/dist/index.js", "export {};");
 
   writeFixtureFile(root, "node_modules/@earendil-works/pi-tui/package.json", '{"name":"@earendil-works/pi-tui"}');
@@ -49,8 +53,16 @@ function createIntactSdkFixture(): { root: string; entryDir: string } {
 
   writeFixtureFile(root, "node_modules/@earendil-works/pi-ai/package.json", '{"name":"@earendil-works/pi-ai"}');
   writeFixtureFile(root, "node_modules/@earendil-works/pi-ai/dist/index.js", "export {};");
-  writeFixtureFile(root, "node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js", 'import OpenAI from "openai";');
-  writeFixtureFile(root, "node_modules/@earendil-works/pi-ai/dist/api/openai-responses.js", 'import OpenAI from "openai";');
+  writeFixtureFile(
+    root,
+    "node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js",
+    'import OpenAI from "openai";',
+  );
+  writeFixtureFile(
+    root,
+    "node_modules/@earendil-works/pi-ai/dist/api/openai-responses.js",
+    'import OpenAI from "openai";',
+  );
 
   writeFixtureFile(root, "node_modules/openai/package.json", '{"name":"openai","version":"7.19.0"}');
   writeFixtureFile(
@@ -71,10 +83,26 @@ function createIntactSdkFixture(): { root: string; entryDir: string } {
     ].join("\n"),
   );
   writeFixtureFile(root, "node_modules/openai/auth/workload-identity-auth.mjs", "export class WorkloadIdentityAuth {}");
-  writeFixtureFile(root, "node_modules/openai/internal/auth/x509-api-origin.mjs", "export const X509_API_BASE_URL = '';");
-  writeFixtureFile(root, "node_modules/openai/internal/auth/x509-workload-identity-auth.mjs", "export class X509WorkloadIdentityAuth {}");
-  writeFixtureFile(root, "node_modules/openai/internal/auth/x509-credential-options.mjs", "export function normalizeX509CredentialOptions() {}");
-  writeFixtureFile(root, "node_modules/openai/internal/auth/x509-transport-state.mjs", "export function isTransientX509ConnectionError() {}");
+  writeFixtureFile(
+    root,
+    "node_modules/openai/internal/auth/x509-api-origin.mjs",
+    "export const X509_API_BASE_URL = '';",
+  );
+  writeFixtureFile(
+    root,
+    "node_modules/openai/internal/auth/x509-workload-identity-auth.mjs",
+    "export class X509WorkloadIdentityAuth {}",
+  );
+  writeFixtureFile(
+    root,
+    "node_modules/openai/internal/auth/x509-credential-options.mjs",
+    "export function normalizeX509CredentialOptions() {}",
+  );
+  writeFixtureFile(
+    root,
+    "node_modules/openai/internal/auth/x509-transport-state.mjs",
+    "export function isTransientX509ConnectionError() {}",
+  );
 
   return { root, entryDir };
 }
@@ -133,7 +161,9 @@ describe("SDK & openai install integrity preflight (#2770, #2240, #1957)", () =>
 
   test("missingModuleDetail parses Node ERR_MODULE_NOT_FOUND errors cleanly", () => {
     const err = Object.assign(
-      new Error("Cannot find module 'C:\\Users\\u\\AppData\\Local\\npm-cache\\_npx\\abc\\node_modules\\openai\\index.mjs' imported from C:\\..."),
+      new Error(
+        "Cannot find module 'C:\\Users\\u\\AppData\\Local\\npm-cache\\_npx\\abc\\node_modules\\openai\\index.mjs' imported from C:\\...",
+      ),
       { code: "ERR_MODULE_NOT_FOUND" },
     );
     expect(missingModuleDetail(err)).toBe("missing openai/index.mjs");

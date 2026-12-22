@@ -94,7 +94,11 @@ const posixTest = process.platform === "win32" ? test.skip : test;
 
 describe("bash and the hive shell sandbox", () => {
   const dir = mkdtempSync(join(tmpdir(), "tool-aliases-sbx-"));
-  const ctx = { cwd: dir, model: undefined, sessionManager: { getSessionId: () => "s", getSessionFile: () => undefined } };
+  const ctx = {
+    cwd: dir,
+    model: undefined,
+    sessionManager: { getSessionId: () => "s", getSessionFile: () => undefined },
+  };
   // A shell that announces itself, then runs the command with bash.
   const settingsShell = join(dir, "settings-shell.sh");
   writeFileSync(settingsShell, '#!/bin/bash\necho SETTINGS-SHELL\nexec /bin/bash "$@"\n');
@@ -114,23 +118,38 @@ describe("bash and the hive shell sandbox", () => {
       },
     } as unknown as ShellSandbox;
     const tools: Record<string, any> = {};
-    const pi = { registerTool: (t: any) => (tools[t.name] = t), getSettings: () => ({ shellPath: settingsShell }), on: () => {} };
+    const pi = {
+      registerTool: (t: any) => (tools[t.name] = t),
+      getSettings: () => ({ shellPath: settingsShell }),
+      on: () => {},
+    };
     (createToolAliasesExtension({ sandbox }) as { factory: (p: never) => void }).factory(pi as never);
     return { bash: tools.bash, takes };
   }
   const run = (b: any, command: string) => b.execute("call-1", { command }, undefined, undefined, ctx);
 
-  posixTest("sandboxed: the sandbox's shell and spawn hook run the command, and finish() is called afterwards", async () => {
-    let finished = 0;
-    const hook = (c: { command: string; cwd: string; env: NodeJS.ProcessEnv }) => ({ ...c, command: `echo VIA-HOOK; ${c.command}` });
-    const { bash, takes } = bashWith(true, { mode: "sandboxed", shell: "/bin/bash", hook, finish: () => void finished++ });
-    const text = JSON.stringify((await run(bash, "echo BODY")).content);
-    expect(takes).toEqual(["call-1"]);
-    expect(text).toContain("VIA-HOOK");
-    expect(text).toContain("BODY");
-    expect(text).not.toContain("SETTINGS-SHELL"); // the settings shellPath is not used for a sandboxed call
-    expect(finished).toBe(1);
-  });
+  posixTest(
+    "sandboxed: the sandbox's shell and spawn hook run the command, and finish() is called afterwards",
+    async () => {
+      let finished = 0;
+      const hook = (c: { command: string; cwd: string; env: NodeJS.ProcessEnv }) => ({
+        ...c,
+        command: `echo VIA-HOOK; ${c.command}`,
+      });
+      const { bash, takes } = bashWith(true, {
+        mode: "sandboxed",
+        shell: "/bin/bash",
+        hook,
+        finish: () => void finished++,
+      });
+      const text = JSON.stringify((await run(bash, "echo BODY")).content);
+      expect(takes).toEqual(["call-1"]);
+      expect(text).toContain("VIA-HOOK");
+      expect(text).toContain("BODY");
+      expect(text).not.toContain("SETTINGS-SHELL"); // the settings shellPath is not used for a sandboxed call
+      expect(finished).toBe(1);
+    },
+  );
 
   posixTest("sandboxed: finish() still runs when the command fails to start", async () => {
     let finished = 0;

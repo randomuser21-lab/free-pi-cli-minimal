@@ -12,7 +12,10 @@ interface ModelRef {
   id: string;
 }
 
-type InputHandler = (event: { source?: string; text?: string }, ctx: unknown) => Promise<{ action: "continue" | "handled" }>;
+type InputHandler = (
+  event: { source?: string; text?: string },
+  ctx: unknown,
+) => Promise<{ action: "continue" | "handled" }>;
 
 function setupBigTurnHandler(opts: {
   decision: "send" | "compact" | "fresh" | "cancel";

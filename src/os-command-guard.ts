@@ -256,7 +256,18 @@ function isWindowsRecursiveDelete(args: readonly string[]): boolean {
 function matchDocker(args: readonly string[]): DestructiveOsCommandMatch | undefined {
   const rest = skipFlagsWithValues(
     args,
-    new Set(["-H", "--host", "-c", "--context", "--config", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey"]),
+    new Set([
+      "-H",
+      "--host",
+      "-c",
+      "--context",
+      "--config",
+      "-l",
+      "--log-level",
+      "--tlscacert",
+      "--tlscert",
+      "--tlskey",
+    ]),
   );
   const sub = rest[0]?.toLowerCase();
   const sub2 = rest[1]?.toLowerCase();
@@ -318,7 +329,11 @@ function matchAdb(args: readonly string[], depth: number): DestructiveOsCommandM
   return undefined;
 }
 
-function matchSegmentTokens(tokens: readonly string[], segment: string, depth: number): DestructiveOsCommandMatch | undefined {
+function matchSegmentTokens(
+  tokens: readonly string[],
+  segment: string,
+  depth: number,
+): DestructiveOsCommandMatch | undefined {
   const clean = unwrapPrefixTokens(tokens);
   if (clean.length === 0) return undefined;
 
@@ -327,7 +342,14 @@ function matchSegmentTokens(tokens: readonly string[], segment: string, depth: n
 
   // Unwrap nested shell / interpreter invocations (`bash -c "..."`, `cmd /c ...`, `powershell -Command ...`).
   if (depth < MAX_WRAPPER_DEPTH) {
-    if (cmdName === "sh" || cmdName === "bash" || cmdName === "zsh" || cmdName === "dash" || cmdName === "ash" || cmdName === "ksh") {
+    if (
+      cmdName === "sh" ||
+      cmdName === "bash" ||
+      cmdName === "zsh" ||
+      cmdName === "dash" ||
+      cmdName === "ash" ||
+      cmdName === "ksh"
+    ) {
       const cIdx = args.findIndex((a) => a === "-c" || /^-[a-zA-Z]*c$/.test(a));
       if (cIdx !== -1 && args[cIdx + 1]) {
         return inspectCommand(args[cIdx + 1]!, depth + 1);
@@ -360,7 +382,10 @@ function matchSegmentTokens(tokens: readonly string[], segment: string, depth: n
   }
 
   if (
-    (cmdName === "remove-item" || cmdName === "remove-itemproperty" || cmdName === "set-itemproperty" || cmdName === "new-item") &&
+    (cmdName === "remove-item" ||
+      cmdName === "remove-itemproperty" ||
+      cmdName === "set-itemproperty" ||
+      cmdName === "new-item") &&
     args.some((a) => /^(?:hklm|hkcu|hkcr|hku|hkcc|registry):/i.test(a))
   ) {
     return { reason: "modifies or deletes Windows Registry keys", matchedCommand: segment };
@@ -384,7 +409,14 @@ function matchSegmentTokens(tokens: readonly string[], segment: string, depth: n
     return { reason: "runs diskpart disk partitioning utility", matchedCommand: segment };
   }
 
-  if (cmdName === "fdisk" || cmdName === "parted" || cmdName === "gdisk" || cmdName === "sfdisk" || cmdName === "cfdisk" || cmdName === "wipefs") {
+  if (
+    cmdName === "fdisk" ||
+    cmdName === "parted" ||
+    cmdName === "gdisk" ||
+    cmdName === "sfdisk" ||
+    cmdName === "cfdisk" ||
+    cmdName === "wipefs"
+  ) {
     const isReadOnlyList =
       args.some((a) => a === "-l" || a === "--list" || a === "--version" || a === "-v") ||
       (cmdName === "parted" && args.some((a) => a.toLowerCase() === "print"));
@@ -406,18 +438,18 @@ function matchSegmentTokens(tokens: readonly string[], segment: string, depth: n
     return undefined;
   }
 
-  if (cmdName === "clear-disk" || cmdName === "initialize-disk" || cmdName === "remove-partition" || cmdName === "format-volume") {
+  if (
+    cmdName === "clear-disk" ||
+    cmdName === "initialize-disk" ||
+    cmdName === "remove-partition" ||
+    cmdName === "format-volume"
+  ) {
     return { reason: "modifies, formats, or wipes a disk or volume", matchedCommand: segment };
   }
 
   if (cmdName === "format") {
     if (
-      args.some(
-        (a) =>
-          /^[a-z]:[\\/]?$/i.test(a) ||
-          /^\/dev\//i.test(a) ||
-          /^\/(?:fs|q|v|y|x|p|a|c)(?::|$)/i.test(a),
-      )
+      args.some((a) => /^[a-z]:[\\/]?$/i.test(a) || /^\/dev\//i.test(a) || /^\/(?:fs|q|v|y|x|p|a|c)(?::|$)/i.test(a))
     ) {
       return { reason: "formats a disk or drive, erasing its data", matchedCommand: segment };
     }
@@ -478,7 +510,10 @@ function matchSegmentTokens(tokens: readonly string[], segment: string, depth: n
 
   if (cmdName === "netsh") {
     const joined = args.join(" ").toLowerCase();
-    if ((joined.includes("advfirewall") && (joined.includes("state off") || joined.includes("reset"))) || joined.includes("int ip reset")) {
+    if (
+      (joined.includes("advfirewall") && (joined.includes("state off") || joined.includes("reset"))) ||
+      joined.includes("int ip reset")
+    ) {
       return { reason: "disables or resets Windows firewall or network stack", matchedCommand: segment };
     }
     return undefined;

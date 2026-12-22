@@ -13,9 +13,10 @@
 // it evaluates cleanly on ANY Node. It checks zstd support, prints a friendly
 // message and exits on failure, and only then dynamically imports the real CLI —
 // which is when undici finally loads, on a runtime we've confirmed can handle it.
-import * as zlib from "node:zlib";
+
 import { homedir } from "node:os";
 import { join } from "node:path";
+import * as zlib from "node:zlib";
 import { zstdSupportError } from "./node-check";
 import { brandProcessTitle } from "./resume-line";
 

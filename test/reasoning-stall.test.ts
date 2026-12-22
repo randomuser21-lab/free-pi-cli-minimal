@@ -2,17 +2,21 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAgentSessionFromServices, createAgentSessionServices, SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+  createAgentSessionFromServices,
+  createAgentSessionServices,
+  SessionManager,
+} from "@earendil-works/pi-coding-agent";
 import { buildRuntimeOptions, type LaunchOptions } from "../src/pi-launch";
 import { PROVIDER_NAME } from "../src/provider";
 import {
+  classifySilentTurn,
   EMPTY_REPLY_NOTICE,
+  findTrailingStalledAssistantEntry,
+  hasRetriedStallInTurn,
   REASONING_STALL_NOTICE,
   REASONING_STALL_NUDGE,
   REASONING_STALL_RETRY_TYPE,
-  classifySilentTurn,
-  findTrailingStalledAssistantEntry,
-  hasRetriedStallInTurn,
 } from "../src/reasoning-stall";
 
 const tempDirs: string[] = [];
@@ -34,39 +38,64 @@ afterAll(() => {
   }
 });
 
-let cleanup: Array<() => void> = [];
+const cleanup: Array<() => void> = [];
 afterEach(() => {
   for (const c of cleanup.splice(0)) c();
 });
 
 const frame = (obj: unknown) => `data: ${JSON.stringify(obj)}\n\n`;
-function sseReply(opts: { content?: string; reasoning?: string; toolCall?: boolean; finish?: "stop" | "tool_calls" }): Response {
+function sseReply(opts: {
+  content?: string;
+  reasoning?: string;
+  toolCall?: boolean;
+  finish?: "stop" | "tool_calls";
+}): Response {
   const base = { id: "r-rs", object: "chat.completion.chunk", created: 1, model: "deepseek-v4.1-flash" };
   const delta: Record<string, unknown> = { role: "assistant" };
   if (opts.reasoning !== undefined) delta.reasoning_content = opts.reasoning;
   if (opts.content !== undefined) delta.content = opts.content;
   if (opts.toolCall) {
-    delta.tool_calls = [{ index: 0, id: "call_1", type: "function", function: { name: "bash", arguments: '{"command":"echo ok"}' } }];
+    delta.tool_calls = [
+      { index: 0, id: "call_1", type: "function", function: { name: "bash", arguments: '{"command":"echo ok"}' } },
+    ];
   }
   const body =
     frame({ ...base, choices: [{ index: 0, delta, finish_reason: null }] }) +
-    frame({ ...base, usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60 }, choices: [{ index: 0, delta: {}, finish_reason: opts.finish ?? "stop" }] }) +
+    frame({
+      ...base,
+      usage: { prompt_tokens: 50, completion_tokens: 10, total_tokens: 60 },
+      choices: [{ index: 0, delta: {}, finish_reason: opts.finish ?? "stop" }],
+    }) +
     "data: [DONE]\n\n";
   return new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
 
 describe("reasoning-stall helpers (#2216)", () => {
   test("classifySilentTurn detects reasoning-only and empty replies, and ignores normal/tool/error turns", () => {
-    expect(classifySilentTurn({ role: "assistant", stopReason: "stop", content: [{ type: "thinking", thinking: "hmm" }] })).toBe("reasoning_only");
+    expect(
+      classifySilentTurn({ role: "assistant", stopReason: "stop", content: [{ type: "thinking", thinking: "hmm" }] }),
+    ).toBe("reasoning_only");
     expect(
       classifySilentTurn({
         role: "assistant",
         stopReason: "stop",
-        content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "   \n" }],
+        content: [
+          { type: "thinking", thinking: "hmm" },
+          { type: "text", text: "   \n" },
+        ],
       }),
     ).toBe("reasoning_only");
     expect(classifySilentTurn({ role: "assistant", stopReason: "stop", content: [] })).toBe("empty_reply");
-    expect(classifySilentTurn({ role: "assistant", stopReason: "stop", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "done" }] })).toBeUndefined();
+    expect(
+      classifySilentTurn({
+        role: "assistant",
+        stopReason: "stop",
+        content: [
+          { type: "thinking", thinking: "hmm" },
+          { type: "text", text: "done" },
+        ],
+      }),
+    ).toBeUndefined();
     expect(
       classifySilentTurn({
         role: "assistant",
@@ -74,14 +103,20 @@ describe("reasoning-stall helpers (#2216)", () => {
         content: [{ type: "thinking", thinking: "hmm" }, { type: "toolCall" }],
       }),
     ).toBeUndefined();
-    expect(classifySilentTurn({ role: "assistant", stopReason: "error", content: [{ type: "thinking", thinking: "hmm" }] })).toBeUndefined();
+    expect(
+      classifySilentTurn({ role: "assistant", stopReason: "error", content: [{ type: "thinking", thinking: "hmm" }] }),
+    ).toBeUndefined();
     expect(classifySilentTurn({ role: "assistant", stopReason: "aborted", content: [] })).toBeUndefined();
   });
 
   test("findTrailingStalledAssistantEntry and hasRetriedStallInTurn track branch state per user turn", () => {
     const branch1 = [
       { id: "u1", type: "message", message: { role: "user" } },
-      { id: "a1", type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "thinking", thinking: "plan" }] } },
+      {
+        id: "a1",
+        type: "message",
+        message: { role: "assistant", stopReason: "stop", content: [{ type: "thinking", thinking: "plan" }] },
+      },
     ];
     expect(findTrailingStalledAssistantEntry(branch1)).toEqual({ entryId: "a1", kind: "reasoning_only" });
     expect(hasRetriedStallInTurn(branch1)).toBe(false);
@@ -90,7 +125,11 @@ describe("reasoning-stall helpers (#2216)", () => {
       ...branch1,
       { id: "ce1", type: "context_edit", targetId: "a1", replacement: null },
       { id: "cm1", type: "custom_message", customType: REASONING_STALL_RETRY_TYPE },
-      { id: "a2", type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "thinking", thinking: "still thinking" }] } },
+      {
+        id: "a2",
+        type: "message",
+        message: { role: "assistant", stopReason: "stop", content: [{ type: "thinking", thinking: "still thinking" }] },
+      },
     ];
     expect(findTrailingStalledAssistantEntry(branch2)).toEqual({ entryId: "a2", kind: "reasoning_only" });
     expect(hasRetriedStallInTurn(branch2)).toBe(true);
@@ -106,7 +145,9 @@ describe("reasoning-stall helpers (#2216)", () => {
 });
 
 describe("AgentSession reasoning-only stall recovery (#2216)", () => {
-  async function createSession(script: Array<{ content?: string; reasoning?: string; toolCall?: boolean; finish?: "stop" | "tool_calls" }>) {
+  async function createSession(
+    script: Array<{ content?: string; reasoning?: string; toolCall?: boolean; finish?: "stop" | "tool_calls" }>,
+  ) {
     const requests: Array<{ raw: string; parsed: { messages?: Array<{ role?: string; content?: unknown }> } }> = [];
     const server = Bun.serve({
       port: 0,
@@ -129,7 +170,12 @@ describe("AgentSession reasoning-only stall recovery (#2216)", () => {
     };
     const cwd = tmp("fp-rs-cwd-");
     const { settingsManager, resourceLoaderOptions, tools } = buildRuntimeOptions(opts, "sess-rs");
-    const services = await createAgentSessionServices({ cwd, agentDir: opts.agentDir, settingsManager, resourceLoaderOptions });
+    const services = await createAgentSessionServices({
+      cwd,
+      agentDir: opts.agentDir,
+      settingsManager,
+      resourceLoaderOptions,
+    });
     const sessionManager = SessionManager.inMemory(cwd);
     const model = services.modelRuntime.getModel(PROVIDER_NAME, "deepseek-v4.1-flash")!;
     const { session } = await createAgentSessionFromServices({ services, sessionManager, tools: [...tools], model });

@@ -34,13 +34,17 @@ const receiptPath = (agentDir: string) => `${agentDir}/consent.json`;
 /** Local proof that this device's user accepted a consent version: written whenever the consent screen is accepted. */
 export async function saveConsentReceipt(agentDir: string, version = CONSENT_VERSION): Promise<void> {
   await mkdir(agentDir, { recursive: true });
-  await writeFile(receiptPath(agentDir), JSON.stringify({ version, accepted_at: new Date().toISOString() }), { mode: 0o600 });
+  await writeFile(receiptPath(agentDir), JSON.stringify({ version, accepted_at: new Date().toISOString() }), {
+    mode: 0o600,
+  });
 }
 
 /** True only when the local receipt names the current CONSENT_VERSION. A missing or unreadable receipt is false. */
 export async function hasCurrentConsentReceipt(agentDir: string): Promise<boolean> {
   try {
-    return (JSON.parse(await readFile(receiptPath(agentDir), "utf8")) as { version?: unknown }).version === CONSENT_VERSION;
+    return (
+      (JSON.parse(await readFile(receiptPath(agentDir), "utf8")) as { version?: unknown }).version === CONSENT_VERSION
+    );
   } catch {
     return false;
   }

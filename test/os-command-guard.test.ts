@@ -130,7 +130,10 @@ describe("destructiveOsCommandReason — friction-free normal dev commands", () 
 });
 
 describe("createToolGuardExtension — destructive OS command confirmation", () => {
-  type Handler = (event: ToolCallEvent, ctx: unknown) => ToolCallEventResult | undefined | Promise<ToolCallEventResult | undefined>;
+  type Handler = (
+    event: ToolCallEvent,
+    ctx: unknown,
+  ) => ToolCallEventResult | undefined | Promise<ToolCallEventResult | undefined>;
 
   function setup() {
     let handler!: Handler;
@@ -148,7 +151,12 @@ describe("createToolGuardExtension — destructive OS command confirmation", () 
   }
 
   function bashEvent(command: string): ToolCallEvent {
-    return { type: "tool_call", toolCallId: "call-os-1", toolName: "bash", input: { command } } as unknown as ToolCallEvent;
+    return {
+      type: "tool_call",
+      toolCallId: "call-os-1",
+      toolName: "bash",
+      input: { command },
+    } as unknown as ToolCallEvent;
   }
 
   test("interactive mode: prompts with exact command and brief risk reason, allows when confirmed", async () => {

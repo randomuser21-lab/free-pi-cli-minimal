@@ -19,7 +19,6 @@ export function readChoicePrompts(configPath: string): boolean {
   }
 }
 
-
 /** Saved-credits gate: strict `true` = auto (never ask); absent, false, or an unreadable file = ask. */
 export function readSpendBonusCredits(configPath: string): boolean {
   try {
@@ -36,7 +35,8 @@ function writeConfigKey(configPath: string, key: string, value: boolean): boolea
     let parsed: Record<string, unknown> = {};
     try {
       const existing: unknown = JSON.parse(readFileSync(configPath, "utf8"));
-      if (existing !== null && typeof existing === "object" && !Array.isArray(existing)) parsed = existing as Record<string, unknown>;
+      if (existing !== null && typeof existing === "object" && !Array.isArray(existing))
+        parsed = existing as Record<string, unknown>;
     } catch (err) {
       // Only "does not exist" starts fresh. An unreadable or unparseable existing file writes nothing.
       if ((err as { code?: unknown })?.code !== "ENOENT") return false;
@@ -66,4 +66,3 @@ function writeConfigKey(configPath: string, key: string, value: boolean): boolea
 export function writeSpendBonusCredits(configPath: string, value: boolean): boolean {
   return writeConfigKey(configPath, "spendBonusCredits", value);
 }
-

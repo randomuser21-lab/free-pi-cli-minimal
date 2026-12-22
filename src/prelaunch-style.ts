@@ -14,8 +14,10 @@ export function styleHeader(on = colorOn()): string {
 
 /** "Accept? [y/N] " -> bold question, accent choices. Trailing space is kept. */
 export function styleYesNo(prompt: string, on = colorOn()): string {
-  return prompt.replace(/^(.*?)(\[y\/N\])(\s*)$/s, (_m, q: string, yn: string, sp: string) =>
-    `${sgr("1", q, on)}${sgr(ACCENT, yn, on)}${sp}`);
+  return prompt.replace(
+    /^(.*?)(\[y\/N\])(\s*)$/s,
+    (_m, q: string, yn: string, sp: string) => `${sgr("1", q, on)}${sgr(ACCENT, yn, on)}${sp}`,
+  );
 }
 
 /** Consent text, line by line. Words are untouched; with color off the output equals the input. */

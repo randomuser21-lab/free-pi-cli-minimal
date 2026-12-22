@@ -2,11 +2,7 @@
 // parseResumeFlags, parseAttributionFlags, parseModelFlag and parseRedeemFlag
 // before unifying or extending argument parsing.
 import { describe, expect, test } from "bun:test";
-import {
-  parseAttributionFlags,
-  parseCliArgs,
-  parseModelFlag,
-} from "../src/cli-args";
+import { parseAttributionFlags, parseCliArgs, parseModelFlag } from "../src/cli-args";
 import { parseResumeFlags } from "../src/run-flags";
 
 describe("parseCliArgs — full command & flag matrix", () => {
@@ -105,7 +101,16 @@ describe("launcher prefix parity for normal startup and update recovery", () => 
     },
     {
       label: "Unix Bun with --new and space values",
-      original: ["/opt/homebrew/bin/bun", "/opt/freepi/cli.js", "--session", "old", "--model", "flash", "--new", "prompt"],
+      original: [
+        "/opt/homebrew/bin/bun",
+        "/opt/freepi/cli.js",
+        "--session",
+        "old",
+        "--model",
+        "flash",
+        "--new",
+        "prompt",
+      ],
       flags: { session: "old", sessionError: undefined, continueLast: false, startNew: true, hasPrompt: true },
       rewritten: ["--model", "flash", "prompt", "--session", "resume-42"],
     },
@@ -122,7 +127,7 @@ describe("launcher prefix parity for normal startup and update recovery", () => 
       rewritten: ["--model", "flash", "--session", "resume-42"],
     },
   ];
-  test.each(cases)("parses and rewrites $label arguments consistently", ({ original, flags, rewritten }) => {
+  test.each(cases)("parses and rewrites $label arguments consistently", ({ original, flags }) => {
     const originalSnapshot = original.slice();
     expect(parseResumeFlags(original)).toEqual(flags);
     expect(original).toEqual(originalSnapshot);

@@ -3,20 +3,19 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { freeModelBase } from "../src/header";
 import {
   bottomPadding,
-  formatThinkingLabel,
-  installBottomPin,
   footerLines,
-  shortModelName,
+  formatThinkingLabel,
   INPUT_PLACEHOLDER,
   INPUT_PLACEHOLDER_EMPTY,
   INPUT_PLACEHOLDER_GENERAL,
   inputPlaceholderForFolder,
+  installBottomPin,
   installEditorPlaceholder,
   installFooterRightAlign,
   STEER_PLACEHOLDER,
+  shortModelName,
   withPlaceholder,
 } from "../src/footer-align";
 
@@ -41,13 +40,17 @@ describe("footerLines", () => {
   });
 
   test("separate statuses are joined with a dot, not run together", () => {
-    const out = footerLines([dim("~/develop"), STATS, "x"], 100, { statuses: ["41,200 credits · resets 9:27 PM", "0 premium credits"] });
+    const out = footerLines([dim("~/develop"), STATS, "x"], 100, {
+      statuses: ["41,200 credits · resets 9:27 PM", "0 premium credits"],
+    });
     expect(strip(out[0]!)).toEndWith("41,200 credits · resets 9:27 PM · 0 premium credits");
   });
 
   test("the context meter shows only once the context is half full", () => {
     expect(strip(footerLines([dim("~/d"), STATS, STATUS], 90, { contextPercent: 12 })[0]!)).not.toContain("context");
-    expect(strip(footerLines([dim("~/d"), STATS, STATUS], 90, { contextPercent: 62.4 })[0]!)).toEndWith("62% context · 14,383 credits left · resets 7:00 PM");
+    expect(strip(footerLines([dim("~/d"), STATS, STATUS], 90, { contextPercent: 62.4 })[0]!)).toEndWith(
+      "62% context · 14,383 credits left · resets 7:00 PM",
+    );
     expect(strip(footerLines([dim("~/d"), STATS, STATUS], 90, { contextPercent: null })[0]!)).not.toContain("context");
   });
 
@@ -57,13 +60,20 @@ describe("footerLines", () => {
   });
 
   test("a model on the user's key shows whose key it is, never free", () => {
-    const out = strip(footerLines([dim("~/p"), STATS, STATUS], 120, { model: "deepseek/deepseek-v4-flash", tag: "your OpenRouter key" })[0]!);
+    const out = strip(
+      footerLines([dim("~/p"), STATS, STATUS], 120, {
+        model: "deepseek/deepseek-v4-flash",
+        tag: "your OpenRouter key",
+      })[0]!,
+    );
     expect(out).toStartWith("deepseek/deepseek-v4-flash · your OpenRouter key  ~/p");
     expect(out).not.toMatch(/· free|🔥/);
   });
 
   test("no credits status yet: just the left side", () => {
-    expect(strip(footerLines([dim("~/develop"), STATS], 60, { model: "Particle", free: true })[0]!)).toBe("🔥 Particle · free  ~/develop");
+    expect(strip(footerLines([dim("~/develop"), STATS], 60, { model: "Particle", free: true })[0]!)).toBe(
+      "🔥 Particle · free  ~/develop",
+    );
     expect(footerLines([dim("~/develop"), STATS], 60)).toEqual([dim("~/develop")]);
   });
 
@@ -99,7 +109,13 @@ describe("footerLines", () => {
       footer: {
         render: (_w: number) => ["cwd", "stats", "a b"],
         getSessionStats: () => ({ contextUsage: { percent: 75 } }),
-        footerData: { getExtensionStatuses: () => new Map([["b", "second  two"], ["freepi-credits", "first\nline   gap"]]) },
+        footerData: {
+          getExtensionStatuses: () =>
+            new Map([
+              ["b", "second  two"],
+              ["freepi-credits", "first\nline   gap"],
+            ]),
+        },
       },
     };
     installFooterRightAlign(m, () => model);
@@ -115,7 +131,12 @@ describe("narrow terminals", () => {
   test("no footer line is ever wider than the terminal, with or without the free tag", () => {
     for (const width of [1, 5, 10, 20, 30, 40, 60]) {
       for (const free of [false, true]) {
-        for (const l of footerLines([dim("~/some/folder"), STATS, STATUS], width, { model: "Particle", free, contextPercent: 90 })) expect(visibleWidth(l)).toBeLessThanOrEqual(width);
+        for (const l of footerLines([dim("~/some/folder"), STATS, STATUS], width, {
+          model: "Particle",
+          free,
+          contextPercent: 90,
+        }))
+          expect(visibleWidth(l)).toBeLessThanOrEqual(width);
       }
     }
   });
@@ -306,7 +327,16 @@ describe("bottom pin transcript renders", () => {
     const headerContainer = { render: (_w: number) => ["h"] };
     const f = (n: number) => ({ render: (_w: number) => Array<string>(n).fill("x") });
     Object.defineProperty(process.stdout, "rows", { value: 40, configurable: true });
-    const m = { headerContainer, documentContainer: { children: [headerContainer, chat] }, pendingMessagesContainer: f(0), statusContainer: f(0), widgetContainerAbove: f(0), editorContainer: f(3), widgetContainerBelow: f(0), footerContainer: f(2) };
+    const m = {
+      headerContainer,
+      documentContainer: { children: [headerContainer, chat] },
+      pendingMessagesContainer: f(0),
+      statusContainer: f(0),
+      widgetContainerAbove: f(0),
+      editorContainer: f(3),
+      widgetContainerBelow: f(0),
+      footerContainer: f(2),
+    };
     installBottomPin(m);
     const frame = () => ({ header: m.headerContainer.render(80), chat: chat.render(80) });
     expect(frame().header).toHaveLength(40 - 1 - 5);
@@ -323,7 +353,16 @@ describe("bottom pin transcript renders", () => {
     const headerContainer = { render: (_w: number) => ["h"] };
     const f = (n: number) => ({ render: (_w: number) => Array<string>(n).fill("x") });
     Object.defineProperty(process.stdout, "rows", { value: 40, configurable: true });
-    const m = { headerContainer, documentContainer: { children: [headerContainer, chat] }, pendingMessagesContainer: f(0), statusContainer: f(0), widgetContainerAbove: f(0), editorContainer: f(3), widgetContainerBelow: f(0), footerContainer: f(2) };
+    const m = {
+      headerContainer,
+      documentContainer: { children: [headerContainer, chat] },
+      pendingMessagesContainer: f(0),
+      statusContainer: f(0),
+      widgetContainerAbove: f(0),
+      editorContainer: f(3),
+      widgetContainerBelow: f(0),
+      footerContainer: f(2),
+    };
     installBottomPin(m);
     m.headerContainer.render(80);
     chat.render(80);
@@ -336,7 +375,7 @@ describe("bottom pin transcript renders", () => {
 });
 
 describe("input placeholder", () => {
-  const rows = ["─".repeat(80), "\x1b_pi:c\x07\x1b[7m \x1b[0m" + " ".repeat(79), "─".repeat(80)];
+  const rows = ["─".repeat(80), `\x1b_pi:c\x07\x1b[7m \x1b[0m${" ".repeat(79)}`, "─".repeat(80)];
 
   test("empty input shows the hint after the cursor, one row only", () => {
     const out = withPlaceholder(rows, 80, true);
@@ -381,7 +420,9 @@ describe("input placeholder", () => {
       expect(inputPlaceholderForFolder(proj, home)).toBe('Try "explain this repo" · /help for commands');
       expect(inputPlaceholderForFolder(empty, home)).toBe('Try "build a small web app" · /help for commands');
       expect(inputPlaceholderForFolder(dsOnly, home)).toBe(INPUT_PLACEHOLDER_EMPTY);
-      expect(inputPlaceholderForFolder(home, home)).toBe('Try "check disk & memory" or "start a new project" · /help for commands');
+      expect(inputPlaceholderForFolder(home, home)).toBe(
+        'Try "check disk & memory" or "start a new project" · /help for commands',
+      );
       expect(inputPlaceholderForFolder(desktop, home)).toBe(INPUT_PLACEHOLDER_GENERAL);
       expect(inputPlaceholderForFolder(downloads, home)).toBe(INPUT_PLACEHOLDER_GENERAL);
       expect(inputPlaceholderForFolder(general, home)).toBe(INPUT_PLACEHOLDER_GENERAL);
@@ -390,7 +431,7 @@ describe("input placeholder", () => {
 
       const m = {
         session: { isStreaming: false },
-        defaultEditor: { render: (_w: number) => ["───", "▌" + " ".repeat(60), "───"], getText: () => "" },
+        defaultEditor: { render: (_w: number) => ["───", `▌${" ".repeat(60)}`, "───"], getText: () => "" },
       };
       installEditorPlaceholder(m, inputPlaceholderForFolder(empty, home));
       expect(strip(m.defaultEditor.render(80)[1]!)).toContain(INPUT_PLACEHOLDER_EMPTY);
@@ -410,7 +451,11 @@ describe("model status", () => {
     expect(modelStatusText("Default model: free-pi/pro", names)).toBe("✓ Default model set to DeepSeek V4 Pro");
     // Not a free-pi model (a BYO pick): pi's line is left for byo.ts to replace with its notice.
     expect(modelStatusText("Model: some-byo-model", names)).toBe("Model: some-byo-model");
-    expect(modelStatusText("Model: deepseek/deepseek-v4-flash", (id) => (id === "deepseek/deepseek-v4-flash" ? "DeepSeek V4 Flash" : undefined))).toBe("✓ Model set to DeepSeek V4 Flash");
+    expect(
+      modelStatusText("Model: deepseek/deepseek-v4-flash", (id) =>
+        id === "deepseek/deepseek-v4-flash" ? "DeepSeek V4 Flash" : undefined,
+      ),
+    ).toBe("✓ Model set to DeepSeek V4 Flash");
     expect(modelStatusText("Session compacted", names)).toBe("Session compacted");
     const shown: string[] = [];
     const m = { showStatus: (s: string) => shown.push(s) };
@@ -431,7 +476,10 @@ describe("model status", () => {
 describe("input hint while working, and user prompt spacing", () => {
   test("the empty input says it can steer while a turn runs", async () => {
     const { installEditorPlaceholder, STEER_PLACEHOLDER, INPUT_PLACEHOLDER } = await import("../src/footer-align");
-    const m = { session: { isStreaming: false }, defaultEditor: { render: (_w: number) => ["───", "▌" + " ".repeat(60), "───"], getText: () => "" } };
+    const m = {
+      session: { isStreaming: false },
+      defaultEditor: { render: (_w: number) => ["───", `▌${" ".repeat(60)}`, "───"], getText: () => "" },
+    };
     installEditorPlaceholder(m);
     expect(strip(m.defaultEditor.render(80)[1]!)).toContain(INPUT_PLACEHOLDER);
     m.session.isStreaming = true;
@@ -440,13 +488,21 @@ describe("input hint while working, and user prompt spacing", () => {
 
   test("a user prompt loses its blank padding rows and keeps pi's prompt-zone codes on the new edges", async () => {
     const { trimBlankEdges, installCompactUserMessages } = await import("../src/footer-align");
-    const S = "\x1b]133;A\x07", E = "\x1b]133;B\x07\x1b]133;C\x07";
+    const S = "\x1b]133;A\x07",
+      E = "\x1b]133;B\x07\x1b]133;C\x07";
     const band = (t: string) => `\x1b[48;5;236m${t}\x1b[49m`;
-    expect(trimBlankEdges([S + band("   "), band(" hi "), band(" two "), E + band("   ")])).toEqual([S + band(" hi "), E + band(" two ")]);
-    expect(trimBlankEdges([S + "", " hi", E + " "])).toEqual([S + E + " hi"]); // the prompt-start code leads the row
+    expect(trimBlankEdges([S + band("   "), band(" hi "), band(" two "), E + band("   ")])).toEqual([
+      S + band(" hi "),
+      E + band(" two "),
+    ]);
+    expect(trimBlankEdges([`${S}`, " hi", `${E} `])).toEqual([`${S + E} hi`]); // the prompt-start code leads the row
     expect(trimBlankEdges(["a", "b"])).toEqual(["a", "b"]);
     expect(trimBlankEdges(["", ""])).toEqual(["", ""]); // all blank: left alone
-    class Fake { render(_w: number) { return ["", " hi", ""]; } }
+    class Fake {
+      render(_w: number) {
+        return ["", " hi", ""];
+      }
+    }
     installCompactUserMessages(Fake);
     installCompactUserMessages(Fake); // once only
     expect(new Fake().render(10).map((l) => l.replace(/\x1b\[[0-9;]*m/g, ""))).toEqual(["› hi"]);

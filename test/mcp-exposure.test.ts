@@ -3,7 +3,11 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createAgentSessionFromServices, createAgentSessionServices, SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+  createAgentSessionFromServices,
+  createAgentSessionServices,
+  SessionManager,
+} from "@earendil-works/pi-coding-agent";
 import { buildRuntimeOptions } from "../src/pi-launch";
 
 const server = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "stub-mcp-server.mjs");
@@ -35,7 +39,10 @@ async function declaredTools(stubConfig: Record<string, unknown>): Promise<strin
       JSON.stringify({ mcpServers: { stub: { command: process.execPath, args: [server], ...stubConfig } } }),
     );
     const baseUrl = stub.url.toString().replace(/\/$/, "");
-    const { settingsManager, resourceLoaderOptions, tools } = buildRuntimeOptions({ baseUrl, jwt: "t", agentDir }, "exposure");
+    const { settingsManager, resourceLoaderOptions, tools } = buildRuntimeOptions(
+      { baseUrl, jwt: "t", agentDir },
+      "exposure",
+    );
     const services = await createAgentSessionServices({ cwd, agentDir, settingsManager, resourceLoaderOptions });
     const { session } = await createAgentSessionFromServices({
       services,

@@ -1,14 +1,41 @@
 import { describe, expect, test } from "bun:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { PAID_OFFER_ACCEPT, PAID_OFFER_DECLINE, createErrorNoticeExtension, paidOfferSwitched, paidOfferTitle } from "../src/error-notice";
+import {
+  createErrorNoticeExtension,
+  PAID_OFFER_ACCEPT,
+  PAID_OFFER_DECLINE,
+  paidOfferSwitched,
+  paidOfferTitle,
+} from "../src/error-notice";
 
 // The mirror of the free-model offer: the free models are overloaded, the user holds premium credit, so ask before moving to a paid model.
 const FREE = { provider: "free-pi", id: "particle" };
 const PAID = { provider: "free-pi", id: "astra", name: "GPT-6.2 Astra" };
-const capacity = (entryId: string) => ({ type: "turn_end", messageEntryId: entryId, message: { stopReason: "error", errorMessage: `409: ${JSON.stringify({ code: "model_at_capacity", limit: "model_at_capacity", message: "The free models are overloaded right now." })}` } });
-const overloaded502 = (entryId: string) => ({ type: "turn_end", messageEntryId: entryId, message: { stopReason: "error", errorMessage: `502: ${JSON.stringify({ code: "upstream_error", limit: "free_overloaded", message: "The free models are overloaded right now." })}` } });
+const capacity = (entryId: string) => ({
+  type: "turn_end",
+  messageEntryId: entryId,
+  message: {
+    stopReason: "error",
+    errorMessage: `409: ${JSON.stringify({ code: "model_at_capacity", limit: "model_at_capacity", message: "The free models are overloaded right now." })}`,
+  },
+});
+const overloaded502 = (entryId: string) => ({
+  type: "turn_end",
+  messageEntryId: entryId,
+  message: {
+    stopReason: "error",
+    errorMessage: `502: ${JSON.stringify({ code: "upstream_error", limit: "free_overloaded", message: "The free models are overloaded right now." })}`,
+  },
+});
 
-function harness(o: { credits?: number | undefined; model?: { provider: string; id: string }; choice?: string; paid?: typeof PAID[] } = {}) {
+function harness(
+  o: {
+    credits?: number | undefined;
+    model?: { provider: string; id: string };
+    choice?: string;
+    paid?: (typeof PAID)[];
+  } = {},
+) {
   const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
   const notes: string[] = [];
   const selects: Array<{ title: string; options: string[] }> = [];
@@ -23,30 +50,47 @@ function harness(o: { credits?: number | undefined; model?: { provider: string; 
     onPaidAccepted: () => void accepted++,
   });
   (ext as { factory: (pi: ExtensionAPI) => void }).factory({
-    on: (n: string, h: (e: unknown, c: unknown) => unknown) => { handlers[n] = h; },
-    setModel: async (m: unknown) => { setModels.push(m); return true; },
+    on: (n: string, h: (e: unknown, c: unknown) => unknown) => {
+      handlers[n] = h;
+    },
+    setModel: async (m: unknown) => {
+      setModels.push(m);
+      return true;
+    },
   } as unknown as ExtensionAPI);
   const ctx = {
-    mode: "tui", hasUI: true, model: o.model ?? FREE,
+    mode: "tui",
+    hasUI: true,
+    model: o.model ?? FREE,
     modelRegistry: { find: (provider: string, id: string) => ({ provider, id }) },
     sessionManager: { getBranch: () => [{ type: "message", id: "user-1", message: { role: "user" } }] },
     ui: {
       notify: (m: string) => void notes.push(m),
-      select: async (title: string, options: string[]) => { selects.push({ title, options }); return "choice" in o ? o.choice : PAID_OFFER_ACCEPT; },
+      select: async (title: string, options: string[]) => {
+        selects.push({ title, options });
+        return "choice" in o ? o.choice : PAID_OFFER_ACCEPT;
+      },
     },
   };
   return { handlers, notes, selects, setModels, ctx, accepted: () => accepted };
 }
 
 describe("paid-credit offer when the free models are overloaded", () => {
-  test.each([["409 model_at_capacity", capacity], ["502 free_overloaded", overloaded502]])("%s: asks, switches, and resends once on yes", async (_n, mk) => {
+  test.each([
+    ["409 model_at_capacity", capacity],
+    ["502 free_overloaded", overloaded502],
+  ])("%s: asks, switches, and resends once on yes", async (_n, mk) => {
     const h = harness();
     await h.handlers["turn_end"]!(mk("err-1"), h.ctx);
-    expect(h.selects).toEqual([{ title: paidOfferTitle("GPT-6.2 Astra", 1234), options: [PAID_OFFER_ACCEPT, PAID_OFFER_DECLINE] }]);
+    expect(h.selects).toEqual([
+      { title: paidOfferTitle("GPT-6.2 Astra", 1234), options: [PAID_OFFER_ACCEPT, PAID_OFFER_DECLINE] },
+    ]);
     expect(h.setModels).toEqual([{ provider: "free-pi", id: "astra" }]);
     expect(h.notes).toContain(paidOfferSwitched("GPT-6.2 Astra"));
     expect(h.accepted()).toBe(1);
-    const r = (await h.handlers["agent_before_settle"]!({ type: "agent_before_settle", outcome: "error" }, h.ctx)) as { continue: boolean };
+    const r = (await h.handlers["agent_before_settle"]!({ type: "agent_before_settle", outcome: "error" }, h.ctx)) as {
+      continue: boolean;
+    };
     expect(r.continue).toBe(true);
   });
 

@@ -3,12 +3,12 @@
 // fetch failure both clear the widget outright — never a stale or half-drawn
 // frame, never anything that blocks the chat turn.
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { Config } from "./config";
 import type { AdsDeps, AdTrigger } from "./api";
-import { noteRenderedAd } from "./turn";
 import { fetchAdNext, fireGravityImpression, postImpression } from "./api";
+import type { Config } from "./config";
 import type { AdScreen } from "./screen";
 import { adWidget } from "./style";
+import { noteRenderedAd } from "./turn";
 
 export const BANNER_WIDGET_ID = "freepi-ad";
 
@@ -25,7 +25,14 @@ export interface BannerRendererOptions {
 
 export interface BannerRenderer {
   /** Fetch + show the banner slot. The widget lays itself out at the width pi renders it at. */
-  render(deps: AdsDeps, ctx: ExtensionContext, config: Config, trigger?: AdTrigger, prompt?: string, opts?: { noContext?: boolean; isCurrent?: () => boolean }): Promise<void>;
+  render(
+    deps: AdsDeps,
+    ctx: ExtensionContext,
+    config: Config,
+    trigger?: AdTrigger,
+    prompt?: string,
+    opts?: { noContext?: boolean; isCurrent?: () => boolean },
+  ): Promise<void>;
 }
 
 /**
@@ -72,7 +79,10 @@ export function createBannerRenderer(opts: BannerRendererOptions = {}): BannerRe
         opts.onBannerAd?.(undefined);
       };
 
-      ctx.ui.setWidget(BANNER_WIDGET_ID, adWidget(ad.creative, ad.click_url, config.adMinColumns, () => noteRenderedAd(ad.click_token)));
+      ctx.ui.setWidget(
+        BANNER_WIDGET_ID,
+        adWidget(ad.creative, ad.click_url, config.adMinColumns, () => noteRenderedAd(ad.click_token)),
+      );
       opts.onBannerAd?.(ad.click_url);
 
       if (lastPostedToken !== ad.click_token) {

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import {
   createAgentSessionFromServices,
   createAgentSessionServices,
-  SessionManager,
   type ExtensionAPI,
+  SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import {
   compactContinueOption,
@@ -19,10 +19,10 @@ import {
   LOOP_GUARD_ENV_TURNS,
   LOOP_GUARD_EXTENSION_NAME,
   LOOP_STOP_OPTION,
-  loopContinueOption,
-  resolveLoopLimits,
   type LoopGuardOptions,
   type LoopTripInfo,
+  loopContinueOption,
+  resolveLoopLimits,
 } from "../src/loop-guard";
 import { buildRuntimeOptions, type LaunchOptions } from "../src/pi-launch";
 
@@ -161,7 +161,10 @@ describe("free-pi-loop-guard extension: consecutive turns circuit-breaker", () =
     expect(h.trips).toEqual([]);
 
     // If another extension tries to continue past the threshold, agent_before_settle stops it.
-    const settle = await h.handlers["agent_before_settle"]!({ type: "agent_before_settle", continue: true, outcome: "completed" }, h.ctx);
+    const settle = await h.handlers["agent_before_settle"]!(
+      { type: "agent_before_settle", continue: true, outcome: "completed" },
+      h.ctx,
+    );
     expect(settle).toEqual({ continue: false });
     expect(h.trips).toEqual([{ kind: "turns", count: 2, action: "stop" }]);
   });
@@ -225,24 +228,32 @@ describe("free-pi-loop-guard extension: consecutive compactions circuit-breaker"
     const h = setup({ maxCompactions: 3, terminal: false });
 
     for (let i = 0; i < 2; i++) {
-      expect(await h.handlers["session_before_compact"]!({ type: "session_before_compact", reason: "threshold" }, h.ctx)).toBeUndefined();
+      expect(
+        await h.handlers["session_before_compact"]!({ type: "session_before_compact", reason: "threshold" }, h.ctx),
+      ).toBeUndefined();
       await h.handlers["session_compact"]!({ type: "session_compact", reason: "threshold" }, h.ctx);
     }
     expect(h.aborts()).toBe(0);
 
     // 3rd compaction trips and aborts.
-    expect(await h.handlers["session_before_compact"]!({ type: "session_before_compact", reason: "overflow" }, h.ctx)).toBeUndefined();
+    expect(
+      await h.handlers["session_before_compact"]!({ type: "session_before_compact", reason: "overflow" }, h.ctx),
+    ).toBeUndefined();
     await h.handlers["session_compact"]!({ type: "session_compact", reason: "overflow" }, h.ctx);
     expect(h.aborts()).toBe(1);
     expect(h.trips).toEqual([{ kind: "compactions", count: 3, action: "stop" }]);
     expect(h.notices[0]!.message).toContain("3 consecutive automatic compactions");
 
     // Any 4th auto-compaction attempt before human input is cancelled immediately.
-    expect(await h.handlers["session_before_compact"]!({ type: "session_before_compact", reason: "threshold" }, h.ctx)).toEqual({ cancel: true });
+    expect(
+      await h.handlers["session_before_compact"]!({ type: "session_before_compact", reason: "threshold" }, h.ctx),
+    ).toEqual({ cancel: true });
 
     // Human input resets the compaction counter.
     await h.handlers["input"]!({ type: "input", text: "ok continue", source: "interactive" }, h.ctx);
-    expect(await h.handlers["session_before_compact"]!({ type: "session_before_compact", reason: "threshold" }, h.ctx)).toBeUndefined();
+    expect(
+      await h.handlers["session_before_compact"]!({ type: "session_before_compact", reason: "threshold" }, h.ctx),
+    ).toBeUndefined();
     await h.handlers["session_compact"]!({ type: "session_compact", reason: "threshold" }, h.ctx);
     expect(h.aborts()).toBe(1);
   });
@@ -250,7 +261,9 @@ describe("free-pi-loop-guard extension: consecutive compactions circuit-breaker"
   test("manual /compact is never blocked and resets the auto-compaction counter", async () => {
     const h = setup({ maxCompactions: 2, terminal: false });
     await h.handlers["session_compact"]!({ type: "session_compact", reason: "threshold" }, h.ctx);
-    expect(await h.handlers["session_before_compact"]!({ type: "session_before_compact", reason: "manual" }, h.ctx)).toBeUndefined();
+    expect(
+      await h.handlers["session_before_compact"]!({ type: "session_before_compact", reason: "manual" }, h.ctx),
+    ).toBeUndefined();
     await h.handlers["session_compact"]!({ type: "session_compact", reason: "manual" }, h.ctx);
     await h.handlers["session_compact"]!({ type: "session_compact", reason: "threshold" }, h.ctx);
     expect(h.aborts()).toBe(0);
@@ -258,9 +271,15 @@ describe("free-pi-loop-guard extension: consecutive compactions circuit-breaker"
 
   test("non-aborted failed auto-compactions also count toward the compaction limit", async () => {
     const h = setup({ maxCompactions: 2, terminal: false });
-    await h.handlers["session_compact_failed"]!({ type: "session_compact_failed", reason: "overflow", aborted: false }, h.ctx);
+    await h.handlers["session_compact_failed"]!(
+      { type: "session_compact_failed", reason: "overflow", aborted: false },
+      h.ctx,
+    );
     expect(h.aborts()).toBe(0);
-    await h.handlers["session_compact_failed"]!({ type: "session_compact_failed", reason: "overflow", aborted: false }, h.ctx);
+    await h.handlers["session_compact_failed"]!(
+      { type: "session_compact_failed", reason: "overflow", aborted: false },
+      h.ctx,
+    );
     expect(h.aborts()).toBe(1);
     expect(h.trips).toEqual([{ kind: "compactions", count: 2, action: "stop" }]);
   });
@@ -293,19 +312,31 @@ describe("real AgentSession runaway loop integration", () => {
           mode === "loop"
             ? frame({
                 ...base,
-                choices: [{
-                  index: 0,
-                  delta: {
-                    role: "assistant",
-                    content: null,
-                    tool_calls: [{ index: 0, id: `tc-${calls}`, type: "function", function: { name: "ls", arguments: JSON.stringify({ path: "." }) } }],
+                choices: [
+                  {
+                    index: 0,
+                    delta: {
+                      role: "assistant",
+                      content: null,
+                      tool_calls: [
+                        {
+                          index: 0,
+                          id: `tc-${calls}`,
+                          type: "function",
+                          function: { name: "ls", arguments: JSON.stringify({ path: "." }) },
+                        },
+                      ],
+                    },
+                    finish_reason: null,
                   },
-                  finish_reason: null,
-                }],
+                ],
               }) +
               frame({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }) +
               "data: [DONE]\n\n"
-            : frame({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: "all good" }, finish_reason: null }] }) +
+            : frame({
+                ...base,
+                choices: [{ index: 0, delta: { role: "assistant", content: "all good" }, finish_reason: null }],
+              }) +
               frame({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) +
               "data: [DONE]\n\n";
         return new Response(sse, { headers: { "content-type": "text/event-stream" } });
@@ -340,7 +371,11 @@ describe("real AgentSession runaway loop integration", () => {
     };
     const { settingsManager, resourceLoaderOptions, tools } = buildRuntimeOptions(opts, "sess-loop-1");
     const services = await createAgentSessionServices({ cwd, agentDir, settingsManager, resourceLoaderOptions });
-    const { session } = await createAgentSessionFromServices({ services, sessionManager: SessionManager.inMemory(cwd), tools: [...tools] });
+    const { session } = await createAgentSessionFromServices({
+      services,
+      sessionManager: SessionManager.inMemory(cwd),
+      tools: [...tools],
+    });
     cleanup.push(() => session.dispose());
     const notices: Array<{ message: string; level?: string }> = [];
     const noop = () => undefined;

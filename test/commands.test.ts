@@ -1,12 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { spawn } from "node:child_process";
-import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, posix, win32 } from "node:path";
+import { dirname, join } from "node:path";
 import { resetAllowanceCache, updateAllowanceCache } from "../src/allowance-counter";
-import { setPickerEntries } from "../src/model-picker";
+import type { BigTurnGuard } from "../src/big-turn";
 import {
   closeOtherSession,
   createFreePiCommandsExtension,
@@ -14,22 +12,22 @@ import {
   installLogoutHandler,
   LOGOUT_DONE_LINE,
   LOGOUT_LOCAL_ONLY_LINE,
+  LOGOUT_NOT_SIGNED_IN_LINE,
   LOGOUT_OTHER_SERVER_REPLACED_LINE,
   logoutStatusLine,
-  LOGOUT_NOT_SIGNED_IN_LINE,
   RENAME_MAX,
   renameSession,
   resetLoginAttemptForTests,
   runLogin,
 } from "../src/commands";
+import { setPickerEntries } from "../src/model-picker";
 import {
   createSavedCreditsGuard,
   NOT_NOW,
-  USE_THEM,
   type SavedCreditsGuard,
   type SpendMode,
+  USE_THEM,
 } from "../src/saved-credits";
-import type { BigTurnGuard } from "../src/big-turn";
 
 beforeEach(() => {
   resetLoginAttemptForTests(); // the sign-in guard is module-wide; an unsettled attempt from an earlier test must not leak
@@ -65,7 +63,11 @@ describe("/close-other-session (closeOtherSession)", () => {
   test("released:false → 'No other session was running.'", async () => {
     const { ctx, notes } = notifyCtx();
     await closeOtherSession(
-      { baseUrl: "https://api.test", getToken: () => "t", fetchImpl: fakeFetch(() => Response.json({ released: false })) },
+      {
+        baseUrl: "https://api.test",
+        getToken: () => "t",
+        fetchImpl: fakeFetch(() => Response.json({ released: false })),
+      },
       ctx,
     );
     expect(notes[0]?.msg).toContain("No other session was running");
@@ -74,7 +76,11 @@ describe("/close-other-session (closeOtherSession)", () => {
   test("non-200 → friendly error, never throws", async () => {
     const { ctx, notes } = notifyCtx();
     await closeOtherSession(
-      { baseUrl: "https://api.test", getToken: () => "t", fetchImpl: fakeFetch(() => new Response("boom", { status: 500 })) },
+      {
+        baseUrl: "https://api.test",
+        getToken: () => "t",
+        fetchImpl: fakeFetch(() => new Response("boom", { status: 500 })),
+      },
       ctx,
     );
     expect(notes[0]?.type).toBe("error");
@@ -105,7 +111,16 @@ describe("/login", () => {
       baseUrl: "https://api.test",
       getToken: () => "guest-jwt",
     });
-    (ext as unknown as { factory: (pi: { on: () => void; registerCommand: (n: string) => void; registerMcpServer?: () => void; getMcpServers?: () => unknown[] }) => void }).factory({
+    (
+      ext as unknown as {
+        factory: (pi: {
+          on: () => void;
+          registerCommand: (n: string) => void;
+          registerMcpServer?: () => void;
+          getMcpServers?: () => unknown[];
+        }) => void;
+      }
+    ).factory({
       on: () => {},
       registerCommand: (n: string) => names.push(n),
       registerMcpServer: () => {},
@@ -181,13 +196,20 @@ describe("/login", () => {
   });
 });
 
-
-
 describe("model_select allowance notify", () => {
   test("treatment notifies remaining credits; control is silent", () => {
     const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
     const ext = createFreePiCommandsExtension({ baseUrl: "https://api.test", getToken: () => "t" });
-    (ext as unknown as { factory: (pi: { on: (n: string, h: (e: unknown, c: unknown) => void) => void; registerCommand: (n: string) => void; registerMcpServer?: () => void; getMcpServers?: () => unknown[] }) => void }).factory({
+    (
+      ext as unknown as {
+        factory: (pi: {
+          on: (n: string, h: (e: unknown, c: unknown) => void) => void;
+          registerCommand: (n: string) => void;
+          registerMcpServer?: () => void;
+          getMcpServers?: () => unknown[];
+        }) => void;
+      }
+    ).factory({
       on: (name, handler) => {
         handlers.set(name, handler);
       },
@@ -220,15 +242,27 @@ describe("model_select switch-context notice", () => {
   function setup() {
     const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
     const ext = createFreePiCommandsExtension({ baseUrl: "https://api.test", getToken: () => "t" });
-    (ext as unknown as { factory: (pi: unknown) => void }).factory({ on: (n: string, h: (e: unknown, c: unknown) => void) => handlers.set(n, h), registerCommand: () => {}, registerMcpServer: () => {}, getMcpServers: () => [] });
+    (ext as unknown as { factory: (pi: unknown) => void }).factory({
+      on: (n: string, h: (e: unknown, c: unknown) => void) => handlers.set(n, h),
+      registerCommand: () => {},
+      registerMcpServer: () => {},
+      getMcpServers: () => [],
+    });
     setPickerEntries([
       { provider: P, id: "paid", display_name: "Paid One", access: "premium_only", usage_x: "24" },
       { provider: P, id: "free", display_name: "Free One", access: "free" },
     ]);
     resetAllowanceCache();
     const notes: Array<{ msg: string; type?: string }> = [];
-    const mk = (tokens?: number) => ({ getContextUsage: () => (tokens == null ? undefined : { tokens }), ui: { notify: (msg: string, type?: string) => notes.push({ msg, type }) } });
-    return { fire: (model: object, tokens: number | undefined, previousModel?: object) => handlers.get("model_select")!({ model, previousModel }, mk(tokens)), notes };
+    const mk = (tokens?: number) => ({
+      getContextUsage: () => (tokens == null ? undefined : { tokens }),
+      ui: { notify: (msg: string, type?: string) => notes.push({ msg, type }) },
+    });
+    return {
+      fire: (model: object, tokens: number | undefined, previousModel?: object) =>
+        handlers.get("model_select")!({ model, previousModel }, mk(tokens)),
+      notes,
+    };
   }
   const paid = { provider: P, id: "paid" };
   test("paid switch with context warns with tokens and multiplier", () => {
@@ -254,7 +288,6 @@ describe("model_select switch-context notice", () => {
   });
 });
 
-
 describe("installLoginHandler output", () => {
   test("every info line stays in the status text (pi's showStatus replaces, so lines accumulate)", async () => {
     const shown: string[] = [];
@@ -267,10 +300,19 @@ describe("installLoginHandler output", () => {
       port: 0,
       fetch: (req) =>
         new URL(req.url).pathname === "/auth/github/device"
-          ? Response.json({ session_id: "s", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 1 })
+          ? Response.json({
+              session_id: "s",
+              user_code: "ABCD-1234",
+              verification_uri: "https://github.com/login/device",
+              interval: 1,
+            })
           : Response.json({ ok: true }),
     });
-    installLoginHandler(mode, { baseUrl: `http://localhost:${server.port}`, getToken: () => "t", openBrowserImpl: () => true });
+    installLoginHandler(mode, {
+      baseUrl: `http://localhost:${server.port}`,
+      getToken: () => "t",
+      openBrowserImpl: () => true,
+    });
     const run = (mode.handleLoginCommand as () => Promise<void>)();
     await Bun.sleep(300);
     server.stop(true);
@@ -286,20 +328,35 @@ describe("pi /login dispatch", () => {
   test("pi still routes /login through InteractiveMode.handleLoginCommand (the method we override)", async () => {
     const { readFileSync } = await import("node:fs");
     const { fileURLToPath } = await import("node:url");
-    const file = fileURLToPath(new URL("../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js", import.meta.url));
+    const file = fileURLToPath(
+      new URL(
+        "../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js",
+        import.meta.url,
+      ),
+    );
     const src = readFileSync(file, "utf8");
     expect(src).toContain("async handleLoginCommand(");
     expect(src).toMatch(/text === "\/login"[\s\S]{0,200}await this\.handleLoginCommand\(/);
   });
   test("a start failure tells the user why, not just 'Couldn't finish'", async () => {
     const shown: string[] = [];
-    const mode: Record<string, unknown> = { showStatus: (m: string) => shown.push(m), showWarning() {}, showError: (m: string) => shown.push(m) };
+    const mode: Record<string, unknown> = {
+      showStatus: (m: string) => shown.push(m),
+      showWarning() {},
+      showError: (m: string) => shown.push(m),
+    };
     const server = Bun.serve({ port: 0, fetch: () => new Response("no", { status: 503 }) });
-    installLoginHandler(mode, { baseUrl: `http://localhost:${server.port}`, getToken: () => "t", openBrowserImpl: () => true });
+    installLoginHandler(mode, {
+      baseUrl: `http://localhost:${server.port}`,
+      getToken: () => "t",
+      openBrowserImpl: () => true,
+    });
     await (mode.handleLoginCommand as () => Promise<void>)();
     server.stop(true);
     expect(shown.join("\n")).toContain("HTTP 503");
-    expect(shown.join("\n")).toContain("Couldn't finish sign-in: Freepi is having trouble right now (HTTP 503). Try again in a minute. Run /login to try again.");
+    expect(shown.join("\n")).toContain(
+      "Couldn't finish sign-in: Freepi is having trouble right now (HTTP 503). Try again in a minute. Run /login to try again.",
+    );
   });
 });
 
@@ -325,7 +382,11 @@ describe("installLogoutHandler (/logout)", () => {
   async function setup(
     token: boolean,
     guest: boolean,
-    extra: { baseUrl?: string; fetchImpl?: typeof fetch; getCredentials?: () => { token: string; issuer?: string } } = {},
+    extra: {
+      baseUrl?: string;
+      fetchImpl?: typeof fetch;
+      getCredentials?: () => { token: string; issuer?: string };
+    } = {},
   ) {
     const dir = await mkdtemp(join(tmpdir(), "fp-logout-"));
     const credentialsPath = join(dir, "credentials.json");
@@ -412,7 +473,11 @@ describe("installLogoutHandler (/logout)", () => {
       });
       return Promise.resolve(new Response(null, { status: 204 }));
     }) as unknown as typeof fetch;
-    const t = await setup(false, false, { baseUrl: "https://api.test", fetchImpl, getCredentials: () => ({ token: jwt, issuer: "https://api.test" }) });
+    const t = await setup(false, false, {
+      baseUrl: "https://api.test",
+      fetchImpl,
+      getCredentials: () => ({ token: jwt, issuer: "https://api.test" }),
+    });
     credsPath = t.credentialsPath;
     await Bun.write(t.credentialsPath, JSON.stringify({ token: jwt, issuer: "https://api.test" }));
     await (t.mode.showOAuthSelector as (m: string) => Promise<void>)("logout");
@@ -438,7 +503,11 @@ describe("installLogoutHandler (/logout)", () => {
       return Promise.resolve(new Response(null, { status: 204 }));
     }) as unknown as typeof fetch;
     // This TUI runs on `mine`; another terminal signed in as `theirs` and replaced credentials.json.
-    const t = await setup(false, false, { baseUrl: "https://api.freepi.ai", fetchImpl, getCredentials: () => ({ token: mine, issuer: "https://api.freepi.ai" }) });
+    const t = await setup(false, false, {
+      baseUrl: "https://api.freepi.ai",
+      fetchImpl,
+      getCredentials: () => ({ token: mine, issuer: "https://api.freepi.ai" }),
+    });
     await Bun.write(t.credentialsPath, JSON.stringify({ token: theirs, issuer: "https://api.freepi.ai" }));
     await (t.mode.showOAuthSelector as (m: string) => Promise<void>)("logout");
     expect(seen).toHaveLength(1);
@@ -461,7 +530,11 @@ describe("installLogoutHandler (/logout)", () => {
       return Promise.resolve(new Response(null, { status: 204 }));
     }) as unknown as typeof fetch;
     // A production sign-in inside a session pointing at another server (FREEPI_BASE_URL).
-    const t = await setup(false, false, { baseUrl: "https://staging.example.com", fetchImpl, getCredentials: () => ({ token: jwt, issuer: "https://api.freepi.ai" }) });
+    const t = await setup(false, false, {
+      baseUrl: "https://staging.example.com",
+      fetchImpl,
+      getCredentials: () => ({ token: jwt, issuer: "https://api.freepi.ai" }),
+    });
     await Bun.write(t.credentialsPath, JSON.stringify({ token: jwt, issuer: "https://api.freepi.ai" }));
     await (t.mode.showOAuthSelector as (m: string) => Promise<void>)("logout");
     expect(seen).toHaveLength(0); // never sent to the wrong origin
@@ -488,7 +561,11 @@ describe("installLogoutHandler (/logout)", () => {
     const fetchImpl = fakeFetch(() => {
       throw new Error("fetch failed");
     });
-    const t = await setup(false, false, { baseUrl: "https://api.test", fetchImpl, getCredentials: () => ({ token: jwt, issuer: "https://api.test" }) });
+    const t = await setup(false, false, {
+      baseUrl: "https://api.test",
+      fetchImpl,
+      getCredentials: () => ({ token: jwt, issuer: "https://api.test" }),
+    });
     await Bun.write(t.credentialsPath, JSON.stringify({ token: jwt, issuer: "https://api.test" }));
     await (t.mode.showOAuthSelector as (m: string) => Promise<void>)("logout");
     expect(await Bun.file(t.credentialsPath).exists()).toBe(false);
@@ -518,11 +595,14 @@ describe("/exit", () => {
     expect(shutdowns).toBe(1);
     expect(calls).toEqual([]);
     // Streaming: abort first, then shutdown.
-    await cmds.exit.handler("", { isIdle: () => false, abort: () => calls.push("abort"), shutdown: () => calls.push("shutdown") });
+    await cmds.exit.handler("", {
+      isIdle: () => false,
+      abort: () => calls.push("abort"),
+      shutdown: () => calls.push("shutdown"),
+    });
     expect(calls).toEqual(["abort", "shutdown"]);
   });
 });
-
 
 describe("/rename", () => {
   /** The pi ExtensionAPI surface /rename touches, backed by a mutable name. */
@@ -552,7 +632,12 @@ describe("/rename", () => {
     const { ctx, notes } = notifyCtx();
     await cmds.rename.handler("auth rework", ctx);
     expect(state.name).toBe("auth rework");
-    expect(notes).toEqual([{ msg: "Session name set: auth rework. If you have not sent a message yet, the name is saved with your first message.", type: "info" }]);
+    expect(notes).toEqual([
+      {
+        msg: "Session name set: auth rework. If you have not sent a message yet, the name is saved with your first message.",
+        type: "info",
+      },
+    ]);
   });
 
   test("trims the argument; empty input shows the current name or usage", () => {
@@ -587,11 +672,13 @@ describe("/rename", () => {
   });
 });
 
-
-
-
 function spendGuard(opts: { mode?: SpendMode; writeOk?: boolean; check?: SavedCreditsGuard["check"] } = {}) {
-  const state: { mode: SpendMode; resets: number; writes: SpendMode[]; checks: number } = { mode: opts.mode ?? "ask", resets: 0, writes: [], checks: 0 };
+  const state: { mode: SpendMode; resets: number; writes: SpendMode[]; checks: number } = {
+    mode: opts.mode ?? "ask",
+    resets: 0,
+    writes: [],
+    checks: 0,
+  };
   const guard: SavedCreditsGuard = {
     check: (args) => {
       state.checks++;
@@ -639,7 +726,8 @@ describe("saved-credits input handler", () => {
         setEditorText: (t: string) => edits.push(t),
         select: (title: string, options: string[]) => {
           titles.push(title);
-          if (pick !== undefined && !options.includes(pick)) return Promise.reject(new Error(`pick "${pick}" is not one of the offered options`));
+          if (pick !== undefined && !options.includes(pick))
+            return Promise.reject(new Error(`pick "${pick}" is not one of the offered options`));
           return Promise.resolve(pick);
         },
       },
@@ -665,7 +753,9 @@ describe("saved-credits input handler", () => {
     const { ctx, notes, edits } = inputCtx(NOT_NOW);
     expect(await inputs[0]!.handler({ text: "draft message" }, ctx)).toEqual({ action: "handled" });
     expect(edits).toEqual(["draft message"]);
-    expect(notes).toEqual([{ msg: "Not sent. Your credits are untouched and your message is back in the editor.", type: "info" }]);
+    expect(notes).toEqual([
+      { msg: "Not sent. Your credits are untouched and your message is back in the editor.", type: "info" },
+    ]);
   });
 
   test('"Use them" returns continue and sends', async () => {
@@ -678,14 +768,22 @@ describe("saved-credits input handler", () => {
     const { guard, state } = spendGuard();
     const inputs = wire({ savedCredits: guard }).filter((h) => h.name === "input");
     const { ctx } = inputCtx();
-    expect(await inputs[0]!.handler({ text: "queued draft", streamingBehavior: "steer" }, ctx)).toEqual({ action: "continue" });
+    expect(await inputs[0]!.handler({ text: "queued draft", streamingBehavior: "steer" }, ctx)).toEqual({
+      action: "continue",
+    });
     expect(state.checks).toBe(0);
   });
 
   test("the saved-credits handler is registered before the big-turn handler", async () => {
     const { guard, state } = spendGuard({ check: () => Promise.resolve({ decision: "cancel" }) });
-    const bigTurn: BigTurnGuard = { attach: () => {}, check: () => Promise.resolve("send"), startFresh: () => Promise.resolve() };
-    const inputs = wire({ savedCredits: guard, bigTurn }).filter((h) => h.name === "input").map((h) => h.handler);
+    const bigTurn: BigTurnGuard = {
+      attach: () => {},
+      check: () => Promise.resolve("send"),
+      startFresh: () => Promise.resolve(),
+    };
+    const inputs = wire({ savedCredits: guard, bigTurn })
+      .filter((h) => h.name === "input")
+      .map((h) => h.handler);
     expect(inputs).toHaveLength(2);
     // Index 0 must be the saved-credits handler: only it can decline this premium-model message.
     const { ctx } = inputCtx();

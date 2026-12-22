@@ -49,8 +49,12 @@ describe("installPastePolish", () => {
     const seen: string[] = [];
     const editor = {
       isInPaste: false,
-      onPasteImage: () => { pasteCalls += 1; },
-      handleInput: (data: string) => { seen.push(data); },
+      onPasteImage: () => {
+        pasteCalls += 1;
+      },
+      handleInput: (data: string) => {
+        seen.push(data);
+      },
     };
     const { dispose } = installPastePolish({ defaultEditor: editor }, { platform: "win32", env: {} });
     try {
@@ -128,8 +132,12 @@ describe("installPastePolish", () => {
       pastes: new Map<number, string>(),
       pasteCounter: 0,
       getText: () => inserted,
-      insertTextAtCursor: (t: string) => { inserted += t; },
-      handlePaste: (t: string) => { inserted += t; },
+      insertTextAtCursor: (t: string) => {
+        inserted += t;
+      },
+      handlePaste: (t: string) => {
+        inserted += t;
+      },
     };
     const { dispose } = installPastePolish({ defaultEditor: editor });
     try {

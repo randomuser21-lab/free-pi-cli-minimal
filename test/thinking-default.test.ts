@@ -13,7 +13,10 @@ test("thinking starts at medium; pi clamps it to off for a model that cannot rea
 });
 
 test("every provider model is reasoning:true so pi's thinking-level control works", () => {
-  const config = buildProviderConfig("http://example.test", "jwt", "s", [{ id: "a", name: "A" }, { id: "b", name: "B" }]);
+  const config = buildProviderConfig("http://example.test", "jwt", "s", [
+    { id: "a", name: "A" },
+    { id: "b", name: "B" },
+  ]);
   const models = config.models as Array<{ reasoning: boolean; compat?: { supportsDeveloperRole?: boolean } }>;
   expect(models.map((m) => m.reasoning)).toEqual([true, true]);
   // reasoning:true would otherwise turn the system prompt into a `developer` message.

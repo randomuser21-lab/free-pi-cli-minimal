@@ -3,11 +3,11 @@ import { openBrowser } from "./browser";
 import { HELP_TEXT, parseCliArgs, versionLine } from "./cli-args";
 import { clearJwt, loadCredentials } from "./credentials";
 import { resolveBaseUrl } from "./env";
-import { runLogout } from "./logout";
-import { runFreePiMcp } from "./mcp-command";
-import { ensureManagedToolsBinaries } from "./managed-tools";
-import { getCredentialsPath, getFreePiAgentDir } from "./paths";
 import { startGravityPixel } from "./gravity-pixel";
+import { runLogout } from "./logout";
+import { ensureManagedToolsBinaries } from "./managed-tools";
+import { runFreePiMcp } from "./mcp-command";
+import { getCredentialsPath, getFreePiAgentDir } from "./paths";
 import type { LaunchOptions } from "./pi-launch";
 import { promptConsentInteractive } from "./prompt";
 import { run } from "./run";
@@ -72,7 +72,8 @@ async function main(): Promise<void> {
     log: (message) => console.log(message),
     checkClientVersion: (baseUrl, cliVersion, jwt) => checkClientVersion(baseUrl, cliVersion, fetch, jwt),
     // Defer the Gravity SDK load until the first /ads/next request (after the TUI has started).
-    startGravityPixel: (jwt) => startGravityPixel(jwt, join(dirname(agentDir), "gravity"), process.env, undefined, { defer: true }),
+    startGravityPixel: (jwt) =>
+      startGravityPixel(jwt, join(dirname(agentDir), "gravity"), process.env, undefined, { defer: true }),
   });
   process.exit(code);
 }

@@ -3,7 +3,14 @@ import { existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { mkdir, open, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { clearJwt, CredentialsChangedError, loadCredentials, loadJwt, normalizeOrigin, saveJwt } from "../src/credentials";
+import {
+  CredentialsChangedError,
+  clearJwt,
+  loadCredentials,
+  loadJwt,
+  normalizeOrigin,
+  saveJwt,
+} from "../src/credentials";
 
 function tempCredentialsPath(): string {
   return join(mkdtempSync(join(tmpdir(), "free-pi-cli-creds-")), "credentials.json");
@@ -70,30 +77,36 @@ describe("saveJwt/loadCredentials — issuer binding", () => {
 
   // POSIX-only: Windows refuses to rename over a file another handle holds open (EPERM). free-pi never holds credentials.json open
   // while saving it; the atomic replace itself is covered by the other saveJwt tests on every platform.
-  test.skipIf(process.platform === "win32")("saveJwt replaces the file atomically and leaves the old open file intact", async () => {
-    const credentialsPath = tempCredentialsPath();
-    await saveJwt(credentialsPath, "old");
-    const old = await open(credentialsPath, "r");
-    try {
-      await saveJwt(credentialsPath, "new");
-      expect(JSON.parse(await old.readFile("utf8"))).toEqual({ token: "old" });
-      expect(await loadJwt(credentialsPath)).toBe("new");
-      expect(readdirSync(dirname(credentialsPath))).toEqual(["credentials.json"]);
-    } finally {
-      await old.close();
-    }
-  });
+  test.skipIf(process.platform === "win32")(
+    "saveJwt replaces the file atomically and leaves the old open file intact",
+    async () => {
+      const credentialsPath = tempCredentialsPath();
+      await saveJwt(credentialsPath, "old");
+      const old = await open(credentialsPath, "r");
+      try {
+        await saveJwt(credentialsPath, "new");
+        expect(JSON.parse(await old.readFile("utf8"))).toEqual({ token: "old" });
+        expect(await loadJwt(credentialsPath)).toBe("new");
+        expect(readdirSync(dirname(credentialsPath))).toEqual(["credentials.json"]);
+      } finally {
+        await old.close();
+      }
+    },
+  );
 
-  test.skipIf(process.platform === "win32")("read and write reject a symlink and leave its target untouched", async () => {
-    const credentialsPath = tempCredentialsPath();
-    const target = join(dirname(credentialsPath), "target.json");
-    await saveJwt(target, "target-token");
-    await symlink(target, credentialsPath);
+  test.skipIf(process.platform === "win32")(
+    "read and write reject a symlink and leave its target untouched",
+    async () => {
+      const credentialsPath = tempCredentialsPath();
+      const target = join(dirname(credentialsPath), "target.json");
+      await saveJwt(target, "target-token");
+      await symlink(target, credentialsPath);
 
-    await expect(loadCredentials(credentialsPath)).rejects.toThrow(/non-file/);
-    await expect(saveJwt(credentialsPath, "new")).rejects.toThrow(/non-file/);
-    expect(await loadJwt(target)).toBe("target-token");
-  });
+      await expect(loadCredentials(credentialsPath)).rejects.toThrow(/non-file/);
+      await expect(saveJwt(credentialsPath, "new")).rejects.toThrow(/non-file/);
+      expect(await loadJwt(target)).toBe("target-token");
+    },
+  );
 });
 
 describe("clearJwt — expected-token guard", () => {
@@ -124,10 +137,14 @@ describe("clearJwt — expected-token guard", () => {
     const credentialsPath = tempCredentialsPath();
     await saveJwt(credentialsPath, "mine");
     expect(
-      await clearJwt(credentialsPath, { token: "mine" }, {
-        id: () => "matching-race",
-        afterQuarantine: async () => saveJwt(credentialsPath, "theirs", { onlyIfMissing: true }), // a first-run save takes no lock
-      }),
+      await clearJwt(
+        credentialsPath,
+        { token: "mine" },
+        {
+          id: () => "matching-race",
+          afterQuarantine: async () => saveJwt(credentialsPath, "theirs", { onlyIfMissing: true }), // a first-run save takes no lock
+        },
+      ),
     ).toBe("replaced");
     expect(await loadJwt(credentialsPath)).toBe("theirs");
   });
@@ -136,10 +153,14 @@ describe("clearJwt — expected-token guard", () => {
     const credentialsPath = tempCredentialsPath();
     await saveJwt(credentialsPath, "older-other");
     await expect(
-      clearJwt(credentialsPath, { token: "mine" }, {
-        id: () => "different-race",
-        afterQuarantine: async () => saveJwt(credentialsPath, "newer-other", { onlyIfMissing: true }),
-      }),
+      clearJwt(
+        credentialsPath,
+        { token: "mine" },
+        {
+          id: () => "different-race",
+          afterQuarantine: async () => saveJwt(credentialsPath, "newer-other", { onlyIfMissing: true }),
+        },
+      ),
     ).rejects.toThrow(/newer credentials remain/);
     expect(await loadJwt(credentialsPath)).toBe("newer-other");
     const quarantines = readdirSync(dirname(credentialsPath)).filter((name) => name.includes("different-race"));

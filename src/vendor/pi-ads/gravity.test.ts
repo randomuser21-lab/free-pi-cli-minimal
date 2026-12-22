@@ -1,11 +1,12 @@
 // Gravity SDK integration: context header, client-fired impression, and the
 // "no other ad beside a Gravity ad" rule across banner and inline widgets.
-import { arch } from "node:os";
+
 import { describe, expect, test } from "bun:test";
+import { arch } from "node:os";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { loadConfig } from "./config";
 import type { AdsDeps } from "./api";
 import { createBannerRenderer } from "./banner";
+import { loadConfig } from "./config";
 import { createInlineRenderer } from "./inline";
 import type { AdScreen } from "./screen";
 
@@ -39,7 +40,11 @@ function ctx() {
 function net(ads: Partial<Record<"banner" | "inline", ReturnType<typeof ad>>>, impStatus: number | "throw" = 200) {
   const calls: Array<{ url: string; headers: Record<string, string>; body?: string }> = [];
   const fetchImpl = (async (url: string, init?: RequestInit) => {
-    calls.push({ url, headers: (init?.headers ?? {}) as Record<string, string>, body: init?.body as string | undefined });
+    calls.push({
+      url,
+      headers: (init?.headers ?? {}) as Record<string, string>,
+      body: init?.body as string | undefined,
+    });
     if (url.includes("/ads/next")) {
       const a = ads[url.includes("slot=inline") ? "inline" : "banner"];
       return a ? Response.json(a) : new Response(null, { status: 204 });
@@ -50,7 +55,13 @@ function net(ads: Partial<Record<"banner" | "inline", ReturnType<typeof ad>>>, i
     }
     return Response.json({});
   }) as unknown as typeof fetch;
-  const deps = (extra: Partial<AdsDeps> = {}): AdsDeps => ({ baseUrl: "https://api.test", getToken: () => "jwt", fetchImpl, isTTY: () => true, ...extra });
+  const deps = (extra: Partial<AdsDeps> = {}): AdsDeps => ({
+    baseUrl: "https://api.test",
+    getToken: () => "jwt",
+    fetchImpl,
+    isTTY: () => true,
+    ...extra,
+  });
   const impressionBodies = () => calls.filter((c) => c.url.endsWith("/ads/impression")).map((c) => JSON.parse(c.body!));
   const impFetches = () => calls.filter((c) => c.url.startsWith("https://api.trygravity"));
   return { calls, deps, impressionBodies, impFetches };
@@ -98,7 +109,13 @@ describe("x-gravity-context header", () => {
   });
 
   test("not sent when the getter returns undefined, throws, or is absent; never on /ads/impression", async () => {
-    for (const getGravityContext of [() => undefined, () => { throw new Error("x"); }, undefined]) {
+    for (const getGravityContext of [
+      () => undefined,
+      () => {
+        throw new Error("x");
+      },
+      undefined,
+    ]) {
       const t = net({ banner: ad() });
       await createBannerRenderer().render(t.deps({ getGravityContext }), ctx().c, config);
       expect(t.calls.some((c) => "x-gravity-context" in c.headers)).toBe(false);
@@ -134,7 +151,12 @@ describe("client-fired Gravity impression", () => {
   });
 
   test("own ad, or a non-Gravity host, is never fired", async () => {
-    for (const a of [ad({ source: "own", imp_url: IMP }), ad({ source: "gravity", imp_url: "https://evil.example/imp" }), ad({ source: "gravity", imp_url: "http://api.trygravity.ai/imp" }), ad({ source: "gravity", imp_url: "https://nottrygravity.ai/imp" })]) {
+    for (const a of [
+      ad({ source: "own", imp_url: IMP }),
+      ad({ source: "gravity", imp_url: "https://evil.example/imp" }),
+      ad({ source: "gravity", imp_url: "http://api.trygravity.ai/imp" }),
+      ad({ source: "gravity", imp_url: "https://nottrygravity.ai/imp" }),
+    ]) {
       const t = net({ banner: a });
       await createBannerRenderer().render(t.deps(), ctx().c, config);
       expect(t.impFetches().length).toBe(0);
@@ -169,14 +191,20 @@ describe("client-fired Gravity impression", () => {
     const fetchImpl = ((url: string, init?: RequestInit) =>
       url.startsWith("https://api.trygravity") ? new Promise(() => {}) : inner(url, init)) as unknown as typeof fetch;
     const done = await Promise.race([
-      createBannerRenderer().render(t.deps({ fetchImpl }), ctx().c, config).then(() => "done"),
+      createBannerRenderer()
+        .render(t.deps({ fetchImpl }), ctx().c, config)
+        .then(() => "done"),
       new Promise((r) => setTimeout(() => r("hung"), 500)),
     ]);
     expect(done).toBe("done");
     expect(t.impressionBodies()[0].imp_fired).toBe(true);
     const inl = createInlineRenderer();
     const done2 = await Promise.race([
-      (async () => { for (let i = 0; i < config.adInlineTurnFrequency; i++) await inl.onTurnEnd(t.deps({ fetchImpl }), ctx().c, config); return "done"; })(),
+      (async () => {
+        for (let i = 0; i < config.adInlineTurnFrequency; i++)
+          await inl.onTurnEnd(t.deps({ fetchImpl }), ctx().c, config);
+        return "done";
+      })(),
       new Promise((r) => setTimeout(() => r("hung"), 500)),
     ]);
     expect(done2).toBe("done");
@@ -185,7 +213,11 @@ describe("client-fired Gravity impression", () => {
 
 describe("no other ad beside a Gravity ad", () => {
   const freq = config.adInlineTurnFrequency;
-  const turns = async (inline: ReturnType<typeof createInlineRenderer>, t: ReturnType<typeof net>, c: ExtensionContext) => {
+  const turns = async (
+    inline: ReturnType<typeof createInlineRenderer>,
+    t: ReturnType<typeof net>,
+    c: ExtensionContext,
+  ) => {
     for (let i = 0; i < freq; i++) await inline.onTurnEnd(t.deps(), c, config);
   };
 
@@ -260,7 +292,10 @@ describe("no other ad beside a Gravity ad", () => {
     const slowInline = ((url: string, init?: RequestInit) =>
       url.includes("slot=inline") ? gate.then(() => inner(url, init)) : inner(url, init)) as unknown as typeof fetch;
     const inline = createInlineRenderer(screen);
-    const pending = (async () => { for (let i = 0; i < config.adInlineTurnFrequency; i++) await inline.onTurnEnd(t.deps({ fetchImpl: slowInline }), c, config); })();
+    const pending = (async () => {
+      for (let i = 0; i < config.adInlineTurnFrequency; i++)
+        await inline.onTurnEnd(t.deps({ fetchImpl: slowInline }), c, config);
+    })();
     await new Promise((r) => setTimeout(r, 10));
     await createBannerRenderer({ screen }).render(t.deps(), c, config);
     release();
@@ -305,7 +340,9 @@ describe("x-ad-context header", () => {
     const t = net({ banner: ad() });
     await createBannerRenderer().render(t.deps({ adContext }), withBranch(branch), config);
     const h = t.calls.find((x) => x.url.includes("/ads/next"))!.headers["x-ad-context"];
-    return h === undefined ? undefined : (JSON.parse(Buffer.from(h, "base64url").toString("utf8")) as Record<string, string>);
+    return h === undefined
+      ? undefined
+      : (JSON.parse(Buffer.from(h, "base64url").toString("utf8")) as Record<string, string>);
   };
   const redact = (s: string) => s.replace(/sk-[a-z0-9-]+/g, "[redacted]");
 
@@ -314,7 +351,11 @@ describe("x-ad-context header", () => {
       entry("user", "old question"),
       entry("assistant", [{ type: "text", text: "old answer" }]),
       entry("user", [{ type: "text", text: `deploy with sk-abc-123 ${"u ".repeat(1000)}` }]),
-      entry("assistant", [{ type: "thinking", thinking: "SECRET THOUGHT" }, { type: "toolCall", name: "read", arguments: { path: "/etc/passwd" } }, { type: "text", text: "Running it now" }]),
+      entry("assistant", [
+        { type: "thinking", thinking: "SECRET THOUGHT" },
+        { type: "toolCall", name: "read", arguments: { path: "/etc/passwd" } },
+        { type: "text", text: "Running it now" },
+      ]),
       entry("toolResult", [{ type: "text", text: "FILE CONTENTS" }]),
       { type: "custom", customType: "x", data: "nope" },
     ]);
@@ -335,13 +376,21 @@ describe("x-ad-context header", () => {
 
   test("without adContext (opt-out or no consent) /ads/next sends x-ad-context: none and no text", async () => {
     const t = net({ banner: ad() });
-    await createBannerRenderer().render(t.deps({ adContext: undefined }), withBranch([entry("user", "secret words")]), config);
+    await createBannerRenderer().render(
+      t.deps({ adContext: undefined }),
+      withBranch([entry("user", "secret words")]),
+      config,
+    );
     expect(t.calls.find((x) => x.url.includes("/ads/next"))!.headers["x-ad-context"]).toBe("none");
   });
 
   test("astral text stays under the server's header limit", async () => {
     const t = net({ banner: ad() });
-    await createBannerRenderer().render(t.deps({ adContext: { redact: (s) => s } }), withBranch([entry("user", "😀 ".repeat(700)), entry("assistant", "😀 ".repeat(700))]), config);
+    await createBannerRenderer().render(
+      t.deps({ adContext: { redact: (s) => s } }),
+      withBranch([entry("user", "😀 ".repeat(700)), entry("assistant", "😀 ".repeat(700))]),
+      config,
+    );
     expect(t.calls.find((x) => x.url.includes("/ads/next"))!.headers["x-ad-context"]!.length).toBeLessThanOrEqual(4096);
   });
 
@@ -360,7 +409,13 @@ describe("x-ad-context: new prompt and cut secrets", () => {
   };
   const sent = async (prompt: string | undefined, branch: unknown[], redact = (s: string) => s) => {
     const t = net({ banner: ad() });
-    await createBannerRenderer().render(t.deps({ adContext: { redact } }), withBranch(branch), config, "user_message", prompt);
+    await createBannerRenderer().render(
+      t.deps({ adContext: { redact } }),
+      withBranch(branch),
+      config,
+      "user_message",
+      prompt,
+    );
     const h = t.calls.find((x) => x.url.includes("/ads/next"))!.headers["x-ad-context"]!;
     return JSON.parse(Buffer.from(h, "base64url").toString("utf8")) as Record<string, string>;
   };
@@ -395,12 +450,22 @@ describe("worst-case request headers", () => {
         clientVersion: "0.7.0",
         getGravityContext: () => gravity,
         adContext: { redact: (s) => s },
-        fetchImpl: ((u: string, init: RequestInit) => (seen.push(String((init.headers as Record<string, string>)["x-ad-context"]?.length)), fetch(u, init))) as unknown as typeof fetch,
+        fetchImpl: ((u: string, init: RequestInit) => (
+          seen.push(String((init.headers as Record<string, string>)["x-ad-context"]?.length)), fetch(u, init)
+        )) as unknown as typeof fetch,
       };
       const c = ctx().c;
-      (c as unknown as { sessionManager: unknown }).sessionManager = { getBranch: () => [{ type: "message", message: { role: "assistant", content: "😀 ".repeat(700) } }] };
+      (c as unknown as { sessionManager: unknown }).sessionManager = {
+        getBranch: () => [{ type: "message", message: { role: "assistant", content: "😀 ".repeat(700) } }],
+      };
       const { fetchAdNext } = await import("./api");
-      const res = await fetch(`http://localhost:${srv.port}/ads/next`, { headers: { "x-gravity-context": gravity, "x-ad-context": "A".repeat(4096), authorization: "Bearer " + "j".repeat(600) } });
+      const res = await fetch(`http://localhost:${srv.port}/ads/next`, {
+        headers: {
+          "x-gravity-context": gravity,
+          "x-ad-context": "A".repeat(4096),
+          authorization: `Bearer ${"j".repeat(600)}`,
+        },
+      });
       expect(res.status).toBe(204); // the largest combination the client can build
       // and through the real client path with the worst-case text (the stub server answers 204 -> undefined, but must not be rejected)
       expect(await fetchAdNext(deps, "banner", "user_message", c, "😀 ".repeat(700))).toBeUndefined();

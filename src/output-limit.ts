@@ -44,7 +44,11 @@ export function createOutputLimitExtension(): InlineExtension {
         if (msg.role !== "toolResult" || !msg.toolCallId || !truncated.has(msg.toolCallId)) return;
         truncated.delete(msg.toolCallId);
         return {
-          message: { ...(event.message as object), content: [{ type: "text", text: OUTPUT_LIMIT_MESSAGE }], isError: true } as typeof event.message,
+          message: {
+            ...(event.message as object),
+            content: [{ type: "text", text: OUTPUT_LIMIT_MESSAGE }],
+            isError: true,
+          } as typeof event.message,
         };
       });
     },

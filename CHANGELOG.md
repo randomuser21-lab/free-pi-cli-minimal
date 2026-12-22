@@ -70,3 +70,8 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   and awaited only before `/ads/next`; the compiled installer also stubs the
   SDK's unused `axios` import (pixel uses fetch), removing the axios module
   graph from startup while keeping the Gravity SDK pixel and headers intact.
+- Tooling/tests: Biome 2.6.11 lint+format (`bun run lint`, `bun run lint:fix`)
+  with zero diagnostics; typecheck and lint run through Bun; test theme fixtures
+  no longer depend on `PI_PACKAGE_DIR`; the shell-sandbox unit tests use a
+  private tmpdir so `bun test --parallel` passes reliably; `npm-shrinkwrap.json`
+  mirrors the new dev dependency.

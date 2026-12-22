@@ -14,7 +14,10 @@ export function pendingLoginPath(credentialsPath: string): string {
   return join(dirname(credentialsPath), "pending-login.json");
 }
 
-export async function loadPendingLogin(credentialsPath: string, now: number = Date.now()): Promise<PendingLogin | null> {
+export async function loadPendingLogin(
+  credentialsPath: string,
+  now: number = Date.now(),
+): Promise<PendingLogin | null> {
   try {
     const raw = await readFile(pendingLoginPath(credentialsPath), "utf8");
     const parsed = JSON.parse(raw) as Partial<PendingLogin>;

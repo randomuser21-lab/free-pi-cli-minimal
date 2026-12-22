@@ -25,9 +25,7 @@ function envNumber(value: string | undefined): number | undefined {
   return Number.isNaN(n) ? undefined : n;
 }
 
-export function loadConfig(
-  env: Record<string, string | undefined> = process.env,
-): Config {
+export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   return ConfigSchema.parse({
     adInlineTurnFrequency: envNumber(env.AD_INLINE_TURN_FREQUENCY),
     adMinColumns: envNumber(env.AD_MIN_COLUMNS),

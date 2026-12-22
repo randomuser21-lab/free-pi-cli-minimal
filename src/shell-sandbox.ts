@@ -19,10 +19,11 @@
 // so the profile cannot close it; keep secrets out of the CLI's startup environment instead.
 // Masking secrets by name inside the project and the read-only `node_modules`, `.git/hooks`
 // and `.git/config` rules are best-effort defense in depth.
-import type { BashSpawnHook } from "@earendil-works/pi-coding-agent";
+
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  type Dirent,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -32,10 +33,10 @@ import {
   rmSync,
   statSync,
   writeFileSync,
-  type Dirent,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { BashSpawnHook } from "@earendil-works/pi-coding-agent";
 
 // ------------------------------------------------------------------ secret names
 
@@ -43,7 +44,13 @@ import { dirname, join } from "node:path";
  * Full basenames, never rewritten: the JS test is `^(?:pat)$` on the basename and the
  * SBPL rule anchors the same text after the project path. Best effort, by name only.
  */
-const ERRNO_WORDS: Record<string, string> = { EACCES: "permission denied", EPERM: "operation not permitted", ENOENT: "not found", ENOSPC: "disk full", EROFS: "read-only file system" };
+const ERRNO_WORDS: Record<string, string> = {
+  EACCES: "permission denied",
+  EPERM: "operation not permitted",
+  ENOENT: "not found",
+  ENOSPC: "disk full",
+  EROFS: "read-only file system",
+};
 
 /** A readable reason: errno in words plus the syscall and path when known, else the first line of the message. */
 export function sandboxCause(err: unknown): string {
@@ -102,10 +109,23 @@ export function toolchainRoots(home: string, exists: (p: string) => boolean = ex
 
 // ------------------------------------------------------------------ environment
 
-const ENV_ALLOW = ["PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "COLORTERM", "TZ", "USER", "LOGNAME", "SHELL", "PI_PROVIDER", "PI_MODEL"];
+const ENV_ALLOW = [
+  "PATH",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "COLORTERM",
+  "TZ",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "PI_PROVIDER",
+  "PI_MODEL",
+];
 
 function under(path: string, dir: string): boolean {
-  return path === dir || path.startsWith(dir.endsWith("/") ? dir : dir + "/");
+  return path === dir || path.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
 }
 
 function realOrSelf(p: string): string {
@@ -125,7 +145,11 @@ export function sandboxEnv(
   for (const k of ENV_ALLOW) if (base[k] !== undefined) env[k] = base[k];
   // An entry under the project (or relative, or empty = cwd) would let a command planted by an
   // earlier call shadow a trusted tool in the next one.
-  env.PATH = [...(o.developerDir ? [join(o.developerDir, "usr/bin")] : []), ...(o.pathPrefix ?? []), ...(base.PATH ?? "/usr/bin:/bin").split(":")]
+  env.PATH = [
+    ...(o.developerDir ? [join(o.developerDir, "usr/bin")] : []),
+    ...(o.pathPrefix ?? []),
+    ...(base.PATH ?? "/usr/bin:/bin").split(":"),
+  ]
     .filter((p) => p.startsWith("/") && !under(p, o.project) && !under(realOrSelf(p), o.project))
     .join(":");
   // Tools resolve their toolchain from this instead of asking xcode-select, which cannot run inside.
@@ -184,7 +208,11 @@ export function checkLauncher(path: string, project?: string, stat: (p: string) 
  * `stat` is injectable like checkLauncher's. A missing project answers false: prepare
  * realpaths it first, and a vanished dir fails the project scan instead.
  */
-export function isHomeOrAbove(project: string, home: string, stat: (p: string) => { dev: number; ino: number } = statSync): boolean {
+export function isHomeOrAbove(
+  project: string,
+  home: string,
+  stat: (p: string) => { dev: number; ino: number } = statSync,
+): boolean {
   let proj: { dev: number; ino: number };
   try {
     proj = stat(project);
@@ -224,7 +252,14 @@ const NODE_MODULES_FACTOR = 25;
  * directories and secret-named files are best-effort.
  */
 export function scanProject(project: string, limit = SCAN_LIMIT): ProjectScan {
-  const scan: ProjectScan = { sockets: [], links: [], nodeModules: [], secretFiles: [], unreadable: [], overflow: false };
+  const scan: ProjectScan = {
+    sockets: [],
+    links: [],
+    nodeModules: [],
+    secretFiles: [],
+    unreadable: [],
+    overflow: false,
+  };
   let count = 0;
   let nmCount = 0;
   const stack: Array<{ dir: string; inNm: boolean }> = [{ dir: project, inNm: false }];
@@ -327,13 +362,18 @@ const MAC_SYSTEM_READ_SUBPATHS: Array<[string, string]> = [
 ];
 
 const MAC_SYSTEM_READ_LITERALS: Array<[string, string]> = [
-  ["/private/var/select/developer_dir", "xcode-select: the link naming the active developer dir (resolved at prepare time too)"],
+  [
+    "/private/var/select/developer_dir",
+    "xcode-select: the link naming the active developer dir (resolved at prepare time too)",
+  ],
   ["/private/etc/localtime", "date"],
   ["/private/var/select/sh", "sh"],
   ["/", "bash opens / at startup; lists only the top-level names, which the ancestor stat rules reveal anyway"],
 ];
 // Certificates only: the directory itself may hold private keys.
-const MAC_SYSTEM_READ_PREFIXES: Array<[string, string]> = [["/private/etc/ssl/certs", "curl, openssl: CA bundle directory"]];
+const MAC_SYSTEM_READ_PREFIXES: Array<[string, string]> = [
+  ["/private/etc/ssl/certs", "curl, openssl: CA bundle directory"],
+];
 const MAC_SYSTEM_READ_FILES: Array<[string, string]> = [
   ["/private/etc/ssl/cert.pem", "curl, openssl: CA bundle"],
   ["/private/etc/ssl/openssl.cnf", "openssl"],
@@ -406,7 +446,8 @@ export function opensslFiles(
     const etc = join(prefix, "etc");
     for (const name of list(etc)) {
       if (!/^openssl(@[0-9.]+)?$/.test(name)) continue;
-      for (const f of ["openssl.cnf", "ct_log_list.cnf", "cert.pem"]) if (exists(join(etc, name, f))) files.push(join(etc, name, f));
+      for (const f of ["openssl.cnf", "ct_log_list.cnf", "cert.pem"])
+        if (exists(join(etc, name, f))) files.push(join(etc, name, f));
       if (exists(join(etc, name, "certs"))) dirs.push(join(etc, name, "certs"));
     }
     if (exists(join(etc, "ca-certificates/cert.pem"))) files.push(join(etc, "ca-certificates/cert.pem"));
@@ -449,17 +490,27 @@ export function buildMacProfile(i: MacProfileInput): string {
   const hostRoots = i.developerDir ? [i.developerDir] : [];
   const readRoots = [i.project, i.scratch, ...i.roots, ...hostRoots, ...MAC_SYSTEM_READ_SUBPATHS.map(([p]) => p)];
   L.push("(deny file-read*)");
-  L.push(`(allow file-read* ${[i.project, i.scratch, ...i.roots, ...hostRoots].map((p) => `(subpath ${sbString(p)})`).join(" ")})`);
+  L.push(
+    `(allow file-read* ${[i.project, i.scratch, ...i.roots, ...hostRoots].map((p) => `(subpath ${sbString(p)})`).join(" ")})`,
+  );
   for (const f of i.files ?? []) L.push(`(allow file-read* (literal ${sbString(f)}))`);
   for (const [p, why] of MAC_SYSTEM_READ_SUBPATHS) L.push(`(allow file-read* (subpath ${sbString(p)})) ; ${why}`);
-  for (const [p, why] of [...MAC_SYSTEM_READ_LITERALS, ...MAC_SYSTEM_READ_FILES]) L.push(`(allow file-read* (literal ${sbString(p)})) ; ${why}`);
+  for (const [p, why] of [...MAC_SYSTEM_READ_LITERALS, ...MAC_SYSTEM_READ_FILES])
+    L.push(`(allow file-read* (literal ${sbString(p)})) ; ${why}`);
   for (const [p, why] of MAC_SYSTEM_READ_PREFIXES) L.push(`(allow file-read* (subpath ${sbString(p)})) ; ${why}`);
   L.push(`(allow file-read* ${MAC_DEV_READ.map((p) => `(literal ${sbString(p)})`).join(" ")} (subpath "/dev/fd"))`);
   // stat of every ancestor (getcwd, realpath, git's upward .git search) without listing it.
   const metadata = new Set<string>(["/", "/etc", "/var"]); // /etc and /var are symlinks into /private
-  const literalReads = [...MAC_SYSTEM_READ_LITERALS, ...MAC_SYSTEM_READ_FILES, ...MAC_SYSTEM_READ_PREFIXES].map(([p]) => p).concat(i.files ?? []);
+  const literalReads = [...MAC_SYSTEM_READ_LITERALS, ...MAC_SYSTEM_READ_FILES, ...MAC_SYSTEM_READ_PREFIXES]
+    .map(([p]) => p)
+    .concat(i.files ?? []);
   for (const p of [...readRoots, ...literalReads]) for (const a of ancestors(p)) metadata.add(a);
-  L.push(`(allow file-read-metadata ${[...metadata].sort().map((p) => `(literal ${sbString(p)})`).join(" ")})`);
+  L.push(
+    `(allow file-read-metadata ${[...metadata]
+      .sort()
+      .map((p) => `(literal ${sbString(p)})`)
+      .join(" ")})`,
+  );
 
   // Writes: the project and scratch only.
   L.push("(deny file-write*)");
@@ -479,12 +530,18 @@ export function buildMacProfile(i: MacProfileInput): string {
   // `.git` is included even when absent: only its removal is denied, so `git init` still works.
   const guarded = new Set<string>([i.project, join(i.project, ".git"), ...(i.nodeModules ?? [])]);
   for (const f of [...i.sockets, ...i.links, ...(i.nodeModules ?? []), join(i.project, ".git")]) {
-    for (let d = dirname(f); d.length >= i.project.length && (d === i.project || d.startsWith(i.project + "/")); d = dirname(d)) guarded.add(d);
+    for (
+      let d = dirname(f);
+      d.length >= i.project.length && (d === i.project || d.startsWith(`${i.project}/`));
+      d = dirname(d)
+    )
+      guarded.add(d);
   }
   for (const d of [...guarded].sort()) L.push(`(deny file-write-unlink (literal ${sbString(d)}))`);
 
   // Best effort, by path.
-  for (const pat of SECRET_NAME_PATTERNS) L.push(`(deny file-read* file-write* (regex ${sbRegex(`^${P}/(.*/)?(${pat})$`)}))`);
+  for (const pat of SECRET_NAME_PATTERNS)
+    L.push(`(deny file-read* file-write* (regex ${sbRegex(`^${P}/(.*/)?(${pat})$`)}))`);
   L.push(`(deny file-write* (regex ${sbRegex(`^${P}/(.*/)?node_modules(/.*)?$`)}))`);
   L.push(`(deny file-write* (regex ${sbRegex(`^${P}/\\.git/hooks(/.*)?$`)}))`);
   L.push(`(deny file-write* (regex ${sbRegex(`^${P}/\\.git/config$`)}))`);
@@ -496,7 +553,7 @@ export function buildMacProfile(i: MacProfileInput): string {
   // A sandboxed command cannot stop the CLI or another app (Apple's application.sb pattern).
   L.push("(deny signal)");
   L.push("(allow signal (target same-sandbox))");
-  return L.join("\n") + "\n";
+  return `${L.join("\n")}\n`;
 }
 
 // ------------------------------------------------------------------ Linux arguments
@@ -624,7 +681,12 @@ const NOT_TRUSTWORTHY = "sandbox launcher is not trustworthy";
 const TOO_LARGE = "project too large to check for sockets and hard links";
 
 function defaultExec(file: string, args: string[], opts: { timeout?: number } = {}): ExecResult {
-  const r = spawnSync(file, args, { encoding: "utf8", timeout: opts.timeout, maxBuffer: 64 * 1024 * 1024, env: { PATH: "/usr/bin:/bin" } });
+  const r = spawnSync(file, args, {
+    encoding: "utf8",
+    timeout: opts.timeout,
+    maxBuffer: 64 * 1024 * 1024,
+    env: { PATH: "/usr/bin:/bin" },
+  });
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
@@ -685,12 +747,16 @@ export function createShellSandbox(deps: ShellSandboxDeps = {}): ShellSandbox {
   const platform = deps.platform ?? process.platform;
   const home = deps.home ?? homedir();
   const exec = deps.exec ?? defaultExec;
-  const launcher = deps.launcher ?? { sandbox: platform === "darwin" ? "/usr/bin/sandbox-exec" : "/usr/bin/bwrap", shell: "/bin/bash" };
+  const launcher = deps.launcher ?? {
+    sandbox: platform === "darwin" ? "/usr/bin/sandbox-exec" : "/usr/bin/bwrap",
+    shell: "/bin/bash",
+  };
   const stat = deps.launcherStat ?? statSync;
   const scanLimit = deps.scanLimit ?? SCAN_LIMIT;
   // macOS host-specific roots, resolved once per sandbox at the first prepare (outside the sandbox).
   let hostMac: { developerDir: string | null; openssl: { files: string[]; dirs: string[] } } | undefined;
-  const macHost = () => (hostMac ??= { developerDir: developerDir({ env: process.env, exec }), openssl: opensslFiles() });
+  const macHost = () =>
+    (hostMac ??= { developerDir: developerDir({ env: process.env, exec }), openssl: opensslFiles() });
   const pythonPath = (): string | null => {
     if (deps.python !== undefined) return deps.python;
     const dev = platform === "darwin" ? macHost().developerDir : null;
@@ -700,9 +766,11 @@ export function createShellSandbox(deps: ShellSandboxDeps = {}): ShellSandbox {
   let cached: Capability | undefined;
   function probe(): Capability {
     if (platform === "win32") return { supported: false, reason: "Windows has no sandbox" };
-    if (platform !== "darwin" && platform !== "linux") return { supported: false, reason: `No shell sandbox for ${platform}` };
+    if (platform !== "darwin" && platform !== "linux")
+      return { supported: false, reason: `No shell sandbox for ${platform}` };
     const mac = platform === "darwin";
-    if (!existsSync(launcher.sandbox)) return { supported: false, reason: mac ? "sandbox-exec is unavailable" : "bubblewrap is not installed" };
+    if (!existsSync(launcher.sandbox))
+      return { supported: false, reason: mac ? "sandbox-exec is unavailable" : "bubblewrap is not installed" };
     if (checkLauncher(launcher.sandbox, undefined, stat) !== null) return { supported: false, reason: NOT_TRUSTWORTHY };
     if (mac) {
       const r = exec(launcher.sandbox, ["-p", "(version 1)(allow default)", "/usr/bin/true"], { timeout: 5000 });
@@ -763,15 +831,23 @@ export function createShellSandbox(deps: ShellSandboxDeps = {}): ShellSandbox {
       if (!candidates.length) return;
       const found = new Set<number>();
       if (python) {
-        for (const n of exec(python, ["-c", SANDBOX_CHECK_SCRIPT, marker, "/private/etc/hosts", ...candidates.map(String)], { timeout: 15_000 }).stdout.split("\n")) {
+        for (const n of exec(
+          python,
+          ["-c", SANDBOX_CHECK_SCRIPT, marker, "/private/etc/hosts", ...candidates.map(String)],
+          { timeout: 15_000 },
+        ).stdout.split("\n")) {
           if (/^\d+$/.test(n.trim())) found.add(Number(n));
         }
       } else {
         const list = candidates.join(",");
-        for (const n of exec("/usr/sbin/lsof", ["-a", "-p", list, "-t", "--", marker], { timeout: 10_000 }).stdout.split("\n")) {
+        for (const n of exec("/usr/sbin/lsof", ["-a", "-p", list, "-t", "--", marker], {
+          timeout: 10_000,
+        }).stdout.split("\n")) {
           if (/^\d+$/.test(n.trim())) found.add(Number(n));
         }
-        for (const line of exec("/bin/ps", ["-wwE", "-o", "pid=,command=", "-p", list], { timeout: 10_000 }).stdout.split("\n")) {
+        for (const line of exec("/bin/ps", ["-wwE", "-o", "pid=,command=", "-p", list], {
+          timeout: 10_000,
+        }).stdout.split("\n")) {
           const m = /^\s*(\d+)\s(.*)$/.exec(line);
           if (m && envMarker.test(m[2])) found.add(Number(m[1]));
         }
@@ -807,13 +883,21 @@ export function createShellSandbox(deps: ShellSandboxDeps = {}): ShellSandbox {
       }
       // The home folder or anything above it cannot be sandboxed: the whole project is
       // readable inside, so a home-as-project would expose every secret under it.
-      if (isHomeOrAbove(project, home)) return { ready: false, reason: "the project is the home folder or a folder above it" };
-      if (checkLauncher(launcher.sandbox, project, stat) !== null || checkLauncher(launcher.shell, project, stat) !== null) {
+      if (isHomeOrAbove(project, home))
+        return { ready: false, reason: "the project is the home folder or a folder above it" };
+      if (
+        checkLauncher(launcher.sandbox, project, stat) !== null ||
+        checkLauncher(launcher.shell, project, stat) !== null
+      ) {
         return { ready: false, reason: NOT_TRUSTWORTHY };
       }
       const scan = scanProject(project, scanLimit);
       if (scan.overflow) return { ready: false, reason: TOO_LARGE };
-      if (scan.unreadable.length) return { ready: false, reason: "a folder in the project cannot be read, so it cannot be checked for sockets and hard links" };
+      if (scan.unreadable.length)
+        return {
+          ready: false,
+          reason: "a folder in the project cannot be read, so it cannot be checked for sockets and hard links",
+        };
 
       let scratch: string | undefined;
       try {
@@ -859,7 +943,8 @@ export function createShellSandbox(deps: ShellSandboxDeps = {}): ShellSandbox {
         assemble(scan, project);
         const hook: BashSpawnHook = (ctx) => {
           const cwdReal = realpathSync(ctx.cwd);
-          if (!under(cwdReal, project)) throw new Error("shell sandbox: the working directory moved outside the prepared project");
+          if (!under(cwdReal, project))
+            throw new Error("shell sandbox: the working directory moved outside the prepared project");
           // Scan again now, as close to the spawn as this process can get: the host may have made a
           // socket or hard link since prepare(), and the approval dialog can be open for a minute.
           // The race that remains is the gap between this scan and the kernel applying the profile
@@ -868,12 +953,24 @@ export function createShellSandbox(deps: ShellSandboxDeps = {}): ShellSandbox {
           // scan covers it. Closing it fully would need a stable view of the filesystem.
           const fresh = scanProject(project, scanLimit);
           if (fresh.overflow) throw new Error(`shell sandbox: ${TOO_LARGE}`);
-          if (fresh.unreadable.length) throw new Error("shell sandbox: a folder in the project cannot be read, so it cannot be checked for sockets and hard links");
-          const env = sandboxEnv(ctx.env, { scratch: dir, callId: toolCallId, project, developerDir: host?.developerDir ?? undefined });
+          if (fresh.unreadable.length)
+            throw new Error(
+              "shell sandbox: a folder in the project cannot be read, so it cannot be checked for sockets and hard links",
+            );
+          const env = sandboxEnv(ctx.env, {
+            scratch: dir,
+            callId: toolCallId,
+            project,
+            developerDir: host?.developerDir ?? undefined,
+          });
           // macOS: fd 63 is the descriptor marker (see killDescendants); opened here, outside the sandbox.
           const markerFd = mac ? `exec 63>${shq(marker)}; ` : "";
           call.startedAt = Date.now();
-          return { command: `${markerFd}exec ${assemble(fresh, cwdReal)} ${shWord(launcher.shell)} -c ${shq(ctx.command)}`, cwd: ctx.cwd, env };
+          return {
+            command: `${markerFd}exec ${assemble(fresh, cwdReal)} ${shWord(launcher.shell)} -c ${shq(ctx.command)}`,
+            cwd: ctx.cwd,
+            env,
+          };
         };
         const call: PreparedCall = { scratch: dir, marker, shell: launcher.shell, hook, startedAt: Date.now() };
         prepared.set(toolCallId, call);

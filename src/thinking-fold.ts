@@ -81,18 +81,9 @@ function summarizeActions(t: Turn): string {
 
 export function summaryText(t: Turn, now = Date.now(), opts: { colorFailures?: boolean } = {}): string {
   const actions = summarizeActions(t);
-  const failTag = t.failed > 0
-    ? opts.colorFailures
-      ? `\x1b[31m${t.failed} failed\x1b[39m`
-      : `${t.failed} failed`
-    : "";
-  return [
-    `Thought ×${t.thinking.length}`,
-    actions,
-    failTag,
-    elapsed((t.end ?? now) - t.start),
-    "ctrl+t to expand",
-  ]
+  const failTag =
+    t.failed > 0 ? (opts.colorFailures ? `\x1b[31m${t.failed} failed\x1b[39m` : `${t.failed} failed`) : "";
+  return [`Thought ×${t.thinking.length}`, actions, failTag, elapsed((t.end ?? now) - t.start), "ctrl+t to expand"]
     .filter(Boolean)
     .join(" · ");
 }
@@ -100,7 +91,11 @@ export function summaryText(t: Turn, now = Date.now(), opts: { colorFailures?: b
 /** Puts `text` where the label was; pi pads that line to the full width, so the padding is dropped (it would overflow a longer text). */
 const swap = (l: string, text: string): string => {
   const at = l.indexOf(THINKING_LABEL);
-  const sgr = l.slice(0, at).match(/\x1b\[[0-9;]*m/g)?.join("") ?? "";
+  const sgr =
+    l
+      .slice(0, at)
+      .match(/\x1b\[[0-9;]*m/g)
+      ?.join("") ?? "";
   const patched = sgr ? text.replaceAll("\x1b[39m", `\x1b[39m${sgr}`) : text;
   return l.slice(0, at) + patched + l.slice(at + THINKING_LABEL.length).replace(/ +$/, "");
 };
@@ -133,7 +128,11 @@ export interface FoldHost {
 
 // Module state: pi re-runs the extension factory on /new, /resume and fork, but the render wrappers are installed once on
 // pi's prototypes, so what they read must outlive any one install.
-const state = { current: undefined as Turn | undefined, hidden: true /* pi-launch starts hidden */, host: { mode: () => "compact", pinned: () => false } as FoldHost };
+const state = {
+  current: undefined as Turn | undefined,
+  hidden: true /* pi-launch starts hidden */,
+  host: { mode: () => "compact", pinned: () => false } as FoldHost,
+};
 const owner = new WeakMap<object, Turn>();
 const countedFailed = new WeakSet<object>();
 // Components first drawn while no turn is running (resume, compaction, /new history) are owned by this marker for good,
@@ -177,7 +176,10 @@ export function fitSummary(t: Turn, width: number, now = Date.now()): string {
 export function installThinkingFold(host: FoldHost): { startTurn(): void; endTurn(): void } {
   state.host = host;
 
-  const A = AssistantMessageComponent.prototype as unknown as { render(w: number): string[]; setHideThinkingBlock(h: boolean): void };
+  const A = AssistantMessageComponent.prototype as unknown as {
+    render(w: number): string[];
+    setHideThinkingBlock(h: boolean): void;
+  };
   if (!(A.render as { __fold?: boolean }).__fold) {
     const render = A.render;
     const wrapped = function (this: object, w: number): string[] {
@@ -185,11 +187,21 @@ export function installThinkingFold(host: FoldHost): { startTurn(): void; endTur
       // pi resets this per session (createRuntime) without calling setHideThinkingBlock, so trust the component.
       state.hidden = (this as { hideThinkingBlock?: boolean }).hideThinkingBlock ?? state.hidden;
       if (!state.hidden) return lines;
-      if (state.host.mode() === "full") return lines.map((l) => (stripTerminalSequences(l).trim() === THINKING_LABEL ? l.replace(THINKING_LABEL, "Thinking… (ctrl+t to show)") : l));
+      if (state.host.mode() === "full")
+        return lines.map((l) =>
+          stripTerminalSequences(l).trim() === THINKING_LABEL
+            ? l.replace(THINKING_LABEL, "Thinking… (ctrl+t to show)")
+            : l,
+        );
       // Only a turn that is still running adopts new components; one rebuilt later (compaction, resume) is history.
       if (!owner.has(this)) owner.set(this, open() ?? HISTORY);
       const t = owner.get(this);
-      if (!t || t === HISTORY) return lines.map((l) => (stripTerminalSequences(l).trim() === THINKING_LABEL ? swap(l, truncateToWidth("Thought · ctrl+t to expand", Math.max(1, w - 2), "…")) : l));
+      if (!t || t === HISTORY)
+        return lines.map((l) =>
+          stripTerminalSequences(l).trim() === THINKING_LABEL
+            ? swap(l, truncateToWidth("Thought · ctrl+t to expand", Math.max(1, w - 2), "…"))
+            : l,
+        );
       return foldAssistantLines(lines, t, this, (tt) => fitSummary(tt, w));
     };
     (wrapped as { __fold?: boolean }).__fold = true;

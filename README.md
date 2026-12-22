@@ -62,10 +62,13 @@ sign-in live in `~/.free-pi/agent`.
 
 ```sh
 bun install
+bun run lint
 bun test --parallel
 bun run typecheck
 bun run build
 ```
+
+`bun run lint:fix` applies Biome formatting and safe lint fixes.
 
 ## Links
 

@@ -1,34 +1,34 @@
 import { describe, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { PROVIDER_NAME } from "../src/provider";
-import { ULTRAFAST_PICKER_ID } from "../src/ultrafast";
 import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
-  rawErrorMessage,
-  PROVIDER_FAILING_NOTICE,
-  SIGNIN_EXPIRED_NOTICE,
-  UPSTREAM_ERROR_FRAME_MESSAGE,
+  CAP_LIMIT_FALLBACK,
+  CONCURRENT_SESSION_FALLBACK,
   createActiveLimitTracker,
   createErrorNoticeExtension,
   createHourlyNoRetryExtension,
   createNoRetryLimitExtension,
   formatLimitEnvelope,
+  friendlyRawText,
   HOURLY_LIMIT_FALLBACK,
   IMAGE_SCREEN_UNAVAILABLE_FALLBACK,
-  CAP_LIMIT_FALLBACK,
-  CONCURRENT_SESSION_FALLBACK,
-  NON_RETRYABLE_LIMIT_CODES,
-  PREMIUM_MODEL_NOTICE,
-  NOTICE_DEDUPE_MS,
-  parseErrorEnvelope,
   INTERRUPTED_NOTICE,
-  friendlyRawText,
+  NON_RETRYABLE_LIMIT_CODES,
+  NOTICE_DEDUPE_MS,
+  PREMIUM_MODEL_NOTICE,
+  PROVIDER_FAILING_NOTICE,
+  parseErrorEnvelope,
+  rawErrorMessage,
+  SIGNIN_EXPIRED_NOTICE,
+  UPSTREAM_ERROR_FRAME_MESSAGE,
 } from "../src/error-notice";
-
 import { friendlyStatus } from "../src/friendly-error";
+import { PROVIDER_NAME } from "../src/provider";
+import { ULTRAFAST_PICKER_ID } from "../src/ultrafast";
 
-const MSG = "out of free usage today (young tier). Buy more at https://api.test/buy/t — $5 or $10, card or USDC. Free usage resets at 00:00 UTC.";
+const MSG =
+  "out of free usage today (young tier). Buy more at https://api.test/buy/t — $5 or $10, card or USDC. Free usage resets at 00:00 UTC.";
 // Exactly the shape pi 0.84.4 puts in message.errorMessage for a free-pi 429 (observed live 2026-09-01).
 const ERR = `429: ${JSON.stringify({ message: MSG, code: "daily_cap", error: { message: MSG, code: "daily_cap", type: "free_pi_error" } })}`;
 
@@ -37,7 +37,11 @@ describe("parseErrorEnvelope", () => {
     expect(parseErrorEnvelope(ERR)).toEqual({ status: 429, code: "daily_cap", message: MSG });
   });
   test("tolerates an envelope with only error.message, and rejects everything else", () => {
-    expect(parseErrorEnvelope('502: {"error":{"message":"upstream responded 401","code":"upstream_error"}}')).toEqual({ status: 502, code: "upstream_error", message: "upstream responded 401" });
+    expect(parseErrorEnvelope('502: {"error":{"message":"upstream responded 401","code":"upstream_error"}}')).toEqual({
+      status: 502,
+      code: "upstream_error",
+      message: "upstream responded 401",
+    });
     expect(parseErrorEnvelope("429: not json")).toBeUndefined();
     expect(parseErrorEnvelope("socket hang up")).toBeUndefined();
     expect(parseErrorEnvelope(undefined)).toBeUndefined();
@@ -51,7 +55,11 @@ describe("free-pi-error-notice extension", () => {
     const notes: Array<{ m: string; t?: string }> = [];
     let i = 0;
     const ext = createErrorNoticeExtension({ now: () => nowValues[Math.min(i++, nowValues.length - 1)]! });
-    (ext as { factory: (pi: ExtensionAPI) => void }).factory({ on: (name: string, h: (event: unknown, ctx: unknown) => unknown) => { handlers[name] = h; } } as unknown as ExtensionAPI);
+    (ext as { factory: (pi: ExtensionAPI) => void }).factory({
+      on: (name: string, h: (event: unknown, ctx: unknown) => unknown) => {
+        handlers[name] = h;
+      },
+    } as unknown as ExtensionAPI);
     const ctx = { ui: { notify: (m: string, t?: string) => void notes.push({ m, t }) } };
     return { handlers, notes, ctx };
   }
@@ -60,7 +68,13 @@ describe("free-pi-error-notice extension", () => {
     expect(Object.keys(handlers).sort()).toEqual(["message_end", "turn_end"]);
     const h = handlers["turn_end"]!;
     h({ type: "turn_end", message: { role: "assistant", stopReason: "stop" } }, ctx);
-    h({ type: "turn_end", message: { role: "assistant", provider: "free-pi", stopReason: "error", errorMessage: "socket hang up" } }, ctx);
+    h(
+      {
+        type: "turn_end",
+        message: { role: "assistant", provider: "free-pi", stopReason: "error", errorMessage: "socket hang up" },
+      },
+      ctx,
+    );
     h({ type: "turn_end", message: { stopReason: "error", errorMessage: ERR } }, ctx);
     h({ type: "turn_end", message: { stopReason: "error", errorMessage: ERR } }, ctx);
     h({ type: "turn_end", message: { stopReason: "error", errorMessage: ERR } }, ctx);
@@ -70,19 +84,44 @@ describe("free-pi-error-notice extension", () => {
   });
   test("upstream_error shows the provider-failing text with /model, not the raw upstream message", () => {
     const { handlers, notes, ctx } = harness([0]);
-    handlers["turn_end"]!({ type: "turn_end", message: { stopReason: "error", errorMessage: '502: {"error":{"message":"upstream responded 401","code":"upstream_error"}}' } }, ctx);
+    handlers["turn_end"]!(
+      {
+        type: "turn_end",
+        message: {
+          stopReason: "error",
+          errorMessage: '502: {"error":{"message":"upstream responded 401","code":"upstream_error"}}',
+        },
+      },
+      ctx,
+    );
     expect(notes).toEqual([{ m: PROVIDER_FAILING_NOTICE, t: "error" }]);
     expect(PROVIDER_FAILING_NOTICE).toContain("/model");
   });
   test("upstream_error with the server's overloaded text shows that text", () => {
     const { handlers, notes, ctx } = harness([0]);
     const msg = "The free model is overloaded right now. Please try again in a minute.";
-    handlers["turn_end"]!({ type: "turn_end", message: { stopReason: "error", errorMessage: `502: {"error":{"message":"${msg}","code":"upstream_error"}}` } }, ctx);
+    handlers["turn_end"]!(
+      {
+        type: "turn_end",
+        message: { stopReason: "error", errorMessage: `502: {"error":{"message":"${msg}","code":"upstream_error"}}` },
+      },
+      ctx,
+    );
     expect(notes).toEqual([{ m: msg, t: "error" }]);
     // 2026-12-14 text, with the buy command and the free_overloaded marker: shown as sent, so released CLIs need no change.
-    const now = "The free model is overloaded right now. Try again in a minute, or get credits with /buy-credits to use the premium fallback.";
+    const now =
+      "The free model is overloaded right now. Try again in a minute, or get credits with /buy-credits to use the premium fallback.";
     const h2 = harness([0]);
-    h2.handlers["turn_end"]!({ type: "turn_end", message: { stopReason: "error", errorMessage: `502: {"code":"upstream_error","message":"${now}","error":{"message":"${now}","code":"upstream_error"},"limit":"free_overloaded"}` } }, h2.ctx);
+    h2.handlers["turn_end"]!(
+      {
+        type: "turn_end",
+        message: {
+          stopReason: "error",
+          errorMessage: `502: {"code":"upstream_error","message":"${now}","error":{"message":"${now}","code":"upstream_error"},"limit":"free_overloaded"}`,
+        },
+      },
+      h2.ctx,
+    );
     expect(h2.notes).toEqual([{ m: now, t: "error" }]);
   });
   test("a paid Ultrafast virtual model remains eligible for the normal free-model limit offer", async () => {
@@ -100,10 +139,25 @@ describe("free-pi-error-notice extension", () => {
       hasUI: true,
       model: { provider: PROVIDER_NAME, id: ULTRAFAST_PICKER_ID },
       sessionManager: { getBranch: () => [{ type: "message", id: "user-1", message: { role: "user" } }] },
-      ui: { notify: () => {}, select: async () => { selected++; return undefined; } },
+      ui: {
+        notify: () => {},
+        select: async () => {
+          selected++;
+          return undefined;
+        },
+      },
       modelRegistry: { find: () => undefined },
     };
-    await handlers.turn_end!({ messageEntryId: "entry-1", message: { stopReason: "error", errorMessage: `409: ${JSON.stringify({ code: "premium_allowance", message: "premium credits required" })}` } }, ctx);
+    await handlers.turn_end!(
+      {
+        messageEntryId: "entry-1",
+        message: {
+          stopReason: "error",
+          errorMessage: `409: ${JSON.stringify({ code: "premium_allowance", message: "premium credits required" })}`,
+        },
+      },
+      ctx,
+    );
     expect(selected).toBe(1);
   });
   test("a mid-stream error frame, formatted by the installed SDK and pi, gets the provider-failing text", async () => {
@@ -123,7 +177,9 @@ describe("free-pi-error-notice extension", () => {
     const { APIError } = await import(openaiUrl);
     // The frame the server writes in an HTTP 200 stream (terminalErrorFrame in routes/completions.ts).
     const frame = { message: UPSTREAM_ERROR_FRAME_MESSAGE, code: "upstream_error", type: "free_pi_error" };
-    const errorMessage = formatProviderError(normalizeProviderError(new APIError(undefined, frame, undefined, new Headers())));
+    const errorMessage = formatProviderError(
+      normalizeProviderError(new APIError(undefined, frame, undefined, new Headers())),
+    );
     const { handlers, notes, ctx } = harness([0]);
     handlers["turn_end"]!({ type: "turn_end", message: { stopReason: "error", errorMessage } }, ctx);
     expect(notes).toEqual([{ m: PROVIDER_FAILING_NOTICE, t: "error" }]);
@@ -133,9 +189,14 @@ describe("free-pi-error-notice extension", () => {
     const notes: Array<{ m: string; t?: string }> = [];
     const ext = createErrorNoticeExtension({
       now: () => 0,
-      extraNotice: (env) => (env.remaining_credits_today === 0 ? "Come back tomorrow for a one-time bonus." : undefined),
+      extraNotice: (env) =>
+        env.remaining_credits_today === 0 ? "Come back tomorrow for a one-time bonus." : undefined,
     });
-    (ext as { factory: (pi: ExtensionAPI) => void }).factory({ on: (name: string, h: (event: unknown, ctx: unknown) => unknown) => { handlers[name] = h; } } as unknown as ExtensionAPI);
+    (ext as { factory: (pi: ExtensionAPI) => void }).factory({
+      on: (name: string, h: (event: unknown, ctx: unknown) => unknown) => {
+        handlers[name] = h;
+      },
+    } as unknown as ExtensionAPI);
     const ctx = { ui: { notify: (m: string, t?: string) => void notes.push({ m, t }) } };
     const low = `429: ${JSON.stringify({
       code: "daily_cap",
@@ -153,7 +214,13 @@ describe("free-pi-error-notice extension", () => {
 
   test("a 5xx envelope is an error-level notice", () => {
     const { handlers, notes, ctx } = harness([0]);
-    handlers["turn_end"]!({ type: "turn_end", message: { stopReason: "error", errorMessage: '502: {"message":"boom","code":"internal_error"}' } }, ctx);
+    handlers["turn_end"]!(
+      {
+        type: "turn_end",
+        message: { stopReason: "error", errorMessage: '502: {"message":"boom","code":"internal_error"}' },
+      },
+      ctx,
+    );
     expect(notes).toEqual([{ m: "boom", t: "error" }]);
   });
 
@@ -173,7 +240,15 @@ describe("free-pi-error-notice extension", () => {
 });
 
 describe("slow-lane hourly notice", () => {
-  const base = { status: 429, code: "hourly_ceiling", message: "server text", limit: "hourly_ceiling", retry_after_seconds: 720, remaining_credits_today: 0, allowance_credits: 15000 };
+  const base = {
+    status: 429,
+    code: "hourly_ceiling",
+    message: "server text",
+    limit: "hourly_ceiling",
+    retry_after_seconds: 720,
+    remaining_credits_today: 0,
+    allowance_credits: 15000,
+  };
   test("says spare capacity is busy and points to /buy-credits, with no wait time", () => {
     const env = parseErrorEnvelope(`429: ${JSON.stringify({ ...base, lane: "slow", hourly_ceiling: 10 })}`)!;
     const text = formatLimitEnvelope(env);
@@ -188,7 +263,14 @@ describe("slow-lane hourly notice", () => {
   test.each(["premium_allowance", "model_at_capacity", "context_too_long_for_fallback"])(
     "%s shows the server's own message (it is edited in the rules table, not in the CLI)",
     (code) => {
-      const env = { ...base, status: 409, code, limit: code, message: "Edited in the database.", remaining_credits_today: 4200 };
+      const env = {
+        ...base,
+        status: 409,
+        code,
+        limit: code,
+        message: "Edited in the database.",
+        remaining_credits_today: 4200,
+      };
       expect(formatLimitEnvelope(env)).toBe("Edited in the database.");
     },
   );
@@ -208,7 +290,8 @@ describe("slow-lane hourly notice", () => {
   });
 
   test("a guest hourly_ceiling keeps the GitHub sign-in prompt", () => {
-    const msg = "Sign in with GitHub to get up to 15,000 free credits a day and unlock a one-time comeback bonus. Run /login.";
+    const msg =
+      "Sign in with GitHub to get up to 15,000 free credits a day and unlock a one-time comeback bonus. Run /login.";
     const env = {
       ...base,
       message: msg,
@@ -223,7 +306,14 @@ describe("slow-lane hourly notice", () => {
 describe("concurrent_session notice", () => {
   test("keeps the server's recovery hint instead of the generic limit line", () => {
     const msg = "another session is active. Run /close-other-session to take over.";
-    const env = { status: 409, code: "concurrent_session", message: msg, limit: "concurrent_session", remaining_credits_today: 4200, allowance_credits: 15000 };
+    const env = {
+      status: 409,
+      code: "concurrent_session",
+      message: msg,
+      limit: "concurrent_session",
+      remaining_credits_today: 4200,
+      allowance_credits: 15000,
+    };
     expect(formatLimitEnvelope(env)).toBe(msg);
   });
 });
@@ -231,7 +321,14 @@ describe("concurrent_session notice", () => {
 describe("concurrent notice", () => {
   test("shows the server's one-stream explanation, not the generic allowance line", () => {
     const msg = "Ultrafast uses premium credits, which run one request at a time across all your Freepi sessions.";
-    const env = { status: 429, code: "concurrent", message: msg, limit: "concurrent", remaining_credits_today: 19985, allowance_credits: 20000 };
+    const env = {
+      status: 429,
+      code: "concurrent",
+      message: msg,
+      limit: "concurrent",
+      remaining_credits_today: 19985,
+      allowance_credits: 20000,
+    };
     expect(formatLimitEnvelope(env)).toBe(msg);
   });
 });
@@ -266,23 +363,53 @@ describe("limit notices are information, not warnings", () => {
       const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
       const notes: Array<{ m: string; t?: string }> = [];
       const ext = createErrorNoticeExtension({ now: () => 0 });
-      (ext as { factory: (pi: ExtensionAPI) => void }).factory({ on: (name: string, h: (event: unknown, ctx: unknown) => unknown) => { handlers[name] = h; } } as unknown as ExtensionAPI);
+      (ext as { factory: (pi: ExtensionAPI) => void }).factory({
+        on: (name: string, h: (event: unknown, ctx: unknown) => unknown) => {
+          handlers[name] = h;
+        },
+      } as unknown as ExtensionAPI);
       return { handlers, notes, ctx: { ui: { notify: (m: string, t?: string) => void notes.push({ m, t }) } } };
     })();
-    handlers["turn_end"]!({ type: "turn_end", message: { stopReason: "error", errorMessage: `${status}: ${JSON.stringify({ code, message: "server text", ...extra })}` } }, ctx);
+    handlers["turn_end"]!(
+      {
+        type: "turn_end",
+        message: {
+          stopReason: "error",
+          errorMessage: `${status}: ${JSON.stringify({ code, message: "server text", ...extra })}`,
+        },
+      },
+      ctx,
+    );
     return notes.map((n) => n.t);
   };
 
   test.each([
-    [429, "guest_allowance"], [429, "daily_cap"], [429, "queue_wait"], [429, "rolling_cap"], [429, "hourly_ceiling"],
-    [429, "concurrent"], [409, "concurrent_session"], [402, "model_requires_credits"], [503, "global_cap"],
-    [426, "upgrade_required"], [403, "guest_unavailable"], [403, "account_review"], [403, "ads_required"], [451, "region_unavailable"], [409, "premium_allowance"], [409, "model_at_capacity"], [413, "context_too_long_for_fallback"], [403, "reward_required"],
+    [429, "guest_allowance"],
+    [429, "daily_cap"],
+    [429, "queue_wait"],
+    [429, "rolling_cap"],
+    [429, "hourly_ceiling"],
+    [429, "concurrent"],
+    [409, "concurrent_session"],
+    [402, "model_requires_credits"],
+    [503, "global_cap"],
+    [426, "upgrade_required"],
+    [403, "guest_unavailable"],
+    [403, "account_review"],
+    [403, "ads_required"],
+    [451, "region_unavailable"],
+    [409, "premium_allowance"],
+    [409, "model_at_capacity"],
+    [413, "context_too_long_for_fallback"],
+    [403, "reward_required"],
   ])("%i %s notifies at info", (status, code) => {
     expect(level(status, code)).toEqual(["info"]);
   });
 
   test("a slow-lane hourly_ceiling is info too", () => {
-    expect(level(429, "hourly_ceiling", { lane: "slow", hourly_ceiling: 10, remaining_credits_today: 0 })).toEqual(["info"]);
+    expect(level(429, "hourly_ceiling", { lane: "slow", hourly_ceiling: 10, remaining_credits_today: 0 })).toEqual([
+      "info",
+    ]);
   });
 
   test("upstream_error and unknown 5xx stay error; an unknown 4xx stays warning", () => {
@@ -294,28 +421,36 @@ describe("limit notices are information, not warnings", () => {
 
 test("context_too_long (server prompt-size-cap) shows the server message as an info notice", () => {
   const text = formatLimitEnvelope(
-    { code: "context_too_long", message: "This conversation is too long. Run /compact or start a new session with /new.", status: 413 } as never,
+    {
+      code: "context_too_long",
+      message: "This conversation is too long. Run /compact or start a new session with /new.",
+      status: 413,
+    } as never,
     {},
   );
   expect(text).toContain("Run /compact or start a new session with /new.");
 });
 
 test("reward_required shows the server message", () => {
-  const message = "This model is only for reward holders. Finish an EARN task from your terminal to unlock it, or switch models with /model.";
+  const message =
+    "This model is only for reward holders. Finish an EARN task from your terminal to unlock it, or switch models with /model.";
   expect(formatLimitEnvelope({ code: "reward_required", message, status: 403 } as never, {})).toBe(message);
 });
 
 describe("premium model refusal", () => {
   const env = (message: string) => ({ status: 402, code: "model_requires_credits", message });
   test("the credit-only wall names premium credits and /buy-credits", () => {
-    const line = formatLimitEnvelope(env("This model is for credit users. Switch models with /model, or /buy-credits."));
+    const line = formatLimitEnvelope(
+      env("This model is for credit users. Switch models with /model, or /buy-credits."),
+    );
     expect(line).toBe(PREMIUM_MODEL_NOTICE);
     expect(line).toContain("premium credits");
     expect(line).toContain("/buy-credits");
     expect(line).not.toContain("\n");
   });
   test("a server message that already says premium credits is kept", () => {
-    const msg = "DeepSeek V4.1 Flash Ultrafast uses premium credits only. Get some with /buy-credits, or switch models with /model.";
+    const msg =
+      "DeepSeek V4.1 Flash Ultrafast uses premium credits only. Get some with /buy-credits, or switch models with /model.";
     expect(formatLimitEnvelope(env(msg))).toBe(msg);
   });
 });
@@ -325,14 +460,25 @@ describe("inline error rewrite (message_end)", () => {
     const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
     const notes: Array<{ m: string; t?: string }> = [];
     const ext = createErrorNoticeExtension({ now: () => 0, extraNotice: extra as never });
-    (ext as { factory: (pi: ExtensionAPI) => void }).factory({ on: (n: string, h: (e: unknown, c: unknown) => unknown) => { handlers[n] = h; } } as unknown as ExtensionAPI);
+    (ext as { factory: (pi: ExtensionAPI) => void }).factory({
+      on: (n: string, h: (e: unknown, c: unknown) => unknown) => {
+        handlers[n] = h;
+      },
+    } as unknown as ExtensionAPI);
     return { handlers, notes, ctx: { ui: { notify: (m: string, t?: string) => void notes.push({ m, t }) } } };
   }
   const err = (code: string, message: string, status = 429, extra: object = {}) => ({
-    role: "assistant", provider: "free-pi", stopReason: "error", errorMessage: `${status}: ${JSON.stringify({ message, code, type: "free_pi_error", ...extra })}`,
+    role: "assistant",
+    provider: "free-pi",
+    stopReason: "error",
+    errorMessage: `${status}: ${JSON.stringify({ message, code, type: "free_pi_error", ...extra })}`,
   });
   const rewrite = (h: ReturnType<typeof setup>, msg: object) =>
-    (h.handlers["message_end"]!({ type: "message_end", message: msg }, h.ctx) as { message: { errorMessage: string } } | undefined)?.message;
+    (
+      h.handlers["message_end"]!({ type: "message_end", message: msg }, h.ctx) as
+        | { message: { errorMessage: string } }
+        | undefined
+    )?.message;
 
   test("concurrent 429: inline text is the friendly message, no JSON, still retryable", () => {
     const h = setup();
@@ -344,7 +490,13 @@ describe("inline error rewrite (message_end)", () => {
   });
   test("every transient envelope keeps pi's retry decision, or is left raw", () => {
     const h = setup();
-    for (const [code, m, s] of [["queue_wait", "Freepi is busy right now", 429], ["guest_allowance", "guest limit", 429], ["upstream_error", "upstream responded 401", 502], ["model_requires_credits", "needs credits", 403], ["context_too_long", "too long", 400]] as const) {
+    for (const [code, m, s] of [
+      ["queue_wait", "Freepi is busy right now", 429],
+      ["guest_allowance", "guest limit", 429],
+      ["upstream_error", "upstream responded 401", 502],
+      ["model_requires_credits", "needs credits", 403],
+      ["context_too_long", "too long", 400],
+    ] as const) {
       const msg = err(code, m, s);
       const out = rewrite(h, msg);
       if (out) expect(isRetryableAssistantError(out as never)).toBe(isRetryableAssistantError(msg as never));
@@ -375,7 +527,13 @@ describe("inline error rewrite (message_end)", () => {
       // slow tier: the server's own refusal sentence (treatment copy keeps env.message)
       { limit: "hourly_ceiling", remaining_credits_today: 0, allowance_credits: 15000, copy_variant: "treatment" },
       // slow fallback lane
-      { limit: "hourly_ceiling", lane: "slow", hourly_ceiling: 10, remaining_credits_today: 0, allowance_credits: 15000 },
+      {
+        limit: "hourly_ceiling",
+        lane: "slow",
+        hourly_ceiling: 10,
+        remaining_credits_today: 0,
+        allowance_credits: 15000,
+      },
     ];
     for (const extra of variants) {
       const msg = err("hourly_ceiling", "server text", 429, extra);
@@ -394,7 +552,11 @@ describe("inline error rewrite (message_end)", () => {
   test("other 429 envelopes stay retryable: concurrent, guest_allowance, and queue_wait keep their retries", () => {
     const h = setup();
     for (const code of ["concurrent", "guest_allowance", "queue_wait"]) {
-      const msg = err(code, "server text", 429, { limit: code, remaining_credits_today: 4200, allowance_credits: 15000 });
+      const msg = err(code, "server text", 429, {
+        limit: code,
+        remaining_credits_today: 4200,
+        allowance_credits: 15000,
+      });
       const out = rewrite(h, msg)!;
       expect(isRetryableAssistantError(out as never), code).toBe(true);
     }
@@ -403,24 +565,41 @@ describe("inline error rewrite (message_end)", () => {
     const h = setup();
     for (const code of ["hourly_ceiling", "daily_cap", "rolling_cap", "cap_hit", "concurrent_session"]) {
       expect(NON_RETRYABLE_LIMIT_CODES.has(code)).toBe(true);
-      const msg = err(code, "rate limit exceeded", 429, { limit: code, remaining_credits_today: 0, allowance_credits: 15000 });
+      const msg = err(code, "rate limit exceeded", 429, {
+        limit: code,
+        remaining_credits_today: 0,
+        allowance_credits: 15000,
+      });
       expect(isRetryableAssistantError(msg as never), code).toBe(true);
       const out = rewrite(h, msg)!;
       expect(isRetryableAssistantError(out as never), code).toBe(false);
     }
-    expect(rewrite(h, err("daily_cap", "server busy, try your request again", 429))!.errorMessage).toBe(CAP_LIMIT_FALLBACK);
-    expect(rewrite(h, err("concurrent_session", "rate limit, try your request again", 429))!.errorMessage).toBe(CONCURRENT_SESSION_FALLBACK);
+    expect(rewrite(h, err("daily_cap", "server busy, try your request again", 429))!.errorMessage).toBe(
+      CAP_LIMIT_FALLBACK,
+    );
+    expect(rewrite(h, err("concurrent_session", "rate limit, try your request again", 429))!.errorMessage).toBe(
+      CONCURRENT_SESSION_FALLBACK,
+    );
   });
   test("non-envelope errors and non-errors are untouched", () => {
     const h = setup();
-    expect(rewrite(h, { role: "assistant", provider: "free-pi", stopReason: "error", errorMessage: "401: Unauthorized" })).toBeUndefined();
-    expect(rewrite(h, { role: "assistant", provider: "free-pi", stopReason: "error", errorMessage: "something odd happened" })).toBeUndefined();
+    expect(
+      rewrite(h, { role: "assistant", provider: "free-pi", stopReason: "error", errorMessage: "401: Unauthorized" }),
+    ).toBeUndefined();
+    expect(
+      rewrite(h, {
+        role: "assistant",
+        provider: "free-pi",
+        stopReason: "error",
+        errorMessage: "something odd happened",
+      }),
+    ).toBeUndefined();
     expect(rewrite(h, { role: "assistant", stopReason: "stop" })).toBeUndefined();
     expect(rewrite(h, { role: "toolResult" })).toBeUndefined();
   });
   test("known raw shapes get friendly text, keep retry/overflow decisions, and keep the raw text", () => {
     const h = setup();
-    const html = "502 <html><head><title>502 Bad Gateway</title></head><body>" + "x".repeat(2000) + "</body></html>";
+    const html = `502 <html><head><title>502 Bad Gateway</title></head><body>${"x".repeat(2000)}</body></html>`;
     const cases: Array<[string, string]> = [
       ["Connection error.", "Can't reach Freepi right now"],
       ["Request timed out.", "Can't reach Freepi right now"],
@@ -445,16 +624,32 @@ describe("inline error rewrite (message_end)", () => {
   });
   test("another provider's errors stay raw, envelope or not (the five BYO providers get their own text: byo.test.ts)", () => {
     const h = setup();
-    for (const errorMessage of ["Connection error.", `401: ${JSON.stringify({ code: "unauthorized", message: "bad key" })}`]) {
+    for (const errorMessage of [
+      "Connection error.",
+      `401: ${JSON.stringify({ code: "unauthorized", message: "bad key" })}`,
+    ]) {
       expect(rewrite(h, { role: "assistant", provider: "google", stopReason: "error", errorMessage })).toBeUndefined();
     }
   });
   test("5xx matcher: XML bodies and trailing text after the bodyless form stay raw; HTML is rewritten", () => {
     const h = setup();
-    for (const errorMessage of ["503 <Error><Message>Use the regional endpoint</Message></Error>", "503 status code (no body) - use the regional endpoint"]) {
-      expect(rewrite(h, { role: "assistant", provider: "free-pi", stopReason: "error", errorMessage }), errorMessage).toBeUndefined();
+    for (const errorMessage of [
+      "503 <Error><Message>Use the regional endpoint</Message></Error>",
+      "503 status code (no body) - use the regional endpoint",
+    ]) {
+      expect(
+        rewrite(h, { role: "assistant", provider: "free-pi", stopReason: "error", errorMessage }),
+        errorMessage,
+      ).toBeUndefined();
     }
-    expect(rewrite(h, { role: "assistant", provider: "free-pi", stopReason: "error", errorMessage: "502 <!DOCTYPE html><html></html>" })!.errorMessage).toContain("(HTTP 502)");
+    expect(
+      rewrite(h, {
+        role: "assistant",
+        provider: "free-pi",
+        stopReason: "error",
+        errorMessage: "502 <!DOCTYPE html><html></html>",
+      })!.errorMessage,
+    ).toContain("(HTTP 502)");
   });
   test("a 401 unauthorized envelope tells the user to sign in again", () => {
     const h = setup();
@@ -463,19 +658,29 @@ describe("inline error rewrite (message_end)", () => {
   });
   test("upstream error frame becomes the provider-failing notice", () => {
     const h = setup();
-    const out = rewrite(h, { role: "assistant", provider: "free-pi", stopReason: "error", errorMessage: UPSTREAM_ERROR_FRAME_MESSAGE })!;
+    const out = rewrite(h, {
+      role: "assistant",
+      provider: "free-pi",
+      stopReason: "error",
+      errorMessage: UPSTREAM_ERROR_FRAME_MESSAGE,
+    })!;
     expect(out.errorMessage).toContain(PROVIDER_FAILING_NOTICE);
   });
   test("context-overflow errors keep pi's overflow decision (compaction) or stay raw", () => {
     const h = setup();
-    for (const [code, m, s] of [["context_length_exceeded", "Please shorten the conversation.", 400], ["context_too_long", "This conversation is too long for the model. Start a new session or run /compact.", 400]] as const) {
+    for (const [code, m, s] of [
+      ["context_length_exceeded", "Please shorten the conversation.", 400],
+      ["context_too_long", "This conversation is too long for the model. Start a new session or run /compact.", 400],
+    ] as const) {
       const msg = err(code, m, s);
       const out = rewrite(h, msg);
       const next = (out ?? msg) as never;
       expect(isContextOverflow(next, 0)).toBe(isContextOverflow(msg as never, 0));
       expect(isRetryableAssistantError(next)).toBe(isRetryableAssistantError(msg as never));
     }
-    expect(isContextOverflow(err("context_length_exceeded", "Please shorten the conversation.", 400) as never, 0)).toBe(true);
+    expect(isContextOverflow(err("context_length_exceeded", "Please shorten the conversation.", 400) as never, 0)).toBe(
+      true,
+    );
     expect(rewrite(h, err("context_length_exceeded", "Please shorten the conversation.", 400))).toBeUndefined();
   });
   test("an earlier extension's clone before ours: Object.assign onto the original still carries the raw envelope", () => {
@@ -513,14 +718,25 @@ describe("free-pi-hourly-no-retry extension (subagent sessions, #2100)", () => {
   function setup() {
     const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
     const ext = createHourlyNoRetryExtension();
-    (ext as { factory: (pi: ExtensionAPI) => void }).factory({ on: (n: string, h: (e: unknown, c: unknown) => unknown) => { handlers[n] = h; } } as unknown as ExtensionAPI);
+    (ext as { factory: (pi: ExtensionAPI) => void }).factory({
+      on: (n: string, h: (e: unknown, c: unknown) => unknown) => {
+        handlers[n] = h;
+      },
+    } as unknown as ExtensionAPI);
     return handlers;
   }
   const err = (code: string, message: string, status = 429, extra: object = {}, provider = "free-pi") => ({
-    role: "assistant", provider, stopReason: "error", errorMessage: `${status}: ${JSON.stringify({ message, code, type: "free_pi_error", ...extra })}`,
+    role: "assistant",
+    provider,
+    stopReason: "error",
+    errorMessage: `${status}: ${JSON.stringify({ message, code, type: "free_pi_error", ...extra })}`,
   });
   const rewrite = (h: ReturnType<typeof setup>, msg: object) =>
-    (h["message_end"]!({ type: "message_end", message: msg }, {}) as { message: { errorMessage: string; freePiRawError?: string } } | undefined)?.message;
+    (
+      h["message_end"]!({ type: "message_end", message: msg }, {}) as
+        | { message: { errorMessage: string; freePiRawError?: string } }
+        | undefined
+    )?.message;
 
   test("registers only message_end under its own name — no turn_end, no notices, no UI", () => {
     const ext = createHourlyNoRetryExtension();
@@ -547,7 +763,10 @@ describe("free-pi-hourly-no-retry extension (subagent sessions, #2100)", () => {
 
   test("server wording that itself looks transient falls back to the fixed non-retryable line", () => {
     const h = setup();
-    const out = rewrite(h, err("hourly_ceiling", "server busy, try your request again", 429, { limit: "hourly_ceiling" }))!;
+    const out = rewrite(
+      h,
+      err("hourly_ceiling", "server busy, try your request again", 429, { limit: "hourly_ceiling" }),
+    )!;
     expect(out.errorMessage).toBe(HOURLY_LIMIT_FALLBACK);
     expect(isRetryableAssistantError(out as never)).toBe(false);
   });
@@ -555,8 +774,18 @@ describe("free-pi-hourly-no-retry extension (subagent sessions, #2100)", () => {
   test("non-retryable 429/409 limit codes (daily_cap, rolling_cap, cap_hit, concurrent_session) are also rewritten to non-retryable in subagents", () => {
     const h = setup();
     expect(createNoRetryLimitExtension().name).toBe("free-pi-hourly-no-retry");
-    for (const [code, status] of [["daily_cap", 429], ["rolling_cap", 429], ["cap_hit", 429], ["concurrent_session", 429], ["concurrent_session", 409]] as const) {
-      const msg = err(code, "rate limit exceeded", status, { limit: code, remaining_credits_today: 0, allowance_credits: 15000 });
+    for (const [code, status] of [
+      ["daily_cap", 429],
+      ["rolling_cap", 429],
+      ["cap_hit", 429],
+      ["concurrent_session", 429],
+      ["concurrent_session", 409],
+    ] as const) {
+      const msg = err(code, "rate limit exceeded", status, {
+        limit: code,
+        remaining_credits_today: 0,
+        allowance_credits: 15000,
+      });
       const out = rewrite(h, msg)!;
       expect(out, `${code}:${status}`).toBeDefined();
       expect(isRetryableAssistantError(out as never), `${code}:${status}`).toBe(false);
@@ -591,7 +820,11 @@ describe("an empty-body 499 (request cut off, #1942)", () => {
   const mk = () => {
     const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
     const ext = createErrorNoticeExtension({ now: () => 0 });
-    (ext as { factory: (pi: ExtensionAPI) => void }).factory({ on: (n: string, h: (e: unknown, c: unknown) => unknown) => { handlers[n] = h; } } as unknown as ExtensionAPI);
+    (ext as { factory: (pi: ExtensionAPI) => void }).factory({
+      on: (n: string, h: (e: unknown, c: unknown) => unknown) => {
+        handlers[n] = h;
+      },
+    } as unknown as ExtensionAPI);
     return handlers;
   };
   test("only the SDK's exact empty-body text is rewritten; a 499 with a body is left alone", () => {
@@ -603,9 +836,25 @@ describe("an empty-body 499 (request cut off, #1942)", () => {
   });
   test("message_end rewrites it for free-pi but not for another provider", () => {
     const h = mk();
-    const out = (h["message_end"]!({ type: "message_end", message: { role: "assistant", provider: "free-pi", stopReason: "error", errorMessage: SDK_TEXT } }, {}) as { message: Record<string, unknown> }).message;
+    const out = (
+      h["message_end"]!(
+        {
+          type: "message_end",
+          message: { role: "assistant", provider: "free-pi", stopReason: "error", errorMessage: SDK_TEXT },
+        },
+        {},
+      ) as { message: Record<string, unknown> }
+    ).message;
     expect(out.errorMessage).toBe(INTERRUPTED_NOTICE);
-    expect(h["message_end"]!({ type: "message_end", message: { role: "assistant", provider: "huggingface", stopReason: "error", errorMessage: SDK_TEXT } }, {})).toBeUndefined();
+    expect(
+      h["message_end"]!(
+        {
+          type: "message_end",
+          message: { role: "assistant", provider: "huggingface", stopReason: "error", errorMessage: SDK_TEXT },
+        },
+        {},
+      ),
+    ).toBeUndefined();
   });
   test("no automatic resend: agent_before_settle is not registered", () => {
     expect(Object.keys(mk())).not.toContain("agent_before_settle");
@@ -630,12 +879,23 @@ describe("image screening 503 does not retry 4 times (#2307)", () => {
     const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
     const notes: Array<{ m: string; t?: string }> = [];
     const ext = createErrorNoticeExtension({ now: () => 0 });
-    (ext as { factory: (pi: ExtensionAPI) => void }).factory({ on: (n: string, h: (e: unknown, c: unknown) => unknown) => { handlers[n] = h; } } as unknown as ExtensionAPI);
+    (ext as { factory: (pi: ExtensionAPI) => void }).factory({
+      on: (n: string, h: (e: unknown, c: unknown) => unknown) => {
+        handlers[n] = h;
+      },
+    } as unknown as ExtensionAPI);
     const ctx = { ui: { notify: (m: string, t?: string) => void notes.push({ m, t }) } };
     for (const code of ["image_screen_unavailable", "attribution_unavailable"]) {
-      const msg = err503(code, "Image safety checking is temporarily unavailable due to a server outage (your account is not restricted).");
+      const msg = err503(
+        code,
+        "Image safety checking is temporarily unavailable due to a server outage (your account is not restricted).",
+      );
       expect(isRetryableAssistantError(msg as never)).toBe(true);
-      const out = (handlers["message_end"]!({ type: "message_end", message: msg }, ctx) as { message: { errorMessage: string; freePiRawError?: string } } | undefined)?.message;
+      const out = (
+        handlers["message_end"]!({ type: "message_end", message: msg }, ctx) as
+          | { message: { errorMessage: string; freePiRawError?: string } }
+          | undefined
+      )?.message;
       expect(out).toBeDefined();
       expect(isRetryableAssistantError(out as never)).toBe(false);
       expect(out!.errorMessage).not.toContain("503");
@@ -648,9 +908,20 @@ describe("image screening 503 does not retry 4 times (#2307)", () => {
   test("subagent no-retry extension also flips 503 image_screen_unavailable to non-retryable", () => {
     const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
     const ext = createHourlyNoRetryExtension();
-    (ext as { factory: (pi: ExtensionAPI) => void }).factory({ on: (n: string, h: (e: unknown, c: unknown) => unknown) => { handlers[n] = h; } } as unknown as ExtensionAPI);
-    const msg = err503("image_screen_unavailable", "Image safety checking is temporarily unavailable due to a server outage (your account is not restricted).");
-    const out = (handlers["message_end"]!({ type: "message_end", message: msg }, {}) as { message: { errorMessage: string; freePiRawError?: string } } | undefined)?.message;
+    (ext as { factory: (pi: ExtensionAPI) => void }).factory({
+      on: (n: string, h: (e: unknown, c: unknown) => unknown) => {
+        handlers[n] = h;
+      },
+    } as unknown as ExtensionAPI);
+    const msg = err503(
+      "image_screen_unavailable",
+      "Image safety checking is temporarily unavailable due to a server outage (your account is not restricted).",
+    );
+    const out = (
+      handlers["message_end"]!({ type: "message_end", message: msg }, {}) as
+        | { message: { errorMessage: string; freePiRawError?: string } }
+        | undefined
+    )?.message;
     expect(out).toBeDefined();
     expect(isRetryableAssistantError(out as never)).toBe(false);
     expect(out!.freePiRawError).toBe(msg.errorMessage);
@@ -664,7 +935,9 @@ describe("main-session non-retryable 429 handling in real AgentSession", () => {
       const { mkdtempSync, rmSync } = await import("node:fs");
       const { tmpdir } = await import("node:os");
       const { join } = await import("node:path");
-      const { createAgentSessionFromServices, createAgentSessionServices, SessionManager } = await import("@earendil-works/pi-coding-agent");
+      const { createAgentSessionFromServices, createAgentSessionServices, SessionManager } = await import(
+        "@earendil-works/pi-coding-agent"
+      );
       const { buildRuntimeOptions } = await import("../src/pi-launch");
       let requests = 0;
       const server = Bun.serve({
@@ -697,7 +970,11 @@ describe("main-session non-retryable 429 handling in real AgentSession", () => {
         };
         const { settingsManager, resourceLoaderOptions, tools } = buildRuntimeOptions(opts, `sess-${code}`);
         const services = await createAgentSessionServices({ cwd, agentDir, settingsManager, resourceLoaderOptions });
-        const { session } = await createAgentSessionFromServices({ services, sessionManager: SessionManager.inMemory(cwd), tools: [...tools] });
+        const { session } = await createAgentSessionFromServices({
+          services,
+          sessionManager: SessionManager.inMemory(cwd),
+          tools: [...tools],
+        });
         try {
           await session.bindExtensions({});
           await session.prompt("hello");
@@ -717,7 +994,7 @@ describe("main-session non-retryable 429 handling in real AgentSession", () => {
 
 describe("ActiveLimitTracker blocks offers from resending into an active limit", () => {
   test("an active account limit suppresses offerFreeModel until cleared by a successful turn", async () => {
-    let t = 0;
+    const t = 0;
     const tracker = createActiveLimitTracker();
     const handlers: Record<string, (e: unknown, c: unknown) => unknown> = {};
     let selects = 0;
@@ -728,7 +1005,9 @@ describe("ActiveLimitTracker blocks offers from resending into an active limit",
       freeModels: () => [{ provider: PROVIDER_NAME, id: "particle" }],
     });
     (ext as { factory: (pi: ExtensionAPI) => void }).factory({
-      on: (n: string, h: (e: unknown, c: unknown) => unknown) => { handlers[n] = h; },
+      on: (n: string, h: (e: unknown, c: unknown) => unknown) => {
+        handlers[n] = h;
+      },
       setModel: async () => true,
     } as unknown as ExtensionAPI);
     const ctx = {
@@ -737,14 +1016,34 @@ describe("ActiveLimitTracker blocks offers from resending into an active limit",
       model: { provider: PROVIDER_NAME, id: "deepseek-v4-pro" },
       modelRegistry: { find: (provider: string, id: string) => ({ provider, id }) },
       sessionManager: { getBranch: () => [{ type: "message", id: "u1", message: { role: "user" } }] },
-      ui: { notify: () => {}, select: async () => { selects++; return undefined; } },
+      ui: {
+        notify: () => {},
+        select: async () => {
+          selects++;
+          return undefined;
+        },
+      },
     };
     await handlers["turn_end"]!(
-      { type: "turn_end", messageEntryId: "e1", message: { stopReason: "error", errorMessage: `429: ${JSON.stringify({ code: "hourly_ceiling", message: "hourly", retry_after_seconds: 120 })}` } },
+      {
+        type: "turn_end",
+        messageEntryId: "e1",
+        message: {
+          stopReason: "error",
+          errorMessage: `429: ${JSON.stringify({ code: "hourly_ceiling", message: "hourly", retry_after_seconds: 120 })}`,
+        },
+      },
       ctx,
     );
     await handlers["turn_end"]!(
-      { type: "turn_end", messageEntryId: "e2", message: { stopReason: "error", errorMessage: `429: ${JSON.stringify({ code: "daily_cap", message: "daily" })}` } },
+      {
+        type: "turn_end",
+        messageEntryId: "e2",
+        message: {
+          stopReason: "error",
+          errorMessage: `429: ${JSON.stringify({ code: "daily_cap", message: "daily" })}`,
+        },
+      },
       ctx,
     );
     expect(selects).toBe(0);
@@ -752,7 +1051,14 @@ describe("ActiveLimitTracker blocks offers from resending into an active limit",
     // A successful turn clears the active limit, so a later daily_cap can offer the free model again.
     await handlers["turn_end"]!({ type: "turn_end", messageEntryId: "ok", message: { stopReason: "stop" } }, ctx);
     await handlers["turn_end"]!(
-      { type: "turn_end", messageEntryId: "e3", message: { stopReason: "error", errorMessage: `429: ${JSON.stringify({ code: "daily_cap", message: "daily" })}` } },
+      {
+        type: "turn_end",
+        messageEntryId: "e3",
+        message: {
+          stopReason: "error",
+          errorMessage: `429: ${JSON.stringify({ code: "daily_cap", message: "daily" })}`,
+        },
+      },
       ctx,
     );
     expect(selects).toBe(1);

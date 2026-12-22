@@ -56,13 +56,19 @@ export function formatThinkingLabel(
 
 /** "DeepSeek V4.1 Flash Ultrafast 🔥🔥🔥 · ~105x usage" -> "DeepSeek V4.1 Flash Ultrafast". */
 export function shortModelName(pickerName: string | undefined): string | undefined {
-  const base = pickerName?.split(" · ")[0]!.replace(/\u{1F525}/gu, "").replace(/\s+/g, " ").trim();
+  const base = pickerName
+    ?.split(" · ")[0]
+    ?.replace(/\u{1F525}/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
   return base || undefined;
 }
 
 export function footerLines(lines: string[], width: number, info: FooterInfo = {}): string[] {
   // pi's renderer throws on a line wider than the terminal, so every line is cut to the width.
-  return footerLinesRaw(lines, width, info).map((l) => (visibleWidth(l) > width ? truncateToWidth(l, Math.max(0, width), "\u2026") : l));
+  return footerLinesRaw(lines, width, info).map((l) =>
+    visibleWidth(l) > width ? truncateToWidth(l, Math.max(0, width), "\u2026") : l,
+  );
 }
 
 const tidyStatus = (s: string) => s.replace("credits left today", "credits left").replace(/([AP]M) [A-Z]{2,5}\b/, "$1");
@@ -144,7 +150,11 @@ function footerLinesRaw(lines: string[], width: number, info: FooterInfo): strin
   const cwd = lines[0] ?? "";
   // pi adds the statuses line only when an extension set one; pi joins statuses with a bare space, so join them here.
   const statuses = info.statuses ?? (lines.length >= 3 ? [lines[lines.length - 1]!] : []);
-  const status = statuses.map((s) => s.trim()).filter(Boolean).map(tidyStatus).join(dim(" · "));
+  const status = statuses
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map(tidyStatus)
+    .join(dim(" · "));
   const pct = info.contextPercent;
   const context = pct != null && pct >= CONTEXT_SHOWN_AT ? `${Math.round(pct)}% context` : "";
   const right = [context ? (pct! >= 80 ? context : dim(context)) : "", status].filter(Boolean).join(dim(" · "));
@@ -252,7 +262,12 @@ export function inputPlaceholderForFolder(cwd: string = process.cwd(), home: str
  * pi's editor has no placeholder option. While the input is empty, show a dim hint after the
  * cursor on its first text row. `lines` are the editor's rendered rows: top border, text rows, bottom border.
  */
-export function withPlaceholder(lines: string[], width: number, empty: boolean, hint: string = INPUT_PLACEHOLDER): string[] {
+export function withPlaceholder(
+  lines: string[],
+  width: number,
+  empty: boolean,
+  hint: string = INPUT_PLACEHOLDER,
+): string[] {
   if (!empty || lines.length < 3) return lines;
   // The text row is the cursor block plus plain-space padding; keep the cursor, replace the padding.
   const base = lines[1]!.replace(/ +$/, "");
@@ -261,14 +276,22 @@ export function withPlaceholder(lines: string[], width: number, empty: boolean, 
 }
 
 export function installEditorPlaceholder(mode: object, placeholder: string = INPUT_PLACEHOLDER): void {
-  const m = mode as { defaultEditor: { render(w: number): string[]; getText(): string }; session?: { isStreaming?: boolean } };
+  const m = mode as {
+    defaultEditor: { render(w: number): string[]; getText(): string };
+    session?: { isStreaming?: boolean };
+  };
   const ed = m.defaultEditor;
   const render = ed.render.bind(ed);
-  ed.render = (w: number) => withPlaceholder(render(w), w, ed.getText() === "", m.session?.isStreaming ? STEER_PLACEHOLDER : placeholder);
+  ed.render = (w: number) =>
+    withPlaceholder(render(w), w, ed.getText() === "", m.session?.isStreaming ? STEER_PLACEHOLDER : placeholder);
 }
 
 const OSC_PREFIX = /^(?:\x1b\][^\x07\x1b]*(?:\x07|\x1b\\))+/;
-const isBlank = (line: string) => line.replace(OSC_PREFIX, "").replace(/\x1b\[[0-9;]*m/g, "").trim() === "";
+const isBlank = (line: string) =>
+  line
+    .replace(OSC_PREFIX, "")
+    .replace(/\x1b\[[0-9;]*m/g, "")
+    .trim() === "";
 
 /**
  * A user prompt's band without its blank top and bottom padding rows: pi already puts a blank line above it.
@@ -354,7 +377,14 @@ export function installBottomPin(mode: object): void {
     // Everything pi draws after the header, top to bottom.
     const below = [
       ...m.documentContainer.children.filter((c) => c !== m.headerContainer),
-      ...["pendingMessagesContainer", "statusContainer", "widgetContainerAbove", "editorContainer", "widgetContainerBelow", "footerContainer"].map((k) => m[k]),
+      ...[
+        "pendingMessagesContainer",
+        "statusContainer",
+        "widgetContainerAbove",
+        "editorContainer",
+        "widgetContainerBelow",
+        "footerContainer",
+      ].map((k) => m[k]),
     ];
     let other = 0;
     for (const c of below) {
@@ -370,7 +400,9 @@ const IMAGE_MARKS = ["\x1b_G", "\x1b]1337;File="]; // Kitty and iTerm2 image seq
 
 /** Cuts any line wider than `width` (pi's renderer throws on one). Image lines pass through. */
 export function clampLines(lines: string[], width: number): string[] {
-  return lines.map((l) => (IMAGE_MARKS.some((m) => l.includes(m)) || visibleWidth(l) <= width ? l : truncateToWidth(l, Math.max(0, width), "")));
+  return lines.map((l) =>
+    IMAGE_MARKS.some((m) => l.includes(m)) || visibleWidth(l) <= width ? l : truncateToWidth(l, Math.max(0, width), ""),
+  );
 }
 
 const CLAMP_CACHE_MAX = 20000;
@@ -379,7 +411,10 @@ const CLAMP_CACHE_MAX = 20000;
  * `clampLines` with a per-container memo of line -> clamped line. Transcript lines repeat unchanged every frame, so
  * each is measured once per width. The cache resets on a width change; past CLAMP_CACHE_MAX the oldest entries are dropped one at a time. Image lines are never cached.
  */
-export function createLineClamp(max = CLAMP_CACHE_MAX, clampOne: (lines: string[], width: number) => string[] = clampLines): { clamp(lines: string[], width: number): string[]; size(): number; clear(): void } {
+export function createLineClamp(
+  max = CLAMP_CACHE_MAX,
+  clampOne: (lines: string[], width: number) => string[] = clampLines,
+): { clamp(lines: string[], width: number): string[]; size(): number; clear(): void } {
   const cache = new Map<string, string>();
   let cachedWidth = -1;
   return {
@@ -416,7 +451,17 @@ export function createLineClamp(max = CLAMP_CACHE_MAX, clampOne: (lines: string[
  */
 export function installWidthGuard(mode: object): void {
   const m = mode as unknown as Record<string, Renderable | undefined>;
-  for (const k of ["headerContainer", "loadedResourcesContainer", "chatContainer", "pendingMessagesContainer", "statusContainer", "widgetContainerAbove", "editorContainer", "widgetContainerBelow", "footerContainer"]) {
+  for (const k of [
+    "headerContainer",
+    "loadedResourcesContainer",
+    "chatContainer",
+    "pendingMessagesContainer",
+    "statusContainer",
+    "widgetContainerAbove",
+    "editorContainer",
+    "widgetContainerBelow",
+    "footerContainer",
+  ]) {
     const c = m[k];
     if (!c || (c.render as { clampsWidth?: boolean }).clampsWidth) continue; // the chat clamps each child once (retry-failed-line.ts)
     const render = c.render.bind(c);

@@ -167,9 +167,7 @@ export function missingModuleDetail(err: unknown): string | null {
   const msg = (err as { message?: unknown }).message;
   if (typeof msg !== "string") return null;
   const isModuleMissing =
-    code === "ERR_MODULE_NOT_FOUND" ||
-    code === "MODULE_NOT_FOUND" ||
-    /Cannot find (?:module|package) ['"]/.test(msg);
+    code === "ERR_MODULE_NOT_FOUND" || code === "MODULE_NOT_FOUND" || /Cannot find (?:module|package) ['"]/.test(msg);
   if (!isModuleMissing) return null;
   const match = /Cannot find (?:module|package) ['"]([^'"]+)['"]/.exec(msg);
   if (!match?.[1]) return "missing dependency";

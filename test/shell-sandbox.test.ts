@@ -3,6 +3,7 @@
 // capability probing, and the prepare/mark/take/finish state machine. The real
 // OS-level effects are in shell-sandbox-attacks.test.ts.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -14,7 +15,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -23,15 +23,15 @@ import {
   buildMacProfile,
   checkLauncher,
   createShellSandbox,
+  developerDir,
   isHomeOrAbove,
   isSecretName,
-  sandboxEnv,
-  developerDir,
   opensslFiles,
-  scanProject,
   SECRET_NAME_PATTERNS,
-  toolchainRoots,
   sandboxCause,
+  sandboxEnv,
+  scanProject,
+  toolchainRoots,
 } from "../src/shell-sandbox";
 
 // The sandbox is unsupported on Windows, and these tests assert posix paths and use posix tools;
@@ -39,10 +39,19 @@ import {
 const posixDescribe = process.platform === "win32" ? describe.skip : describe;
 
 let root: string;
+let previousTmpdir: string | undefined;
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "shell-sandbox-unit-")));
+  // Keep this file's scratch-dir assertions out of the shared tmpdir: other test workers create
+  // freepi-hive-* dirs concurrently when bun test --parallel runs files in parallel processes.
+  previousTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = root;
 });
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => {
+  if (previousTmpdir === undefined) delete process.env.TMPDIR;
+  else process.env.TMPDIR = previousTmpdir;
+  rmSync(root, { recursive: true, force: true });
+});
 
 let n = 0;
 function dir(name = "d"): string {
@@ -98,7 +107,16 @@ posixDescribe("secret-name patterns", () => {
   });
 
   test("names that look close but are not secrets do not match", () => {
-    for (const name of ["package.jsonx", "envfile", "environment.ts", "keyboard.ts", "pem.ts", "README.md", "notenv", "my.env"]) {
+    for (const name of [
+      "package.jsonx",
+      "envfile",
+      "environment.ts",
+      "keyboard.ts",
+      "pem.ts",
+      "README.md",
+      "notenv",
+      "my.env",
+    ]) {
       expect(isSecretName(name)).toBe(false);
     }
   });
@@ -128,7 +146,7 @@ posixDescribe("toolchainRoots", () => {
     expect(roots).not.toContain(join(home, ".cargo"));
     expect(roots).not.toContain(join(home, ".cargo", "registry"));
     expect(roots).not.toContain(join(home, ".nvm"));
-    expect(roots.every((r) => r.startsWith(home + "/"))).toBe(true);
+    expect(roots.every((r) => r.startsWith(`${home}/`))).toBe(true);
   });
 
   test("an empty home yields no roots", () => {
@@ -162,7 +180,18 @@ posixDescribe("sandboxEnv", () => {
   const env = sandboxEnv(base, { scratch, callId: "call_1", project });
 
   test("drops the token, session file, agent socket, user BUN_OPTIONS and everything not allowlisted", () => {
-    for (const k of ["FREEPI_TOKEN", "FREEPI_API_URL", "PI_SESSION_FILE", "PI_SESSION_ID", "SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS", "GITHUB_TOKEN", "BASH_ENV", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES"]) {
+    for (const k of [
+      "FREEPI_TOKEN",
+      "FREEPI_API_URL",
+      "PI_SESSION_FILE",
+      "PI_SESSION_ID",
+      "SSH_AUTH_SOCK",
+      "DBUS_SESSION_BUS_ADDRESS",
+      "GITHUB_TOKEN",
+      "BASH_ENV",
+      "LD_PRELOAD",
+      "DYLD_INSERT_LIBRARIES",
+    ]) {
       expect(env[k]).toBeUndefined();
     }
     expect(JSON.stringify(env)).not.toContain("tok-secret");
@@ -190,7 +219,12 @@ posixDescribe("sandboxEnv", () => {
   });
 
   test("a developer dir becomes DEVELOPER_DIR and the first PATH entry's usr/bin", () => {
-    const e = sandboxEnv(base, { scratch, callId: "c", project, developerDir: "/Applications/Xcode_16.4.app/Contents/Developer" });
+    const e = sandboxEnv(base, {
+      scratch,
+      callId: "c",
+      project,
+      developerDir: "/Applications/Xcode_16.4.app/Contents/Developer",
+    });
     expect(e.DEVELOPER_DIR).toBe("/Applications/Xcode_16.4.app/Contents/Developer");
     expect(e.PATH?.split(":")[0]).toBe("/Applications/Xcode_16.4.app/Contents/Developer/usr/bin");
     expect(env.DEVELOPER_DIR).toBeUndefined(); // not set without one
@@ -309,20 +343,49 @@ posixDescribe("developerDir", () => {
   const xcode = "/Applications/Xcode_16.4.app/Contents/Developer";
 
   test("prefers DEVELOPER_DIR, then xcode-select -p, then Xcode.app, then the Command Line Tools", () => {
-    const sel = (out: string) => () => ({ status: 0, stdout: out + "\n", stderr: "" });
-    expect(developerDir({ env: { DEVELOPER_DIR: "/opt/dev" }, exec: sel(xcode), exists: git, realpath: (p) => p })).toBe("/opt/dev");
+    const sel = (out: string) => () => ({ status: 0, stdout: `${out}\n`, stderr: "" });
+    expect(
+      developerDir({ env: { DEVELOPER_DIR: "/opt/dev" }, exec: sel(xcode), exists: git, realpath: (p) => p }),
+    ).toBe("/opt/dev");
     expect(developerDir({ env: {}, exec: sel(xcode), exists: git, realpath: (p) => p })).toBe(xcode);
-    expect(developerDir({ env: {}, exec: noExec, exists: git, realpath: (p) => p })).toBe("/Applications/Xcode.app/Contents/Developer");
-    expect(developerDir({ env: {}, exec: noExec, exists: (p) => p.startsWith("/Library/Developer/CommandLineTools") && git(p), realpath: (p) => p })).toBe("/Library/Developer/CommandLineTools");
+    expect(developerDir({ env: {}, exec: noExec, exists: git, realpath: (p) => p })).toBe(
+      "/Applications/Xcode.app/Contents/Developer",
+    );
+    expect(
+      developerDir({
+        env: {},
+        exec: noExec,
+        exists: (p) => p.startsWith("/Library/Developer/CommandLineTools") && git(p),
+        realpath: (p) => p,
+      }),
+    ).toBe("/Library/Developer/CommandLineTools");
     expect(developerDir({ env: {}, exec: noExec, exists: () => false, realpath: (p) => p })).toBeNull();
   });
 
   test("skips a candidate without git, resolves symlinks, and ignores relative or odd output", () => {
     const sel = (out: string) => () => ({ status: 0, stdout: out, stderr: "" });
-    expect(developerDir({ env: { DEVELOPER_DIR: "relative/dir" }, exec: sel(""), exists: git, realpath: (p) => p })).toBe("/Applications/Xcode.app/Contents/Developer");
-    expect(developerDir({ env: {}, exec: sel("error: no tools\nmore"), exists: git, realpath: (p) => p })).toBe("/Applications/Xcode.app/Contents/Developer");
-    expect(developerDir({ env: { DEVELOPER_DIR: "/link/dev" }, exec: noExec, exists: git, realpath: (p) => (p === "/link/dev" ? "/real/Xcode.app/Contents/Developer" : p) })).toBe("/real/Xcode.app/Contents/Developer");
-    expect(developerDir({ env: { DEVELOPER_DIR: "/nogit" }, exec: noExec, exists: (p) => git(p) && !p.startsWith("/nogit"), realpath: (p) => p })).toBe("/Applications/Xcode.app/Contents/Developer");
+    expect(
+      developerDir({ env: { DEVELOPER_DIR: "relative/dir" }, exec: sel(""), exists: git, realpath: (p) => p }),
+    ).toBe("/Applications/Xcode.app/Contents/Developer");
+    expect(developerDir({ env: {}, exec: sel("error: no tools\nmore"), exists: git, realpath: (p) => p })).toBe(
+      "/Applications/Xcode.app/Contents/Developer",
+    );
+    expect(
+      developerDir({
+        env: { DEVELOPER_DIR: "/link/dev" },
+        exec: noExec,
+        exists: git,
+        realpath: (p) => (p === "/link/dev" ? "/real/Xcode.app/Contents/Developer" : p),
+      }),
+    ).toBe("/real/Xcode.app/Contents/Developer");
+    expect(
+      developerDir({
+        env: { DEVELOPER_DIR: "/nogit" },
+        exec: noExec,
+        exists: (p) => git(p) && !p.startsWith("/nogit"),
+        realpath: (p) => p,
+      }),
+    ).toBe("/Applications/Xcode.app/Contents/Developer");
   });
 });
 
@@ -341,7 +404,11 @@ posixDescribe("opensslFiles", () => {
       "/opt/homebrew/etc/ca-certificates/cert.pem",
       "/opt/homebrew/etc/gnupg/private.key",
     ]);
-    const r = opensslFiles({ prefixes: ["/opt/homebrew", "/usr/local"], list: (d) => tree[d] ?? [], exists: (p) => present.has(p) });
+    const r = opensslFiles({
+      prefixes: ["/opt/homebrew", "/usr/local"],
+      list: (d) => tree[d] ?? [],
+      exists: (p) => present.has(p),
+    });
     expect(r.files.sort()).toEqual([
       "/opt/homebrew/etc/ca-certificates/cert.pem",
       "/opt/homebrew/etc/openssl@3/cert.pem",
@@ -371,7 +438,9 @@ posixDescribe("macOS profile", () => {
     expect(profile).toContain('(allow file-read* (subpath "/work/my.proj+x")');
     expect(profile).toContain('(subpath "/scratch/freepi-hive-abc")');
     expect(profile).toContain('(subpath "/home/u/.nvm/versions/node")');
-    expect(profile).toMatch(/\(allow file-write\* \(subpath "\/work\/my\.proj\+x"\) \(subpath "\/scratch\/freepi-hive-abc"\)\)/);
+    expect(profile).toMatch(
+      /\(allow file-write\* \(subpath "\/work\/my\.proj\+x"\) \(subpath "\/scratch\/freepi-hive-abc"\)\)/,
+    );
   });
 
   test("reads are default-deny: the deny comes before the allows", () => {
@@ -384,11 +453,25 @@ posixDescribe("macOS profile", () => {
 
   test("no allowed read subtree covers a place that holds other tools' secrets", () => {
     const allowed = [...profile.matchAll(/\(subpath "([^"]+)"\)/g)].map((m) => m[1]);
-    const guarded = ["/opt", "/usr/local/etc", "/Library/Application Support", "/Users", "/Volumes", "/private/var/folders", "/private/tmp", "/private/var/tmp", "/private/etc", "/etc", "/var/root", "/private/var/root", "/private/var/db"];
+    const guarded = [
+      "/opt",
+      "/usr/local/etc",
+      "/Library/Application Support",
+      "/Users",
+      "/Volumes",
+      "/private/var/folders",
+      "/private/tmp",
+      "/private/var/tmp",
+      "/private/etc",
+      "/etc",
+      "/var/root",
+      "/private/var/root",
+      "/private/var/db",
+    ];
     for (const g of guarded) {
       for (const a of allowed) {
         if (a === "/work/my.proj+x" || a === "/scratch/freepi-hive-abc" || a.startsWith("/home/u/")) continue;
-        expect({ g, a, covers: g === a || g.startsWith(a + "/") }).toEqual({ g, a, covers: false });
+        expect({ g, a, covers: g === a || g.startsWith(`${a}/`) }).toEqual({ g, a, covers: false });
       }
     }
   });
@@ -458,8 +541,19 @@ posixDescribe("macOS profile", () => {
       links: ["/work/p/a/b/shared.txt"],
       nodeModules: ["/work/p/n/node_modules"],
     });
-    const denied = new Set([...p.matchAll(/\(deny file-write-unlink (?:file-write-create )?\(literal "([^"]+)"\)\)/g)].map((m) => m[1]));
-    for (const d of ["/work/p/a/b", "/work/p/a", "/work/p/s", "/work/p/n", "/work/p/n/node_modules", "/work/p/.git", "/work/p"]) expect(denied.has(d)).toBe(true);
+    const denied = new Set(
+      [...p.matchAll(/\(deny file-write-unlink (?:file-write-create )?\(literal "([^"]+)"\)\)/g)].map((m) => m[1]),
+    );
+    for (const d of [
+      "/work/p/a/b",
+      "/work/p/a",
+      "/work/p/s",
+      "/work/p/n",
+      "/work/p/n/node_modules",
+      "/work/p/.git",
+      "/work/p",
+    ])
+      expect(denied.has(d)).toBe(true);
     expect(denied.has("/work")).toBe(false); // outside the project is unwritable anyway
     expect(denied.has("/work/p/unrelated")).toBe(false);
     // later rules win: the unlink denies must come after the project write allow
@@ -496,8 +590,23 @@ posixDescribe("macOS profile", () => {
 
 posixDescribe("bubblewrap arguments", () => {
   const present = new Set([
-    "/usr/bin", "/usr/lib", "/usr/share", "/usr/local/bin", "/usr/local/lib", "/usr/local/etc", "/usr/local/var", "/usr",
-    "/bin", "/lib", "/etc/ld.so.cache", "/etc/passwd", "/etc/ssl", "/etc/ssl/certs", "/etc/ssl/openssl.cnf", "/etc/ssl/private", "/etc/hosts",
+    "/usr/bin",
+    "/usr/lib",
+    "/usr/share",
+    "/usr/local/bin",
+    "/usr/local/lib",
+    "/usr/local/etc",
+    "/usr/local/var",
+    "/usr",
+    "/bin",
+    "/lib",
+    "/etc/ld.so.cache",
+    "/etc/passwd",
+    "/etc/ssl",
+    "/etc/ssl/certs",
+    "/etc/ssl/openssl.cnf",
+    "/etc/ssl/private",
+    "/etc/hosts",
   ]);
   const exists = (p: string) => present.has(p);
   const input = {
@@ -535,7 +644,8 @@ posixDescribe("bubblewrap arguments", () => {
   });
 
   test("takes only the needed /etc entries, and only those present", () => {
-    for (const e of ["/etc/ld.so.cache", "/etc/passwd", "/etc/ssl/certs", "/etc/ssl/openssl.cnf", "/etc/hosts"]) expect(idx(["--ro-bind", e, e])).toBeGreaterThan(-1);
+    for (const e of ["/etc/ld.so.cache", "/etc/passwd", "/etc/ssl/certs", "/etc/ssl/openssl.cnf", "/etc/hosts"])
+      expect(idx(["--ro-bind", e, e])).toBeGreaterThan(-1);
     expect(idx(["--ro-bind", "/etc", "/etc"])).toBe(-1);
     expect(joined).not.toContain("/etc/shadow");
     expect(joined).not.toContain("/etc/group");
@@ -550,7 +660,8 @@ posixDescribe("bubblewrap arguments", () => {
 
   test("binds the runtime parts of /usr, not /usr whole (no /usr/local/etc or /usr/local/var)", () => {
     expect(idx(["--ro-bind", "/usr", "/usr"])).toBe(-1);
-    for (const d of ["/usr/bin", "/usr/lib", "/usr/share", "/usr/local/bin", "/usr/local/lib"]) expect(idx(["--ro-bind", d, d])).toBeGreaterThan(-1);
+    for (const d of ["/usr/bin", "/usr/lib", "/usr/share", "/usr/local/bin", "/usr/local/lib"])
+      expect(idx(["--ro-bind", d, d])).toBeGreaterThan(-1);
     expect(joined).not.toContain("/usr/local/etc");
     expect(joined).not.toContain("/usr/local/var");
   });
@@ -562,7 +673,10 @@ posixDescribe("bubblewrap arguments", () => {
   });
 
   test("mounts directories first and masks last, so a directory bind cannot undo a mask", () => {
-    const withGit = buildBwrapArgs({ ...input, exists: (p) => exists(p) || p === "/work/project/.git/hooks" || p === "/work/project/.git/config" });
+    const withGit = buildBwrapArgs({
+      ...input,
+      exists: (p) => exists(p) || p === "/work/project/.git/hooks" || p === "/work/project/.git/config",
+    });
     const at = (a: string[]) => withGit.findIndex((_, i) => a.every((x, j) => withGit[i + j] === x));
     const dirs = [
       at(["--ro-bind", "/work/project/node_modules", "/work/project/node_modules"]),
@@ -606,7 +720,10 @@ posixDescribe("bubblewrap arguments", () => {
   });
 
   test("protects .git/hooks and .git/config only when present", () => {
-    const withGit = buildBwrapArgs({ ...input, exists: (p) => exists(p) || p === "/work/project/.git/hooks" || p === "/work/project/.git/config" });
+    const withGit = buildBwrapArgs({
+      ...input,
+      exists: (p) => exists(p) || p === "/work/project/.git/hooks" || p === "/work/project/.git/config",
+    });
     const j = withGit.join(" ");
     expect(j).toContain("--ro-bind /work/project/.git/hooks /work/project/.git/hooks");
     expect(j).toContain("--ro-bind /work/project/.git/config /work/project/.git/config");
@@ -696,7 +813,11 @@ posixDescribe("createShellSandbox capability", () => {
     const f = join(dir(), "bwrap");
     writeFileSync(f, "#!/bin/sh\n", { mode: 0o755 });
     if (process.getuid?.() === 0) return;
-    const sb = createShellSandbox({ platform: "linux", launcher: { sandbox: f, shell: trustedBinary() }, exec: () => ok });
+    const sb = createShellSandbox({
+      platform: "linux",
+      launcher: { sandbox: f, shell: trustedBinary() },
+      exec: () => ok,
+    });
     const cap = sb.capability();
     expect(cap.supported).toBe(false);
     if (!cap.supported) expect(cap.reason).toBe("sandbox launcher is not trustworthy");
@@ -740,7 +861,11 @@ posixDescribe("createShellSandbox prepare, mark, take, finish", () => {
     sb.mark("c1", "sandboxed");
     const run = sb.take("c1");
     if (run.mode !== "sandboxed") throw new Error("expected sandboxed");
-    const out = run.hook({ command: "echo 'it\"s' && ls", cwd: project, env: { PATH: "/usr/bin", FREEPI_TOKEN: "tok" } });
+    const out = run.hook({
+      command: "echo 'it\"s' && ls",
+      cwd: project,
+      env: { PATH: "/usr/bin", FREEPI_TOKEN: "tok" },
+    });
     expect(out.command).toContain(`; exec ${trustedBinary()} -p `);
     expect(out.command.startsWith("exec 63>")).toBe(true); // descendant marker fd, opened outside the sandbox
     expect(out.command).toContain("/bin/bash -c ");
@@ -869,7 +994,10 @@ posixDescribe("createShellSandbox prepare, mark, take, finish", () => {
     const project = dir("big");
     for (let i = 0; i < 20; i++) writeFileSync(join(project, `f${i}`), "x");
     const before = scratchDirs().length;
-    expect(sb.prepare("c1", project)).toEqual({ ready: false, reason: "project too large to check for sockets and hard links" });
+    expect(sb.prepare("c1", project)).toEqual({
+      ready: false,
+      reason: "project too large to check for sockets and hard links",
+    });
     expect(scratchDirs().length).toBe(before);
     expect(() => sb.mark("c1", "sandboxed")).toThrow();
   });
@@ -992,7 +1120,9 @@ posixDescribe("createShellSandbox prepare, mark, take, finish", () => {
     const run = sb.take("c1");
     if (run.mode !== "sandboxed") throw new Error("expected sandboxed");
     expect(() => run.hook({ command: "true", cwd: dir("elsewhere"), env: {} })).toThrow("outside the prepared project");
-    expect(() => run.hook({ command: "true", cwd: join(project, "..", ".."), env: {} })).toThrow("outside the prepared project");
+    expect(() => run.hook({ command: "true", cwd: join(project, "..", ".."), env: {} })).toThrow(
+      "outside the prepared project",
+    );
     expect(() => run.hook({ command: "true", cwd: project, env: {} })).not.toThrow();
     run.finish();
   });
@@ -1005,7 +1135,9 @@ posixDescribe("createShellSandbox prepare, mark, take, finish", () => {
     sb.mark("c1", "sandboxed");
     const run = sb.take("c1");
     if (run.mode !== "sandboxed") throw new Error("expected sandboxed");
-    expect(run.hook({ command: "true", cwd: join(project, "sub"), env: {} }).command).toContain(`--chdir '${join(project, "sub")}'`);
+    expect(run.hook({ command: "true", cwd: join(project, "sub"), env: {} }).command).toContain(
+      `--chdir '${join(project, "sub")}'`,
+    );
     run.finish();
   });
 
@@ -1017,7 +1149,10 @@ posixDescribe("createShellSandbox prepare, mark, take, finish", () => {
       sb.mark(id, "sandboxed");
       const run = sb.take(id);
       if (run.mode !== "sandboxed") throw new Error("expected sandboxed");
-      return { run, scratch: (run.hook({ command: "true", cwd: project, env: {} }).env.TMPDIR as string).replace(/\/$/, "") };
+      return {
+        run,
+        scratch: (run.hook({ command: "true", cwd: project, env: {} }).env.TMPDIR as string).replace(/\/$/, ""),
+      };
     });
     expect(runs[0].scratch).not.toBe(runs[1].scratch);
     runs[0].run.finish();
@@ -1079,7 +1214,11 @@ posixDescribe("createShellSandbox prepare, mark, take, finish", () => {
 posixDescribe("macOS call-end cleanup (finish), with ps and lsof injected", () => {
   // Real children of this test stand in for survivors, so the kill is observable.
   const kids: ReturnType<typeof spawn>[] = [];
-  afterAll(() => kids.forEach((k) => k.kill("SIGKILL")));
+  afterAll(() => {
+    kids.forEach((k) => {
+      k.kill("SIGKILL");
+    });
+  });
   const alive = (pid: number) => {
     try {
       process.kill(pid, 0);
@@ -1098,13 +1237,17 @@ posixDescribe("macOS call-end cleanup (finish), with ps and lsof injected", () =
     return !alive(pid);
   };
 
-  function sandboxWith(exec: (f: string, a: string[]) => { status: number; stdout: string; stderr: string }, python: string | null = null) {
+  function sandboxWith(
+    exec: (f: string, a: string[]) => { status: number; stdout: string; stderr: string },
+    python: string | null = null,
+  ) {
     return createShellSandbox({
       python,
       platform: "darwin",
       home: dir("home"),
       launcher: { sandbox: trustedBinary(), shell: trustedBinary() },
-      exec: ((f: string, a: string[]) => (f === trustedBinary() ? { status: 0, stdout: "", stderr: "" } : exec(f, a))) as never,
+      exec: ((f: string, a: string[]) =>
+        f === trustedBinary() ? { status: 0, stdout: "", stderr: "" } : exec(f, a)) as never,
     });
   }
 
@@ -1120,7 +1263,11 @@ posixDescribe("macOS call-end cleanup (finish), with ps and lsof injected", () =
         // victim and bystander both look like young orphans of this user; an old daemon and another user's process do not
         return round++ > 0
           ? { status: 0, stdout: "", stderr: "" }
-          : { status: 0, stderr: "", stdout: `${victim.pid} 1 ${uid} 00:01\n${bystander.pid} 1 ${uid} 00:02\n999991 1 ${uid} 3-04:05:06\n999992 1 0 00:01\n999993 4242 ${uid} 00:01\n` };
+          : {
+              status: 0,
+              stderr: "",
+              stdout: `${victim.pid} 1 ${uid} 00:01\n${bystander.pid} 1 ${uid} 00:02\n999991 1 ${uid} 3-04:05:06\n999992 1 0 00:01\n999993 4242 ${uid} 00:01\n`,
+            };
       }
       if (file === "/usr/sbin/lsof") return { status: 0, stdout: `${victim.pid}\n`, stderr: "" };
       return { status: 0, stdout: "", stderr: "" }; // ps -E: no environment match
@@ -1147,7 +1294,14 @@ posixDescribe("macOS call-end cleanup (finish), with ps and lsof injected", () =
     let round = 0;
     const sb = sandboxWith((file, args) => {
       calls.push([file, ...args]);
-      if (file === "/bin/ps") return round++ > 0 ? { status: 0, stdout: "", stderr: "" } : { status: 0, stderr: "", stdout: `${victim.pid} 1 ${uid} 00:01\n${bystander.pid} 1 ${uid} 00:02\n77 5 ${uid} 00:01\n999991 1 ${uid} 3-04:05:06\n999992 1 0 00:01\n` };
+      if (file === "/bin/ps")
+        return round++ > 0
+          ? { status: 0, stdout: "", stderr: "" }
+          : {
+              status: 0,
+              stderr: "",
+              stdout: `${victim.pid} 1 ${uid} 00:01\n${bystander.pid} 1 ${uid} 00:02\n77 5 ${uid} 00:01\n999991 1 ${uid} 3-04:05:06\n999992 1 0 00:01\n`,
+            };
       if (file === "/fake/python3") return { status: 0, stdout: `${victim.pid}\n`, stderr: "" };
       return { status: 0, stdout: "", stderr: "" };
     }, "/fake/python3");
@@ -1172,8 +1326,16 @@ posixDescribe("macOS call-end cleanup (finish), with ps and lsof injected", () =
     const uid = process.getuid?.() ?? 0;
     let round = 0;
     const sb = sandboxWith((file, args) => {
-      if (file === "/bin/ps" && args[0] === "-axo") return round++ > 0 ? { status: 0, stdout: "", stderr: "" } : { status: 0, stderr: "", stdout: `${victim.pid} 1 ${uid} 00:01\n` };
-      if (file === "/bin/ps") return { status: 0, stderr: "", stdout: `${victim.pid} node server.js PATH=/usr/bin FREEPI_HIVE_CALL=c2 HOME=/x\n` };
+      if (file === "/bin/ps" && args[0] === "-axo")
+        return round++ > 0
+          ? { status: 0, stdout: "", stderr: "" }
+          : { status: 0, stderr: "", stdout: `${victim.pid} 1 ${uid} 00:01\n` };
+      if (file === "/bin/ps")
+        return {
+          status: 0,
+          stderr: "",
+          stdout: `${victim.pid} node server.js PATH=/usr/bin FREEPI_HIVE_CALL=c2 HOME=/x\n`,
+        };
       return { status: 1, stdout: "", stderr: "" };
     });
     const project = dir("p");
@@ -1190,8 +1352,12 @@ posixDescribe("macOS call-end cleanup (finish), with ps and lsof injected", () =
     const uid = process.getuid?.() ?? 0;
     let round = 0;
     const sb = sandboxWith((file, args) => {
-      if (file === "/bin/ps" && args[0] === "-axo") return round++ > 0 ? { status: 0, stdout: "", stderr: "" } : { status: 0, stderr: "", stdout: `${other.pid} 1 ${uid} 00:01\n` };
-      if (file === "/bin/ps") return { status: 0, stderr: "", stdout: `${other.pid} node FREEPI_HIVE_CALL=c3-longer FREEPI_HIVE_CALL=c30\n` };
+      if (file === "/bin/ps" && args[0] === "-axo")
+        return round++ > 0
+          ? { status: 0, stdout: "", stderr: "" }
+          : { status: 0, stderr: "", stdout: `${other.pid} 1 ${uid} 00:01\n` };
+      if (file === "/bin/ps")
+        return { status: 0, stderr: "", stdout: `${other.pid} node FREEPI_HIVE_CALL=c3-longer FREEPI_HIVE_CALL=c30\n` };
       return { status: 1, stdout: "", stderr: "" };
     });
     const project = dir("p");
@@ -1207,7 +1373,8 @@ posixDescribe("macOS call-end cleanup (finish), with ps and lsof injected", () =
   test("never signals this process or its own output when ps lists it", () => {
     const uid = process.getuid?.() ?? 0;
     const sb = sandboxWith((file, args) => {
-      if (file === "/bin/ps" && args[0] === "-axo") return { status: 0, stderr: "", stdout: `${process.pid} 1 ${uid} 00:01\n` };
+      if (file === "/bin/ps" && args[0] === "-axo")
+        return { status: 0, stderr: "", stdout: `${process.pid} 1 ${uid} 00:01\n` };
       if (file === "/usr/sbin/lsof") return { status: 0, stdout: `${process.pid}\n`, stderr: "" };
       return { status: 0, stdout: "", stderr: "" };
     });
@@ -1246,7 +1413,11 @@ function scratchDirs(): string[] {
 
 describe("sandboxCause", () => {
   test("errno in words with syscall and path, else the first message line", () => {
-    const e = Object.assign(new Error("EACCES: permission denied, mkdtemp x"), { code: "EACCES", syscall: "mkdtemp", path: "/tmp/x" });
+    const e = Object.assign(new Error("EACCES: permission denied, mkdtemp x"), {
+      code: "EACCES",
+      syscall: "mkdtemp",
+      path: "/tmp/x",
+    });
     expect(sandboxCause(e)).toBe("permission denied (mkdtemp /tmp/x)");
     expect(sandboxCause(Object.assign(new Error("m"), { code: "EWEIRD" }))).toBe("EWEIRD");
     expect(sandboxCause(new Error("bad thing.\nmore"))).toBe("bad thing");

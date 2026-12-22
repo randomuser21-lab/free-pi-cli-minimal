@@ -35,7 +35,10 @@ function setup(children: Text[], opts: { followEnd?: boolean; scrollTop?: number
 }
 
 const makeRows = (count: number) =>
-  Array.from({ length: count }, (_, i) => new Text(Array.from({ length: 5 }, (_, j) => `row-${i}-${j}`).join("\n"), 0, 0));
+  Array.from(
+    { length: count },
+    (_, i) => new Text(Array.from({ length: 5 }, (_, j) => `row-${i}-${j}`).join("\n"), 0, 0),
+  );
 
 const cached = (t: Text) => (t as unknown as { cachedLines?: string[] }).cachedLines;
 
@@ -136,7 +139,13 @@ describe("windowed transcript rendering", () => {
       transcriptScrollView: { currentViewportHeight: 10, currentScrollTop: 0, followingEnd: true },
       ui: { terminal: { rows: 10 } },
     };
-    installRetryErrorCollapse(mode as never, () => false, visibleWidth, { key: chatCacheKey, same: sameKey }, { window: true, margin: 4, headerSlack: 0 });
+    installRetryErrorCollapse(
+      mode as never,
+      () => false,
+      visibleWidth,
+      { key: chatCacheKey, same: sameKey },
+      { window: true, margin: 4, headerSlack: 0 },
+    );
     chat.render(80);
     expect(custom.cache.rawContent).toBe("");
     expect(custom.cache.newlines).toBe(0);

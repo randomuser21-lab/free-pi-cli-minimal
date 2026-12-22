@@ -4,7 +4,9 @@ import { formatRefillEt, formatRefillLocal } from "./credits";
 
 const n = (v: number): string => v.toLocaleString("en-US");
 const day = (iso: string, timeZone?: string): string =>
-  new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", ...(timeZone ? { timeZone } : {}) }).format(new Date(iso));
+  new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", ...(timeZone ? { timeZone } : {}) }).format(
+    new Date(iso),
+  );
 const valid = (d?: Date): d is Date => !!d && !Number.isNaN(d.getTime());
 
 /** Footer: "12,400 credits · resets 8:00 PM PDT   8,000 premium credits (5,000 expire Nov 16)". */
@@ -19,7 +21,9 @@ export function formatTieredFooter(i: {
   timeZone?: string;
 }): string {
   const total = i.remaining + (i.regularWallet ?? 0);
-  const left = valid(i.refillAt) ? `${n(total)} credits · resets ${formatRefillLocal(i.refillAt, i.timeZone)}` : `${n(total)} credits`;
+  const left = valid(i.refillAt)
+    ? `${n(total)} credits · resets ${formatRefillLocal(i.refillAt, i.timeZone)}`
+    : `${n(total)} credits`;
   let prem = `${n(i.premium)} premium credits`;
   if (i.expiring && i.expiring > 0 && i.expiresAt) {
     const when = day(i.expiresAt, i.timeZone);
@@ -52,19 +56,34 @@ export function formatTieredUsageLines(i: {
         : `premium credits: ${n(i.premium)} (${n(i.expiring)} expire ${when})`;
   }
   // Referral credit is regular credit that does not reset: its own line, only when there is some.
-  return [credits, premium, ...(i.regularWallet && i.regularWallet > 0 ? [`referral credits: ${n(i.regularWallet)}`] : [])];
+  return [
+    credits,
+    premium,
+    ...(i.regularWallet && i.regularWallet > 0 ? [`referral credits: ${n(i.regularWallet)}`] : []),
+  ];
 }
 
 /** The status line shown above the /model picker. `getLine` is the server's "how to get premium credits" text. */
-export function formatTieredModelStatus(i: { remaining: number; regularWallet?: number; premium: number; getLine?: string }): string {
+export function formatTieredModelStatus(i: {
+  remaining: number;
+  regularWallet?: number;
+  premium: number;
+  getLine?: string;
+}): string {
   const head = `${n(i.remaining + (i.regularWallet ?? 0))} credits · ${n(i.premium)} premium credits`;
   return i.getLine ? `${head}\nGet premium credits: ${i.getLine}` : head;
 }
 
-const etDate = (d: Date, timeZone: string): string => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+const etDate = (d: Date, timeZone: string): string =>
+  new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 
 /** "5,000 premium credits expire today at 8:00 PM ET" when some expire later today (same calendar date in ET); otherwise undefined. */
-export function premiumExpiryWarning(i: { expiring: number; expiresAt: string; now: Date; timeZone?: string }): string | undefined {
+export function premiumExpiryWarning(i: {
+  expiring: number;
+  expiresAt: string;
+  now: Date;
+  timeZone?: string;
+}): string | undefined {
   if (!(i.expiring > 0)) return undefined;
   const tz = i.timeZone ?? "America/New_York";
   const at = new Date(i.expiresAt);

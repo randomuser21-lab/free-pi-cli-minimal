@@ -3,11 +3,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-export type StackSkillName =
-  | "flutter-mobile"
-  | "windows-desktop-erp"
-  | "godot-game-ui"
-  | "browser-extension";
+export type StackSkillName = "flutter-mobile" | "windows-desktop-erp" | "godot-game-ui" | "browser-extension";
 
 const MAX_SNIFF_BYTES = 32 * 1024;
 
@@ -46,10 +42,7 @@ function hasBrowserExtensionMarker(cwd: string): boolean {
  * Detects which stack-specific instructions apply to `cwd`.
  * Fast, synchronous, and strictly top-level (no recursive directory traversal).
  */
-export function detectStackSkills(
-  cwd: string,
-  platform: NodeJS.Platform = process.platform,
-): StackSkillName[] {
+export function detectStackSkills(cwd: string, platform: NodeJS.Platform = process.platform): StackSkillName[] {
   const found: StackSkillName[] = [];
 
   const pubspec = readSnippet(join(cwd, "pubspec.yaml"));

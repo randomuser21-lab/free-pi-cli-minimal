@@ -49,7 +49,8 @@ export const STARTER_EMPTY: StarterChoice[] = [
 export const STARTER_GENERAL: StarterChoice[] = [
   {
     label: "Check system health (disk, RAM, top processes)",
-    prompt: "Check system health on this machine (disk space, memory, and top processes) using read-only commands, and summarize what you find. Do not modify any files.",
+    prompt:
+      "Check system health on this machine (disk space, memory, and top processes) using read-only commands, and summarize what you find. Do not modify any files.",
   },
   {
     label: "Explain a command or error message",
@@ -57,13 +58,17 @@ export const STARTER_GENERAL: StarterChoice[] = [
   },
   {
     label: "Create a new project inside ./my-app",
-    prompt: "Create a new small project inside a new ./my-app subdirectory (if ./my-app already exists, pick a new name such as ./my-app-2 instead; do not modify any files outside that folder) and tell me how to run it.",
+    prompt:
+      "Create a new small project inside a new ./my-app subdirectory (if ./my-app already exists, pick a new name such as ./my-app-2 instead; do not modify any files outside that folder) and tell me how to run it.",
   },
 ];
 
-export const STARTER_HEADER_PROJECT = "Not sure where to start? Press 1, 2 or 3 to send one of these, or any other key to skip:";
-export const STARTER_HEADER_EMPTY = "This folder is empty. Press 1, 2 or 3 to start with one of these, or any other key to skip:";
-export const STARTER_HEADER_GENERAL = "Not sure where to start? Press 1, 2 or 3 to start with one of these, or any other key to skip:";
+export const STARTER_HEADER_PROJECT =
+  "Not sure where to start? Press 1, 2 or 3 to send one of these, or any other key to skip:";
+export const STARTER_HEADER_EMPTY =
+  "This folder is empty. Press 1, 2 or 3 to start with one of these, or any other key to skip:";
+export const STARTER_HEADER_GENERAL =
+  "Not sure where to start? Press 1, 2 or 3 to start with one of these, or any other key to skip:";
 
 /** Once-only marker in the agent dir: written the moment the picker is shown. */
 export function getStarterMarkerPath(agentDir: string = getFreePiAgentDir()): string {

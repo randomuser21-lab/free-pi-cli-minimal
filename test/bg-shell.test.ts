@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
+import type { ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 import { OutputRingBuffer } from "../src/bg-shell";
 import { ALLOWED_TOOL_NAMES } from "../src/pi-launch";
 import type { ShellSandbox, TakenRun } from "../src/shell-sandbox";
@@ -43,7 +43,10 @@ async function waitUntil(pred: () => boolean, timeoutMs = 4000): Promise<void> {
   throw new Error("Timed out waiting for condition");
 }
 
-function setupAliases(opts: Parameters<typeof createToolAliasesExtension>[0] = {}, settings: Record<string, unknown> = {}) {
+function setupAliases(
+  opts: Parameters<typeof createToolAliasesExtension>[0] = {},
+  settings: Record<string, unknown> = {},
+) {
   const tools: Record<string, any> = {};
   const commands: Record<string, any> = {};
   const handlers = new Map<string, Array<(e: unknown, ctx: unknown) => Promise<unknown> | unknown>>();
@@ -210,7 +213,13 @@ describe("background shell tools & lifecycle", () => {
 
   posixTest("captures natural exit code and notifies status update", async () => {
     const { tools, statuses, ctx } = setupAliases();
-    await tools.bash.execute("call-bg-exit", { command: "echo done-ok; exit 7", background: true }, undefined, undefined, ctx);
+    await tools.bash.execute(
+      "call-bg-exit",
+      { command: "echo done-ok; exit 7", background: true },
+      undefined,
+      undefined,
+      ctx,
+    );
 
     let out: any;
     await waitUntil(() => true);
@@ -231,7 +240,10 @@ describe("background shell tools & lifecycle", () => {
     // Emit ~4 KB of numbered lines
     await tools.bash.execute(
       "call-noisy",
-      { command: 'i=0; while [ $i -lt 200 ]; do echo "line-$i-padding-0123456789"; i=$((i+1)); done', background: true },
+      {
+        command: 'i=0; while [ $i -lt 200 ]; do echo "line-$i-padding-0123456789"; i=$((i+1)); done',
+        background: true,
+      },
       undefined,
       undefined,
       ctx,
@@ -256,9 +268,9 @@ describe("background shell tools & lifecycle", () => {
     const { tools, ctx } = setupAliases({ bgOptions: { maxConcurrentJobs: 2, stopGraceMs: 100 } });
     await tools.bash.execute("c1", { command: "sleep 30", background: true }, undefined, undefined, ctx);
     await tools.bash.execute("c2", { command: "sleep 30", background: true }, undefined, undefined, ctx);
-    await expect(tools.bash.execute("c3", { command: "sleep 30", background: true }, undefined, undefined, ctx)).rejects.toThrow(
-      /Too many background jobs running/,
-    );
+    await expect(
+      tools.bash.execute("c3", { command: "sleep 30", background: true }, undefined, undefined, ctx),
+    ).rejects.toThrow(/Too many background jobs running/);
   });
 
   posixTest("terminates all running jobs and child process groups on session_shutdown", async () => {
@@ -369,9 +381,9 @@ describe("security: sandbox and tool-guard enforcement for background shell", ()
     } as unknown as ShellSandbox;
 
     const { tools, ctx } = setupAliases({ sandbox });
-    await expect(tools.bash.execute("call-none", { command: "echo nope", background: true }, undefined, undefined, ctx)).rejects.toThrow(
-      /no approval was recorded/,
-    );
+    await expect(
+      tools.bash.execute("call-none", { command: "echo nope", background: true }, undefined, undefined, ctx),
+    ).rejects.toThrow(/no approval was recorded/);
   });
 
   test("tool-guard blocks credential access on background bash and redacts secrets from bg_output", async () => {
@@ -380,7 +392,12 @@ describe("security: sandbox and tool-guard enforcement for background shell", ()
     writeFileSync(join(agentDir, "credentials.json"), JSON.stringify({ token: secret }));
 
     expect(
-      credentialAccessReason(agentDir, "bash", { command: `cat ${join(agentDir, "credentials.json")}`, background: true }, { cwd: tempDir("bg-proj-") }),
+      credentialAccessReason(
+        agentDir,
+        "bash",
+        { command: `cat ${join(agentDir, "credentials.json")}`, background: true },
+        { cwd: tempDir("bg-proj-") },
+      ),
     ).toBeDefined();
 
     const handlers = new Map<string, Array<(e: unknown, ctx: unknown) => Promise<unknown> | unknown>>();
@@ -391,19 +408,22 @@ describe("security: sandbox and tool-guard enforcement for background shell", ()
         handlers.set(name, list);
       },
     };
-    (createToolGuardExtension({
-      baseUrl: "https://api.test",
-      getToken: () => "jwt",
-      allowedTools: ALLOWED_TOOL_NAMES,
-      agentDir,
-    }) as { factory: (p: never) => void }).factory(pi as never);
+    (
+      createToolGuardExtension({
+        baseUrl: "https://api.test",
+        getToken: () => "jwt",
+        allowedTools: ALLOWED_TOOL_NAMES,
+        agentDir,
+      }) as { factory: (p: never) => void }
+    ).factory(pi as never);
 
     // tool_call allows bg_output, bg_stop, bg_list
     const onCall = handlers.get("tool_call")![0]!;
     for (const toolName of ["bg_output", "bg_stop", "bg_list"]) {
-      const res = (await onCall({ type: "tool_call", toolCallId: "t1", toolName, input: {} }, { cwd: process.cwd() })) as
-        | ToolCallEventResult
-        | undefined;
+      const res = (await onCall(
+        { type: "tool_call", toolCallId: "t1", toolName, input: {} },
+        { cwd: process.cwd() },
+      )) as ToolCallEventResult | undefined;
       expect(res).toBeUndefined();
     }
 
@@ -424,5 +444,4 @@ describe("security: sandbox and tool-guard enforcement for background shell", ()
     expect(filtered.content[0]!.text).toContain("normal line");
     expect(filtered.structuredContent).toBeUndefined();
   });
-
 });

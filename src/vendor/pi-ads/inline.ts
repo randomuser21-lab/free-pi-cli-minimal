@@ -5,12 +5,12 @@
 // cadence check runs, which is "visible for one turn" without adding a
 // second hook to the extension's registered surface.
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { Config } from "./config";
 import type { AdsDeps } from "./api";
-import { noteRenderedAd } from "./turn";
 import { fetchAdNext, fireGravityImpression, postImpression } from "./api";
+import type { Config } from "./config";
 import type { AdScreen } from "./screen";
 import { adWidget } from "./style";
+import { noteRenderedAd } from "./turn";
 
 export const INLINE_WIDGET_ID = "freepi-ad-inline";
 
@@ -50,7 +50,11 @@ export function createInlineRenderer(screen: AdScreen = {}): InlineRenderer {
       if (!isGravity && screen.banner && screen.bannerAdId === ad.ad_id) return;
       if (isGravity && screen.banner) screen.clearBanner?.();
 
-      ctx.ui.setWidget(INLINE_WIDGET_ID, adWidget(ad.creative, ad.click_url, config.adMinColumns, () => noteRenderedAd(ad.click_token)), { placement: "belowEditor" });
+      ctx.ui.setWidget(
+        INLINE_WIDGET_ID,
+        adWidget(ad.creative, ad.click_url, config.adMinColumns, () => noteRenderedAd(ad.click_token)),
+        { placement: "belowEditor" },
+      );
       inlineVisible = true;
       screen.inline = isGravity ? "gravity" : "own";
       screen.clearInline = () => clearInline(ctx);

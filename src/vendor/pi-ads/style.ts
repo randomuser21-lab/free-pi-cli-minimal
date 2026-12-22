@@ -8,7 +8,7 @@
 // from @earendil-works/pi-coding-agent satisfies this structurally) and an
 // explicit `columns` width instead of reading the terminal directly.
 import { createHash } from "node:crypto";
-import { truncateToWidth, type TuiMouseEvent, type TuiMouseEventResult, visibleWidth } from "@earendil-works/pi-tui";
+import { type TuiMouseEvent, type TuiMouseEventResult, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { AdCreative } from "@freepi/shared/api";
 
 /** Structural subset of pi's `Theme` class actually used for styling. */
@@ -132,12 +132,7 @@ export function renderAdCard(
 }
 
 /** Below adMinColumns: one plain line, no frame. Still an OSC 8 link (degrades to plain text). */
-export function renderPlainAdLine(
-  creative: AdCreative,
-  clickUrl: string,
-  theme: ThemeLike,
-  columns: number,
-): string {
+export function renderPlainAdLine(creative: AdCreative, clickUrl: string, theme: ThemeLike, columns: number): string {
   const headline = sanitizeText(creative.headline);
   const cta = sanitizeText(creative.cta);
   const url = sanitizeText(clickUrl);
@@ -204,9 +199,10 @@ export function adWidget(creative: AdCreative, clickUrl: string, adMinColumns: n
           painted = true;
           onPainted?.();
         }
-        return (cardShown
-          ? renderAdCard(creative, clickUrl, theme, width, hovered)
-          : [renderPlainAdLine(creative, clickUrl, theme, width)]
+        return (
+          cardShown
+            ? renderAdCard(creative, clickUrl, theme, width, hovered)
+            : [renderPlainAdLine(creative, clickUrl, theme, width)]
         ).map((line) => ` ${line}`);
       },
       handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {

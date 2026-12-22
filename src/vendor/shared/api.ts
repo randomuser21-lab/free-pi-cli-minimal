@@ -354,7 +354,10 @@ export const ClientVersionResponseSchema = z.object({
   // Sticky A/B assignments (optional: old servers omit it). Values are
   // passthrough so each experiment can carry extra knobs; recent_hours (resume_on_launch only) is declared.
   experiments: z
-    .record(z.string(), z.object({ variant: z.enum(["control", "treatment"]), recent_hours: z.number().optional() }).passthrough())
+    .record(
+      z.string(),
+      z.object({ variant: z.enum(["control", "treatment"]), recent_hours: z.number().optional() }).passthrough(),
+    )
     .optional(),
   // FreePi Desktop / web app gates, independent of min/latest above. Always sent today; optional so an older server still parses.
   min_desktop_version: z.string().optional(),
@@ -376,7 +379,13 @@ export const SessionResetResponseSchema = z.object({
 });
 export type SessionResetResponse = z.infer<typeof SessionResetResponseSchema>;
 
+export { parseReferralCode, REFERRAL_CODE_MAX, REFERRAL_CODE_PATTERN } from "./referral-code";
 // Re-exported here (not from index.ts) so the public-CLI mirror's held-back
 // index.ts does not need a review. Same pattern as the sign-up tracking and referral fields.
-export { ASKED_SIGNUP_SRCS, parseSignupSrc, SIGNUP_SRC_MAX, SIGNUP_SRC_PATTERN, SIGNUP_SRC_YEAR_RECAP } from "./signup-src";
-export { parseReferralCode, REFERRAL_CODE_MAX, REFERRAL_CODE_PATTERN } from "./referral-code";
+export {
+  ASKED_SIGNUP_SRCS,
+  parseSignupSrc,
+  SIGNUP_SRC_MAX,
+  SIGNUP_SRC_PATTERN,
+  SIGNUP_SRC_YEAR_RECAP,
+} from "./signup-src";

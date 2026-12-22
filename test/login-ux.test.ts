@@ -1,20 +1,20 @@
 import { describe, expect, test } from "bun:test";
+import { LoginTimeoutError, pollForToken } from "../src/auth-flow";
 import {
+  DEVICE_REWARD_LINE,
   deviceBrowserUrl,
   formatCodeExpiryLine,
   formatConnectPrompt,
   formatDeviceCodePrompt,
+  formatHeadlessPrompt,
   formatRemaining,
   formatWaitingLine,
   LOGIN_CODE_EXPIRED_LINE,
-  DEVICE_REWARD_LINE,
+  LOGIN_TIMEOUT_LINE,
   LOGIN_WAITING_LINE,
   runDeviceLogin,
   signedInLine,
-  formatHeadlessPrompt,
-  LOGIN_TIMEOUT_LINE,
 } from "../src/login-ux";
-import { LoginTimeoutError, pollForToken } from "../src/auth-flow";
 
 describe("formatDeviceCodePrompt", () => {
   test("shows the 15k/day reward and the code prominently", () => {
@@ -251,7 +251,13 @@ describe("runDeviceLogin browser-open failure is reported plainly", () => {
       async fetch(req) {
         const url = new URL(req.url);
         if (url.pathname === "/auth/github/device")
-          return Response.json({ session_id: "s", user_code: "WXYZ-0000", verification_uri: "https://github.com/login/device", interval: 0, expires_in: 900 });
+          return Response.json({
+            session_id: "s",
+            user_code: "WXYZ-0000",
+            verification_uri: "https://github.com/login/device",
+            interval: 0,
+            expires_in: 900,
+          });
         if (url.pathname === "/auth/token") return Response.json({ token: "t" });
         return Response.json({ ok: true });
       },
@@ -489,9 +495,18 @@ describe("sign-in copy names freepi.ai, not GitHub only", () => {
       expect(out).toContain("freepi.ai");
       expect(out).not.toMatch(/(Sign in|Freepi) with GitHub/);
     }
-    expect(connect(conn, false, false)).toContain("GitHub recommended: accounts with GitHub history get the larger daily allowance. Google or email work too.");
-    const device = { session_id: "s", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 5 };
-    expect(formatDeviceCodePrompt(device, undefined, { boxed: true, color: false })).toContain("Sign in to Freepi with GitHub");
+    expect(connect(conn, false, false)).toContain(
+      "GitHub recommended: accounts with GitHub history get the larger daily allowance. Google or email work too.",
+    );
+    const device = {
+      session_id: "s",
+      user_code: "ABCD-1234",
+      verification_uri: "https://github.com/login/device",
+      interval: 5,
+    };
+    expect(formatDeviceCodePrompt(device, undefined, { boxed: true, color: false })).toContain(
+      "Sign in to Freepi with GitHub",
+    );
   });
 });
 
@@ -502,18 +517,21 @@ describe("login copy (work item D)", () => {
   });
   test("headless prompt gives the link, code, expiry and the device hint", () => {
     const text = formatHeadlessPrompt({ connect_url: "https://freepi.ai/connect/x", confirm_code: "AB12" });
-    expect(text).toContain("No browser here. Open this link on any device, check the code matches, and click Connect: https://freepi.ai/connect/x");
+    expect(text).toContain(
+      "No browser here. Open this link on any device, check the code matches, and click Connect: https://freepi.ai/connect/x",
+    );
     expect(text).toContain("Code: AB12");
     expect(text).toContain("This link works for 30 minutes.");
     expect(text).toContain("Or run with --device-login (GitHub only).");
   });
   test("every connect arm prints the 30 minute line and the new title", () => {
     const c = { connect_url: "https://freepi.ai/connect/x", confirm_code: "AB12" };
-    for (const boxed of [false, true]) for (const copy of ["control", "steps"] as const) {
-      const t = formatConnectPrompt(c, false, boxed, copy);
-      expect(t).toContain("This link works for 30 minutes.");
-      if (boxed) expect(t).toContain("Sign in to Freepi");
-    }
+    for (const boxed of [false, true])
+      for (const copy of ["control", "steps"] as const) {
+        const t = formatConnectPrompt(c, false, boxed, copy);
+        expect(t).toContain("This link works for 30 minutes.");
+        if (boxed) expect(t).toContain("Sign in to Freepi");
+      }
   });
   test("timeout line says 30 minutes", () => {
     expect(LOGIN_TIMEOUT_LINE).toBe("Sign-in timed out. Run npx free-pi-cli to try again.");

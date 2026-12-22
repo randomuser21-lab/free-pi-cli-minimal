@@ -51,7 +51,9 @@ describe("runFreePiMcp against a temp agent dir", () => {
     const h = harness();
     expect(await h.run(["add", "stub", "--", process.execPath, STUB])).toBe(0);
     const file = join(h.agentDir, "mcp.json");
-    const config = JSON.parse(readFileSync(file, "utf8")) as { mcpServers: Record<string, { command: string; args: string[] }> };
+    const config = JSON.parse(readFileSync(file, "utf8")) as {
+      mcpServers: Record<string, { command: string; args: string[] }>;
+    };
     expect(config.mcpServers.stub).toEqual({ command: process.execPath, args: [STUB] });
     expect(h.out.join("\n")).toContain("free-pi-cli mcp list");
     expect(h.out.join("\n")).not.toMatch(/\bpi mcp\b/);
@@ -98,8 +100,13 @@ describe("runFreePiMcp against a temp agent dir", () => {
     const h = harness();
     const err: string[] = [];
     const code = await runFreePiMcp(["list"], {
-      cwd: h.agentDir, agentDir: h.agentDir, log: () => {}, error: (l) => err.push(l),
-      loadRunner: async () => { throw new Error("boom\n    at foo (x.js:1:1)"); },
+      cwd: h.agentDir,
+      agentDir: h.agentDir,
+      log: () => {},
+      error: (l) => err.push(l),
+      loadRunner: async () => {
+        throw new Error("boom\n    at foo (x.js:1:1)");
+      },
     });
     expect(code).toBe(1);
     expect(err.join("")).toBe("free-pi-cli mcp failed: boom");

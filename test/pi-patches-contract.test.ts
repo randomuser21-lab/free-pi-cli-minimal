@@ -10,6 +10,7 @@ import { join } from "node:path";
 import {
   AgentSession,
   AssistantMessageComponent,
+  type CreateAgentSessionRuntimeFactory,
   createAgentSessionFromServices,
   createAgentSessionRuntime,
   createAgentSessionServices,
@@ -18,17 +19,16 @@ import {
   SessionManager,
   ToolExecutionComponent,
   UserMessageComponent,
-  type CreateAgentSessionRuntimeFactory,
 } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import * as authFlow from "../src/auth-flow";
+import * as commands from "../src/commands";
+import { loadCredentials } from "../src/credentials";
+import * as loginUx from "../src/login-ux";
 import { CACHED_LIST_PICKER_NOTICE, installModelPicker, setPickerEntries } from "../src/model-picker";
 import { buildRuntimeOptions, installPiPatches, type LaunchOptions } from "../src/pi-launch";
 import { PROVIDER_NAME } from "../src/provider";
 import { createSessionAuth } from "../src/session-auth";
-import * as authFlow from "../src/auth-flow";
-import * as commands from "../src/commands";
-import * as loginUx from "../src/login-ux";
-import { loadCredentials } from "../src/credentials";
 
 const tmpDirs: string[] = [];
 function tempDir(prefix: string): string {
@@ -131,9 +131,7 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
       .mockRejectedValueOnce(new authFlow.LoginDeniedError())
       .mockRejectedValueOnce(new Error("temporary login failure"))
       .mockResolvedValueOnce("fake-signed-in-jwt");
-    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({ handle: "fake-user" }),
-    );
+    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ handle: "fake-user" }));
 
     try {
       const guest = buildRuntimeOptions(opts, "login-registration-session", onLogin);
@@ -201,8 +199,12 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
       else process.env.PI_CODING_AGENT_DIR = origAgentDir;
       if (origRowsDesc) Object.defineProperty(process.stdout, "rows", origRowsDesc);
       else delete (process.stdout as { rows?: number }).rows;
-      try { (m.footer as { dispose?: () => void } | undefined)?.dispose?.(); } catch {}
-      try { (m.footerDataProvider as { dispose?: () => void } | undefined)?.dispose?.(); } catch {}
+      try {
+        (m.footer as { dispose?: () => void } | undefined)?.dispose?.();
+      } catch {}
+      try {
+        (m.footerDataProvider as { dispose?: () => void } | undefined)?.dispose?.();
+      } catch {}
       const ui = m.ui as { hideOverlay?: () => void } | undefined;
       if (ui && typeof ui.hideOverlay !== "function") ui.hideOverlay = () => {};
       await runtime.dispose().catch(() => {});
@@ -239,11 +241,23 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
     expect(typeof (UserMessageComponent.prototype as unknown as { render?: unknown }).render).toBe("function");
     expect(typeof (ToolExecutionComponent.prototype as unknown as { render?: unknown }).render).toBe("function");
     expect(typeof (AssistantMessageComponent.prototype as unknown as { render?: unknown }).render).toBe("function");
-    expect(typeof (AssistantMessageComponent.prototype as unknown as { setHideThinkingBlock?: unknown }).setHideThinkingBlock).toBe("function");
-    expect(typeof (ModelSelectorComponent.prototype as unknown as { filterModels?: unknown }).filterModels).toBe("function");
-    expect(typeof (ModelSelectorComponent.prototype as unknown as { updateList?: unknown }).updateList).toBe("function");
-    expect(typeof (AgentSession.prototype as unknown as { _runDefaultCompaction?: unknown })._runDefaultCompaction).toBe("function");
-    expect(typeof (AgentSession.prototype as unknown as { _getSummarizationRequestAuth?: unknown })._getSummarizationRequestAuth).toBe("function");
+    expect(
+      typeof (AssistantMessageComponent.prototype as unknown as { setHideThinkingBlock?: unknown })
+        .setHideThinkingBlock,
+    ).toBe("function");
+    expect(typeof (ModelSelectorComponent.prototype as unknown as { filterModels?: unknown }).filterModels).toBe(
+      "function",
+    );
+    expect(typeof (ModelSelectorComponent.prototype as unknown as { updateList?: unknown }).updateList).toBe(
+      "function",
+    );
+    expect(
+      typeof (AgentSession.prototype as unknown as { _runDefaultCompaction?: unknown })._runDefaultCompaction,
+    ).toBe("function");
+    expect(
+      typeof (AgentSession.prototype as unknown as { _getSummarizationRequestAuth?: unknown })
+        ._getSummarizationRequestAuth,
+    ).toBe("function");
   });
 
   test("real InteractiveMode instance exposes all patched containers, footer, editor, safeUrlOpen, and renders within width", async () => {
@@ -377,13 +391,26 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
     let selector: ModelSelectorComponent | undefined;
     try {
       setPickerEntries([
-        { provider: PROVIDER_NAME, id: "deepseek-v4-flash", display_name: "DeepSeek V4 Flash", access: "free_unlimited" },
-        { provider: PROVIDER_NAME, id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5", access: "premium_only", usage_x: "2.0" },
+        {
+          provider: PROVIDER_NAME,
+          id: "deepseek-v4-flash",
+          display_name: "DeepSeek V4 Flash",
+          access: "free_unlimited",
+        },
+        {
+          provider: PROVIDER_NAME,
+          id: "claude-haiku-5-5",
+          display_name: "Claude Haiku 5.5",
+          access: "premium_only",
+          usage_x: "2.0",
+        },
       ]);
       installModelPicker();
       const fakeTui = { requestRender() {} } as unknown as ConstructorParameters<typeof ModelSelectorComponent>[0];
       const session = runtime.session;
-      const modelRuntime = (runtime.services as { modelRuntime: ConstructorParameters<typeof ModelSelectorComponent>[2] }).modelRuntime;
+      const modelRuntime = (
+        runtime.services as { modelRuntime: ConstructorParameters<typeof ModelSelectorComponent>[2] }
+      ).modelRuntime;
       selector = new ModelSelectorComponent(
         fakeTui,
         session.model,
@@ -419,15 +446,29 @@ describe("pi-coding-agent / pi-tui monkey-patch contract", () => {
     try {
       setPickerEntries(
         [
-          { provider: PROVIDER_NAME, id: "deepseek-v4-flash", display_name: "DeepSeek V4 Flash", access: "free_unlimited", checkpoint: "1214" },
-          { provider: PROVIDER_NAME, id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5", access: "premium_only", usage_x: "2.0" },
+          {
+            provider: PROVIDER_NAME,
+            id: "deepseek-v4-flash",
+            display_name: "DeepSeek V4 Flash",
+            access: "free_unlimited",
+            checkpoint: "1214",
+          },
+          {
+            provider: PROVIDER_NAME,
+            id: "claude-haiku-5-5",
+            display_name: "Claude Haiku 5.5",
+            access: "premium_only",
+            usage_x: "2.0",
+          },
         ],
         { usingCachedList: () => true },
       );
       installModelPicker();
       const fakeTui = { requestRender() {} } as unknown as ConstructorParameters<typeof ModelSelectorComponent>[0];
       const session = runtime.session;
-      const modelRuntime = (runtime.services as { modelRuntime: ConstructorParameters<typeof ModelSelectorComponent>[2] }).modelRuntime;
+      const modelRuntime = (
+        runtime.services as { modelRuntime: ConstructorParameters<typeof ModelSelectorComponent>[2] }
+      ).modelRuntime;
       selector = new ModelSelectorComponent(
         fakeTui,
         session.model,

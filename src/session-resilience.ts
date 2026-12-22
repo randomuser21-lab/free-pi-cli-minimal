@@ -9,9 +9,10 @@
 //    DataCloneError on large sessions after a 503. Skip cloning when no
 //    context handlers are registered, and catch clone/memory errors
 //    gracefully when handlers are present so the session stays resumable.
-import { ExtensionRunner, SessionManager } from "@earendil-works/pi-coding-agent";
+
 import { closeSync, existsSync, mkdirSync, openSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { ExtensionRunner, SessionManager } from "@earendil-works/pi-coding-agent";
 
 const SESSION_MANAGER_PATCHED = Symbol.for("free-pi.session-manager-resilience");
 const EXTENSION_RUNNER_PATCHED = Symbol.for("free-pi.extension-runner-resilience");
@@ -53,7 +54,10 @@ export function createResilienceNotifier(): SessionResilienceState {
 const defaultNotifier = createResilienceNotifier();
 
 function errorCode(err: unknown): string | undefined {
-  return typeof err === "object" && err !== null && "code" in err && typeof (err as { code?: unknown }).code === "string"
+  return typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    typeof (err as { code?: unknown }).code === "string"
     ? (err as { code: string }).code
     : undefined;
 }
@@ -67,12 +71,18 @@ function errorLabel(err: unknown): string {
 
 export function isCloneOrMemoryError(err: unknown): boolean {
   if (typeof err !== "object" || err === null) return false;
-  const name = "name" in err && typeof (err as { name?: unknown }).name === "string" ? (err as { name: string }).name : "";
+  const name =
+    "name" in err && typeof (err as { name?: unknown }).name === "string" ? (err as { name: string }).name : "";
   const code = errorCode(err) ?? "";
-  const message = "message" in err && typeof (err as { message?: unknown }).message === "string" ? (err as { message: string }).message : "";
+  const message =
+    "message" in err && typeof (err as { message?: unknown }).message === "string"
+      ? (err as { message: string }).message
+      : "";
   if (name === "DataCloneError" || code === "ERR_OUT_OF_MEMORY") return true;
   if (err instanceof RangeError && /stack|allocation|memory|size|length|clone/i.test(message)) return true;
-  return /cannot be cloned|data clone|out of memory|allocation failed|invalid array length|invalid string length/i.test(message);
+  return /cannot be cloned|data clone|out of memory|allocation failed|invalid array length|invalid string length/i.test(
+    message,
+  );
 }
 
 export interface SessionManagerLike {
@@ -162,7 +172,16 @@ export function patchSessionManagerPrototype(
       origPersist.call(this, entry);
     } catch (err) {
       const code = errorCode(err);
-      const canOverwriteEmpty = code === "EEXIST" && !this.flushed && (() => { try { return statSync(file).size === 0; } catch { return false; } })();
+      const canOverwriteEmpty =
+        code === "EEXIST" &&
+        !this.flushed &&
+        (() => {
+          try {
+            return statSync(file).size === 0;
+          } catch {
+            return false;
+          }
+        })();
       if (code === "ENOENT" || canOverwriteEmpty) {
         try {
           writeEntriesAtomicallyTo(file, entries);
@@ -197,7 +216,11 @@ export function patchExtensionRunnerPrototype(
   p.emitContext = async function (this: ExtensionRunnerLike, messages: unknown[]): Promise<unknown[]> {
     // pi's emitContext() unconditionally runs structuredClone(messages) even when no extension subscribes to
     // "context" or "context_with_system". Skipping the clone on large transcripts prevents OOM DataCloneErrors.
-    if (typeof this.hasHandlers === "function" && !this.hasHandlers("context") && !this.hasHandlers("context_with_system")) {
+    if (
+      typeof this.hasHandlers === "function" &&
+      !this.hasHandlers("context") &&
+      !this.hasHandlers("context_with_system")
+    ) {
       return messages;
     }
     try {

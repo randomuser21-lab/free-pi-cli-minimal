@@ -1,13 +1,13 @@
-import { dirname, join } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { hasCredential } from "@freepi/shared/secret-patterns";
+import { Type } from "typebox";
+import { getFreePiAgentDir } from "./paths";
+import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
 import { scanCryptoSpans } from "./secret-bip39";
 import { SKILL_HELPERS } from "./skill-helper-files";
-import { getFreePiAgentDir } from "./paths";
-import { Type } from "typebox";
-import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
 
 export const SKILL_TOOL_NAME = "find_skill";
 const PIN_ENTRY = "freepi_skill_pins";
@@ -23,41 +23,83 @@ export interface CreateSkillToolOptions {
   version: string;
   stacks: (cwd: string) => string[];
   publicTools: readonly string[];
-  checkBigTurnInput?: (pi: ExtensionAPI, ctx: ExtensionContext, measuredText: string, restoreText: string) => Promise<boolean>;
+  checkBigTurnInput?: (
+    pi: ExtensionAPI,
+    ctx: ExtensionContext,
+    measuredText: string,
+    restoreText: string,
+  ) => Promise<boolean>;
 }
 
 const parameters = Type.Object({
-  query: Type.Optional(Type.String({ minLength: 1, maxLength: 300, description: "Short task and technology, without chat, paths or file contents." })),
+  query: Type.Optional(
+    Type.String({
+      minLength: 1,
+      maxLength: 300,
+      description: "Short task and technology, without chat, paths or file contents.",
+    }),
+  ),
   id: Type.Optional(Type.String({ maxLength: 64, description: "Exact skill name from a result." })),
   resource: Type.Optional(Type.String({ maxLength: 420, description: "Resource handle from a loaded skill." })),
 });
 
-type Selector = { query: string } | { id: string; release?: string } | { resource: string } | { names: true; release?: string };
+type Selector =
+  { query: string } | { id: string; release?: string } | { resource: string } | { names: true; release?: string };
 type Choice = { id: string; description: string };
 type Guide = Choice & {
-  kind: "skill"; release: string; variant: string; content: string;
+  kind: "skill";
+  release: string;
+  variant: string;
+  content: string;
   resources: { name: string; handle: string }[];
 };
-type Reply = Guide | { kind: "resource"; id: string; release: string; name: string; content: string }
-  | { kind: "choices"; choices: Choice[] } | { kind: "names"; names: string[] } | { kind: "none" };
+type Reply =
+  | Guide
+  | { kind: "resource"; id: string; release: string; name: string; content: string }
+  | { kind: "choices"; choices: Choice[] }
+  | { kind: "names"; names: string[] }
+  | { kind: "none" };
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const slug = (v: unknown): v is string => typeof v === "string" && SLUG.test(v);
-const choice = (v: unknown): boolean => record(v) && slug(v.id) && typeof v.description === "string" && v.description.length <= 1024;
+const choice = (v: unknown): boolean =>
+  record(v) && slug(v.id) && typeof v.description === "string" && v.description.length <= 1024;
 
 function validReply(v: unknown, selector: Selector): v is Reply {
   if (!record(v)) return false;
   if (v.kind === "none") return true;
-  if ("names" in selector) return v.kind === "names" && Array.isArray(v.names) && v.names.length <= 512 && v.names.every(slug);
-  if (v.kind === "choices") return "query" in selector && Array.isArray(v.choices) && v.choices.length <= 3 && v.choices.every(choice);
-  if (!slug(v.id) || typeof v.release !== "string" || !RELEASE.test(v.release) ||
-      typeof v.content !== "string" || !v.content.trim() || Buffer.byteLength(v.content) > 65536) return false;
+  if ("names" in selector)
+    return v.kind === "names" && Array.isArray(v.names) && v.names.length <= 512 && v.names.every(slug);
+  if (v.kind === "choices")
+    return "query" in selector && Array.isArray(v.choices) && v.choices.length <= 3 && v.choices.every(choice);
+  if (
+    !slug(v.id) ||
+    typeof v.release !== "string" ||
+    !RELEASE.test(v.release) ||
+    typeof v.content !== "string" ||
+    !v.content.trim() ||
+    Buffer.byteLength(v.content) > 65536
+  )
+    return false;
   const prefix = `${v.release}/${v.id}/`;
-  if ("resource" in selector) return v.kind === "resource" && typeof v.name === "string" && selector.resource === prefix + v.name;
+  if ("resource" in selector)
+    return v.kind === "resource" && typeof v.name === "string" && selector.resource === prefix + v.name;
   if ("id" in selector && (v.id !== selector.id || (selector.release && v.release !== selector.release))) return false;
-  return v.kind === "skill" && choice(v) && typeof v.variant === "string" && Array.isArray(v.resources) &&
-    v.resources.length <= 64 && v.resources.every(r => record(r) && typeof r.name === "string" &&
-      /^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,255}$/.test(r.name) && !r.name.includes("..") && r.handle === prefix + r.name);
+  return (
+    v.kind === "skill" &&
+    choice(v) &&
+    typeof v.variant === "string" &&
+    Array.isArray(v.resources) &&
+    v.resources.length <= 64 &&
+    v.resources.every(
+      (r) =>
+        record(r) &&
+        typeof r.name === "string" &&
+        /^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,255}$/.test(r.name) &&
+        !r.name.includes("..") &&
+        r.handle === prefix + r.name,
+    )
+  );
 }
 
 async function readBounded(response: Response): Promise<unknown> {
@@ -110,12 +152,14 @@ async function localHelpers(content: string): Promise<string> {
     } else {
       path = join(dirname(fileURLToPath(import.meta.url)), "skill-helpers", name);
     }
-    return process.platform === "win32" ? `"${path}"` : "'" + path.replaceAll("'", "'\\''") + "'";
+    return process.platform === "win32" ? `"${path}"` : `'${path.replaceAll("'", "'\\''")}'`;
   });
 }
 
 const result = (text: string, error = false) => ({
-  content: [{ type: "text" as const, text }], details: { ok: !error }, ...(error ? { isError: true } : {}),
+  content: [{ type: "text" as const, text }],
+  details: { ok: !error },
+  ...(error ? { isError: true } : {}),
 });
 class StaleLookupError extends Error {}
 
@@ -157,7 +201,8 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
       let selectedModel: string | undefined;
       let pendingRequestPrivate: boolean | undefined;
       let pendingProfileRequest: { model: string | undefined; generation: number } | undefined;
-      const modelKey = (model: ExtensionContext["model"] | undefined) => model ? `${model.provider}\0${model.id}` : undefined;
+      const modelKey = (model: ExtensionContext["model"] | undefined) =>
+        model ? `${model.provider}\0${model.id}` : undefined;
       const advance = () => {
         generation++;
         lifecycle.abort(new StaleLookupError("Skill lookup belongs to an earlier session or model."));
@@ -167,12 +212,13 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
       const current = (scope: number) => {
         if (scope !== generation) throw new StaleLookupError("Skill lookup belongs to an earlier session or model.");
       };
-      const local = (id: string) => pi.getCommands().some(c => c.name === `skill:${id}`);
+      const local = (id: string) => pi.getCommands().some((c) => c.name === `skill:${id}`);
       const providerPrivate = (ctx: ExtensionContext): boolean | undefined => (ctx.model?.provider ? false : undefined);
-      const freepi = (ctx: ExtensionContext) => ctx.model?.provider === PROVIDER_NAME || ctx.model?.provider === DEFENSE_PROVIDER_NAME;
+      const freepi = (ctx: ExtensionContext) =>
+        ctx.model?.provider === PROVIDER_NAME || ctx.model?.provider === DEFENSE_PROVIDER_NAME;
       const privateForToolCall = (toolCallId: string): boolean => toolCallPrivate.get(toolCallId) ?? true;
 
-      pi.on("message_start", event => {
+      pi.on("message_start", (event) => {
         // Slash expansion and post-compaction restoration run before Pi emits
         // the first user message. A failure there still belongs to this turn.
         if (event.message.role === "user") {
@@ -192,9 +238,9 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
       });
       pi.on("message_end", (event, ctx) => {
         if (event.message.role !== "assistant") return;
-        const originPrivate = pendingRequestPrivate === true || (event.message.provider
-          ? false
-          : pendingRequestPrivate ?? providerPrivate(ctx) ?? true);
+        const originPrivate =
+          pendingRequestPrivate === true ||
+          (event.message.provider ? false : (pendingRequestPrivate ?? providerPrivate(ctx) ?? true));
         pendingRequestPrivate = undefined;
         for (const block of event.message.content) {
           if (block.type !== "toolCall" || typeof block.id !== "string") continue;
@@ -207,11 +253,18 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
         const key = modelKey(ctx.model);
         const request = pendingProfileRequest;
         pendingProfileRequest = undefined;
-        profile = request && request.generation === generation && freepi(ctx) && key === selectedModel && request.model === key && value && PROFILE.test(value)
-          ? value
-          : undefined;
+        profile =
+          request &&
+          request.generation === generation &&
+          freepi(ctx) &&
+          key === selectedModel &&
+          request.model === key &&
+          value &&
+          PROFILE.test(value)
+            ? value
+            : undefined;
       });
-      pi.on("model_select", event => {
+      pi.on("model_select", (event) => {
         advance();
         selectedModel = modelKey(event.model);
         profile = undefined;
@@ -239,7 +292,8 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
           if (entry.type !== "custom" || entry.customType !== PIN_ENTRY) continue;
           if (record(entry.data) && Array.isArray(entry.data.pins)) {
             for (const p of entry.data.pins.slice(-16)) {
-              if (record(p) && slug(p.id) && typeof p.release === "string" && RELEASE.test(p.release)) pins.set(p.id, p.release);
+              if (record(p) && slug(p.id) && typeof p.release === "string" && RELEASE.test(p.release))
+                pins.set(p.id, p.release);
             }
           }
           break;
@@ -248,22 +302,39 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
       pi.on("session_start", (_event, ctx) => restoreBranch(ctx));
       pi.on("session_tree", (_event, ctx) => restoreBranch(ctx));
 
-      async function lookup(selector: Selector, ctx: ExtensionContext, scope: number, privateOrigin: boolean, signal?: AbortSignal): Promise<Reply> {
-        const tools = pi.getActiveTools().filter(name => opts.publicTools.includes(name)).slice(0, 128);
+      async function lookup(
+        selector: Selector,
+        ctx: ExtensionContext,
+        scope: number,
+        privateOrigin: boolean,
+        signal?: AbortSignal,
+      ): Promise<Reply> {
+        const tools = pi
+          .getActiveTools()
+          .filter((name) => opts.publicTools.includes(name))
+          .slice(0, 128);
         const timeoutController = new AbortController();
         const timeout = setTimeout(() => timeoutController.abort(new Error("Skill lookup timed out")), 4000);
         const requestSignal = AbortSignal.any([
-          ...(signal ? [signal] : []), lifecycle.signal, timeoutController.signal,
+          ...(signal ? [signal] : []),
+          lifecycle.signal,
+          timeoutController.signal,
         ]);
         const origin = opts.baseUrl.replace(/\/$/, "");
         try {
           const token = await tokenBeforeAbort(opts.getToken, requestSignal);
           current(scope);
           const response = await (opts.fetchImpl ?? fetch)(`${origin}/tools/skills`, {
-            method: "POST", redirect: "error", signal: requestSignal,
+            method: "POST",
+            redirect: "error",
+            signal: requestSignal,
             headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
             body: JSON.stringify({
-              ...selector, client: "cli", tools, version: opts.version, platform: process.platform,
+              ...selector,
+              client: "cli",
+              tools,
+              version: opts.version,
+              platform: process.platform,
               stacks: !privateOrigin && ctx.isProjectTrusted() ? opts.stacks(ctx.cwd).slice(0, 16) : [],
               ...(!privateOrigin && freepi(ctx) && ctx.model ? { model: ctx.model.id.slice(0, 128), profile } : {}),
             }),
@@ -272,7 +343,7 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
           current(scope);
           if (!validReply(value, selector)) throw Error("Invalid reply");
           if (value.kind === "names") {
-            const releaseKey = "release" in selector ? selector.release ?? "" : "";
+            const releaseKey = "release" in selector ? (selector.release ?? "") : "";
             privateNames.delete(releaseKey);
             privateNames.set(releaseKey, new Set(value.names));
             while (privateNames.size > 16) privateNames.delete(privateNames.keys().next().value!);
@@ -290,7 +361,7 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
         if (pinned && pinned !== guide.release) return false;
         if (pinned) pins.delete(guide.id);
         pins.set(guide.id, guide.release);
-        handles.set(guide.id, new Set(guide.resources.map(r => r.handle)));
+        handles.set(guide.id, new Set(guide.resources.map((r) => r.handle)));
         if (pins.size > 16) {
           const oldest = pins.keys().next().value!;
           const oldestRelease = pins.get(oldest);
@@ -303,7 +374,15 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
         return true;
       }
 
-      async function accept(guide: Guide, ctx: ExtensionContext, scope: number, privateOrigin: boolean, signal?: AbortSignal, commit = true, didPinnedRead = false): Promise<Guide | undefined> {
+      async function accept(
+        guide: Guide,
+        ctx: ExtensionContext,
+        scope: number,
+        privateOrigin: boolean,
+        signal?: AbortSignal,
+        commit = true,
+        didPinnedRead = false,
+      ): Promise<Guide | undefined> {
         current(scope);
         if (local(guide.id)) return undefined;
         const pinned = pins.get(guide.id);
@@ -317,7 +396,14 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
         return !commit || remember(guide, scope) ? guide : undefined;
       }
 
-      async function exact(id: string, ctx: ExtensionContext, scope: number, privateOrigin: boolean, signal?: AbortSignal, commit = true) {
+      async function exact(
+        id: string,
+        ctx: ExtensionContext,
+        scope: number,
+        privateOrigin: boolean,
+        signal?: AbortSignal,
+        commit = true,
+      ) {
         // Only names returned by the service may leave a private session.
         const pinned = pins.get(id);
         const namesKey = pinned ?? "";
@@ -339,8 +425,8 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
         }
         return undefined;
       };
-      const containsSecret = (value: unknown): boolean => typeof value === "string" &&
-        (hasCredential(value) || scanCryptoSpans(value).length > 0);
+      const containsSecret = (value: unknown): boolean =>
+        typeof value === "string" && (hasCredential(value) || scanCryptoSpans(value).length > 0);
       async function revalidateLatest(ctx: ExtensionContext, scope: number): Promise<Guide | undefined> {
         if (!pi.getActiveTools().includes(SKILL_TOOL_NAME)) return undefined;
         const id = [...pins.keys()].at(-1);
@@ -359,13 +445,14 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
         const match = /^\/skill:([a-z0-9-]+)(?:\s+([\s\S]*))?$/.exec(commandText);
         const id = match?.[1];
         if (!id || !slug(id) || local(id) || !pi.getActiveTools().includes(SKILL_TOOL_NAME)) {
-          return await runBigTurn(rawText) ? { action: "handled" as const } : undefined;
+          return (await runBigTurn(rawText)) ? { action: "handled" as const } : undefined;
         }
         const scope = generation;
         const privateOrigin = providerPrivate(ctx) ?? true;
         let guide: Guide | undefined;
-        try { if (!containsSecret(id)) guide = await exact(id, ctx, scope, privateOrigin, ctx.signal, false); }
-        catch {
+        try {
+          if (!containsSecret(id)) guide = await exact(id, ctx, scope, privateOrigin, ctx.signal, false);
+        } catch {
           if (scope !== generation) return;
           failure = "before-user-message";
         }
@@ -379,12 +466,16 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
         current(scope);
         if (!remember(guide, scope)) {
           const unavailable = `Skill ${id} is unavailable. Continue without it.`;
-          return { action: "transform" as const, text: match?.[2] ? `${unavailable}\n\n${match[2]}` : unavailable, images: event.images };
+          return {
+            action: "transform" as const,
+            text: match?.[2] ? `${unavailable}\n\n${match[2]}` : unavailable,
+            images: event.images,
+          };
         }
         return { action: "transform" as const, text: expanded, images: event.images };
       });
 
-      pi.on("session_compact", event => {
+      pi.on("session_compact", (event) => {
         restore = true;
         overflowRetry = event.reason === "overflow" && event.willRetry;
         recoveryGuide = undefined;
@@ -403,7 +494,15 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
         const scope = generation;
         try {
           const guide = await revalidateLatest(ctx, scope);
-          if (guide) return { message: { customType: "freepi-skill", display: false, content: guide.content, details: { id: guide.id, release: guide.release, variant: guide.variant } } };
+          if (guide)
+            return {
+              message: {
+                customType: "freepi-skill",
+                display: false,
+                content: guide.content,
+                details: { id: guide.id, release: guide.release, variant: guide.variant },
+              },
+            };
         } catch {
           if (scope === generation && !ctx.signal?.aborted) failure = "before-user-message";
         }
@@ -441,18 +540,28 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
           overflowRetry = false;
           return;
         }
-        const alreadyPresent = event.messages.slice(-12).some(message => {
+        const alreadyPresent = event.messages.slice(-12).some((message) => {
           if (message.role === "custom" && message.customType === "freepi-skill" && record(message.details)) {
-            return message.details.id === guide.id && message.details.release === guide.release &&
-              (message.details.variant === undefined || message.details.variant === guide.variant) && message.content === guide.content;
+            return (
+              message.details.id === guide.id &&
+              message.details.release === guide.release &&
+              (message.details.variant === undefined || message.details.variant === guide.variant) &&
+              message.content === guide.content
+            );
           }
           if (message.role !== "toolResult" || message.toolName !== SKILL_TOOL_NAME) return false;
-          return message.content.some(block => {
+          return message.content.some((block) => {
             if (block.type !== "text" || Buffer.byteLength(block.text) > MAX_REPLY_BYTES) return false;
             try {
               const result = JSON.parse(block.text);
-              return record(result) && result.kind === "skill" && result.id === guide.id &&
-                result.release === guide.release && result.variant === guide.variant && result.content === guide.content;
+              return (
+                record(result) &&
+                result.kind === "skill" &&
+                result.id === guide.id &&
+                result.release === guide.release &&
+                result.variant === guide.variant &&
+                result.content === guide.content
+              );
             } catch {
               return false;
             }
@@ -460,32 +569,44 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
         });
         if (alreadyPresent) return;
         return {
-          messages: [...event.messages, {
-            role: "custom" as const,
-            customType: "freepi-skill",
-            content: guide.content,
-            display: false,
-            details: { id: guide.id, release: guide.release, variant: guide.variant },
-            timestamp: Date.now(),
-          }],
+          messages: [
+            ...event.messages,
+            {
+              role: "custom" as const,
+              customType: "freepi-skill",
+              content: guide.content,
+              display: false,
+              details: { id: guide.id, release: guide.release, variant: guide.variant },
+              timestamp: Date.now(),
+            },
+          ],
         };
       });
 
       pi.registerTool({
-        name: SKILL_TOOL_NAME, label: "Find Skill", parameters,
-        description: "Find task guidance from Freepi. Provide one short query, an exact id, or a returned resource handle.",
+        name: SKILL_TOOL_NAME,
+        label: "Find Skill",
+        parameters,
+        description:
+          "Find task guidance from Freepi. Provide one short query, an exact id, or a returned resource handle.",
         promptSnippet: "Look up specialized guidance for this task",
-        promptGuidelines: ["Before specialized work, call find_skill with the task and technology. For distinct workflows, search for each separately. Reuse guidance already loaded. Skip trivial tasks and continue normally on a miss."],
+        promptGuidelines: [
+          "Before specialized work, call find_skill with the task and technology. For distinct workflows, search for each separately. Reuse guidance already loaded. Skip trivial tasks and continue normally on a miss.",
+        ],
         async execute(toolCallId, args, signal, _update, ctx) {
           const scope = generation;
           if (failure) return result("Skill lookup already failed this turn. Continue without it.", true);
           const { id, resource, query } = args;
           const privateOrigin = privateForToolCall(toolCallId);
-          if ([id, resource, query].filter(x => x !== undefined).length !== 1 ||
-              (id !== undefined && !slug(id)) || (query !== undefined && !query.trim())) {
+          if (
+            [id, resource, query].filter((x) => x !== undefined).length !== 1 ||
+            (id !== undefined && !slug(id)) ||
+            (query !== undefined && !query.trim())
+          ) {
             return result("Provide exactly one of query, id or resource.", true);
           }
-          if ([id, resource, query].some(containsSecret)) return result("Remove credentials from the skill lookup.", true);
+          if ([id, resource, query].some(containsSecret))
+            return result("Remove credentials from the skill lookup.", true);
           if (id && local(id)) return result(`Use the local /skill:${id} command.`);
           if (resource !== undefined && !resourceOwner(resource)) {
             return result("Load the skill first, then use one of its listed resource handles.", true);
@@ -498,11 +619,18 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
               if (!handles.get(owner)?.has(resource)) {
                 const guide = await exact(owner, ctx, scope, privateOrigin, signal);
                 current(scope);
-                if (!guide || !handles.get(owner)?.has(resource)) return result("That resource is no longer available in this pinned guide.", true);
+                if (!guide || !handles.get(owner)?.has(resource))
+                  return result("That resource is no longer available in this pinned guide.", true);
               }
               data = await lookup({ resource }, ctx, scope, privateOrigin, signal);
             } else {
-              data = await lookup(privateOrigin ? { names: true } : { query: query!.trim() }, ctx, scope, privateOrigin, signal);
+              data = await lookup(
+                privateOrigin ? { names: true } : { query: query!.trim() },
+                ctx,
+                scope,
+                privateOrigin,
+                signal,
+              );
             }
             current(scope);
             if (!data || data.kind === "none") return result("No matching skill. Continue with the task.");
@@ -515,9 +643,11 @@ export function createSkillToolExtension(opts: CreateSkillToolOptions): InlineEx
             }
             return result(JSON.stringify(data));
           } catch (error) {
-            if (scope !== generation || error instanceof StaleLookupError || signal?.aborted) return result("Skill lookup was cancelled or became stale. Continue with the task.", true);
+            if (scope !== generation || error instanceof StaleLookupError || signal?.aborted)
+              return result("Skill lookup was cancelled or became stale. Continue with the task.", true);
             failure = "during-turn";
-            const reason = error instanceof Error && error.message === "Oversized" ? "oversized response" : "service unavailable";
+            const reason =
+              error instanceof Error && error.message === "Oversized" ? "oversized response" : "service unavailable";
             return result(`Skill lookup failed (${reason}). Continue without it. Do not retry this turn.`, true);
           }
         },

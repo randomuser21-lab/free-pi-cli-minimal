@@ -1,54 +1,67 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { redactSecrets } from "@freepi/shared/secret-patterns";
+import { allowanceLine, updateAllowanceCache } from "./allowance-counter";
+import { getAttributionPath, loadAttribution, mergeAttribution, saveAttribution } from "./attribution";
 import {
   fetchMe,
-  type MeSnapshot,
   GuestUnavailableError,
   LoginDeniedError,
   LoginTimeoutError,
+  type MeSnapshot,
   startGuestSession,
   submitUserConsent,
   UnauthorizedError,
   UpgradeRequiredError,
 } from "./auth-flow";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { getAttributionPath, loadAttribution, mergeAttribution, saveAttribution } from "./attribution";
 import { parseAttributionFlags, parseModelFlag } from "./cli-args";
+import { CONSENT_VERSION, hasCurrentConsentReceipt, REPROMPT_CONSENT_TEXT, saveConsentReceipt } from "./consent";
+import {
+  CredentialsChangedError,
+  loadCredentials,
+  normalizeOrigin,
+  type StoredCredentials,
+  saveJwt,
+} from "./credentials";
 import { applyStartModel } from "./default-model";
-import { splitCatalogModels } from "./provider";
-import { parseResumeFlags } from "./run-flags";
-import { readOneKeypress } from "./keypress";
-import { CredentialsChangedError, loadCredentials, normalizeOrigin, saveJwt, type StoredCredentials } from "./credentials";
 import { DEFAULT_BASE_URL } from "./env";
 import { reportExperiment } from "./experiment-telemetry";
-import { redactSecrets } from "@freepi/shared/secret-patterns";
-import { CONSENT_VERSION, hasCurrentConsentReceipt, REPROMPT_CONSENT_TEXT, saveConsentReceipt } from "./consent";
-import { emphasize, runLoginAuto, signedInLine, GUEST_REFUSAL_LINE, LOGIN_DENIED_LINE, LOGIN_REWARD_LINE, LOGIN_TIMEOUT_LINE } from "./login-ux";
+import type { GravityContextGetter } from "./gravity-pixel";
 import { formatGuestBonusBox, isHandoffTreatment, LOGIN_VALUE_LINE } from "./guest-handoff";
-import { clearPendingLogin, FINISH_SIGNIN_LINE, loadPendingLogin } from "./pending-login";
+import { readOneKeypress } from "./keypress";
+import {
+  emphasize,
+  GUEST_REFUSAL_LINE,
+  LOGIN_DENIED_LINE,
+  LOGIN_REWARD_LINE,
+  LOGIN_TIMEOUT_LINE,
+  runLoginAuto,
+  signedInLine,
+} from "./login-ux";
+import { STALE_LIST_NOTE, withModelListFallback } from "./model-list-cache";
 import { FIRST_TASK_EXPERIMENT, introSkipped, showFirstTaskHint, showIntro } from "./onboarding";
+import { clearPendingLogin, FINISH_SIGNIN_LINE, loadPendingLogin } from "./pending-login";
+import type { LaunchOptions } from "./pi-launch";
+import { splitCatalogModels } from "./provider";
+import {
+  fetchRefillStats,
+  formatCreditsBackNudge,
+  formatExitRefillCard,
+  type RefillCardSession,
+  refillStatsFromMe,
+  reportRefillCardShown,
+  sessionFromStats,
+} from "./refill-card";
+import { parseResumeFlags } from "./run-flags";
 import {
   formatStarterMenu,
   getStarterMarkerPath,
   parseStarterKey,
+  STARTER_EXPERIMENT,
   starterChoices,
   starterShownBefore,
-  STARTER_EXPERIMENT,
 } from "./starter";
-import type { LaunchOptions } from "./pi-launch";
-import type { GravityContextGetter } from "./gravity-pixel";
-import { STALE_LIST_NOTE, withModelListFallback } from "./model-list-cache";
 import type { ClientVersionCheck } from "./update-check";
 import { CLI_VERSION } from "./version";
-import {
-  fetchRefillStats,
-  refillStatsFromMe,
-  formatCreditsBackNudge,
-  formatExitRefillCard,
-  reportRefillCardShown,
-  sessionFromStats,
-  type RefillCardSession,
-} from "./refill-card";
-import { allowanceLine, updateAllowanceCache } from "./allowance-counter";
-
 
 interface RecentSession {
   id: string;
@@ -172,7 +185,11 @@ async function loginFlow(
     { forceDevice: argv.includes("--device-login"), env: deps.env, platform: deps.platform },
   );
   // A re-sign-in after an expiry replaces the file only if it still holds the expired token; everything else keeps onlyIfMissing.
-  await saveJwt(deps.credentialsPath, token, replace ? { issuer: deps.baseUrl, replaceToken: replace.token } : { issuer: deps.baseUrl, onlyIfMissing });
+  await saveJwt(
+    deps.credentialsPath,
+    token,
+    replace ? { issuer: deps.baseUrl, replaceToken: replace.token } : { issuer: deps.baseUrl, onlyIfMissing },
+  );
   // The "one step to finish signing in" marker retires on any successful sign-in — best-effort, and
   // only after the credential is on disk, so a removal failure can never discard the new token.
   await clearPendingLogin(deps.credentialsPath).catch(() => {});
@@ -222,7 +239,7 @@ async function handleStartupUpgradeRequired(
   deps: RunDeps,
   jwt: string | null,
   versionCheck: ClientVersionCheck,
-  canPrompt: boolean,
+  _canPrompt: boolean,
 ): Promise<number> {
   const refreshed = await deps.checkClientVersion(deps.baseUrl, CLI_VERSION, jwt).catch(() => versionCheck);
   const blocked: ClientVersionCheck = {
@@ -245,10 +262,7 @@ async function defaultFindLatestSession(cwd: string, agentDir: string): Promise<
  * Acts on a non-"ok" version check: a required minimum stops the run with a
  * short manual update message; an optional notice is ignored.
  */
-async function handleVersionAction(
-  deps: RunDeps,
-  versionCheck: ClientVersionCheck,
-): Promise<{ code?: number }> {
+async function handleVersionAction(deps: RunDeps, versionCheck: ClientVersionCheck): Promise<{ code?: number }> {
   if (versionCheck.action !== "block") return {};
   const required = versionCheck.min ?? versionCheck.latest ?? "a newer version";
   deps.log(
@@ -268,7 +282,9 @@ function guestTrialNote(variant: "control" | "treatment" | undefined): string {
 /** The `iss` claim of a JWT (not verified: it only decides which origin a legacy credential belongs to), as an origin. */
 function tokenIssuer(token: string): string | undefined {
   try {
-    const payload = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as { iss?: unknown };
+    const payload = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as {
+      iss?: unknown;
+    };
     return typeof payload.iss === "string" ? normalizeOrigin(payload.iss) : undefined;
   } catch {
     return undefined;
@@ -314,7 +330,7 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
   // real sign-in).
   if (stored && stored.issuer === undefined) {
     const legacy = stored;
-    const issuer = tokenIssuer(legacy.token) ?? (normalizeOrigin(DEFAULT_BASE_URL) ?? DEFAULT_BASE_URL);
+    const issuer = tokenIssuer(legacy.token) ?? normalizeOrigin(DEFAULT_BASE_URL) ?? DEFAULT_BASE_URL;
     stored = { token: legacy.token, issuer };
     if (issuer === startupOrigin) {
       await stampIssuer(deps.credentialsPath, legacy.token, issuer).catch(() => {
@@ -324,7 +340,9 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
   }
   let credentialIssuer = stored?.issuer;
   if (credentialIssuer && credentialIssuer !== startupOrigin) {
-    deps.log(`The stored sign-in belongs to a different Freepi server (${credentialIssuer}). Restore that server URL or run free-pi-cli logout to clear the stored sign-in.`);
+    deps.log(
+      `The stored sign-in belongs to a different Freepi server (${credentialIssuer}). Restore that server URL or run free-pi-cli logout to clear the stored sign-in.`,
+    );
     return 1;
   }
 
@@ -364,7 +382,10 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
   // once per user, so a run that exits on the update block must not have fetched it.
   const prefetchJwt = jwt;
   const prefetchMe = prefetchJwt
-    ? fetchMe(deps.baseUrl, prefetchJwt).then((m) => ({ m, at: Date.now() }), (error: unknown) => ({ error }))
+    ? fetchMe(deps.baseUrl, prefetchJwt).then(
+        (m) => ({ m, at: Date.now() }),
+        (error: unknown) => ({ error }),
+      )
     : undefined;
 
   const interactive = deps.stdinIsTTY ?? process.stdin.isTTY === true;
@@ -534,14 +555,20 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     const attribution = resolved.attribution ?? {};
     try {
       const guest = await startGuestSession(deps.baseUrl, CONSENT_VERSION, attribution);
-      await saveJwt(deps.credentialsPath, guest.token, expiredStored ? { issuer: deps.baseUrl, replaceToken: expiredStored.token } : { issuer: deps.baseUrl, onlyIfMissing: true });
+      await saveJwt(
+        deps.credentialsPath,
+        guest.token,
+        expiredStored
+          ? { issuer: deps.baseUrl, replaceToken: expiredStored.token }
+          : { issuer: deps.baseUrl, onlyIfMissing: true },
+      );
       jwt = guest.token;
       credentialIssuer = startupOrigin;
       startedGuestThisRun = true;
       showIntro(deps.log);
       note(guestTrialNote(guest.guestHandoffVariant));
       if (guest.claimCode && guest.githubBonusCredits) {
-        note(emphasize(formatGuestBonusBox(guest.claimCode, guest.githubBonusCredits).join("\n")) + "\n");
+        note(`${emphasize(formatGuestBonusBox(guest.claimCode, guest.githubBonusCredits).join("\n"))}\n`);
       }
       guestHandoffVariant = guest.guestHandoffVariant;
       showFirstTask = guest.firstTaskVariant === "treatment" && !resumeFlags.hasPrompt;
@@ -596,7 +623,8 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
   // First run: the early check had no account, so ask again now that there is a
   // JWT (experiment assignment and the model list are per user).
   // Same after any token replacement, so a list saved for the old account is never shown to the new one.
-  if (!hadJwt || signedInAfterExpiry || jwt !== stored?.token) versionCheck = await refreshVersionCheck(jwt, versionCheck);
+  if (!hadJwt || signedInAfterExpiry || jwt !== stored?.token)
+    versionCheck = await refreshVersionCheck(jwt, versionCheck);
   if (versionCheck.action === "block") {
     const handled = await handleVersionAction(deps, versionCheck);
     if (handled.code !== undefined) return handled.code;
@@ -760,37 +788,40 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     }
   }
 
-  let finalSessionId: string | void | undefined;
+  let finalSessionId: string | undefined;
   let launchError: unknown | undefined;
   try {
-    const launched = deps.launchPi({
-      baseUrl: deps.baseUrl,
-      jwt,
-      credentialIssuer,
-      agentDir: deps.agentDir,
-      credentialsPath: deps.credentialsPath,
-      session,
-      model: versionCheck.model,
-      models: versionCheck.models,
-      listIsSaved: () => checkVersion.fromSavedList() || preservedPreviousList,
-      getGravityContext,
-      adContext,
-      guest: Boolean(me?.guest),
-      startupMe: me ? { me, jwt, at: meAt } : undefined,
-      refillCard: refillSession,
-      allowanceLine: allowanceLine(),
-      guestHandoffVariant,
-      choiceArm: me?.choice_prompts_arm,
-      initialMessage,
-      startupNotes: startupNotes.splice(0),
-      noServingRecovery: versionCheck.experiments?.no_serving_recovery?.variant === "treatment",
-    }).then(
-      (id) => ({ kind: "returned" as const, id }),
-      (err: unknown) => ({ kind: "threw" as const, err }),
-    );
+    const launched = deps
+      .launchPi({
+        baseUrl: deps.baseUrl,
+        jwt,
+        credentialIssuer,
+        agentDir: deps.agentDir,
+        credentialsPath: deps.credentialsPath,
+        session,
+        model: versionCheck.model,
+        models: versionCheck.models,
+        listIsSaved: () => checkVersion.fromSavedList() || preservedPreviousList,
+        getGravityContext,
+        adContext,
+        guest: Boolean(me?.guest),
+        startupMe: me ? { me, jwt, at: meAt } : undefined,
+        refillCard: refillSession,
+        allowanceLine: allowanceLine(),
+        guestHandoffVariant,
+        choiceArm: me?.choice_prompts_arm,
+        initialMessage,
+        startupNotes: startupNotes.splice(0),
+        noServingRecovery: versionCheck.experiments?.no_serving_recovery?.variant === "treatment",
+      })
+      .then(
+        (id) => ({ kind: "returned" as const, id }),
+        (err: unknown) => ({ kind: "threw" as const, err }),
+      );
     const raced = await launched;
-    if (raced.kind === "returned") finalSessionId = raced.id;
-    else launchError = raced.err;
+    if (raced.kind === "returned") {
+      if (typeof raced.id === "string") finalSessionId = raced.id;
+    } else launchError = raced.err;
   } finally {
   }
 

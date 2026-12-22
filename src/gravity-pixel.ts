@@ -114,9 +114,10 @@ export function startGravityPixel(
       const sessionId = pixel?.getSessionId();
       const ctx = sdk.gravityContext({
         sessionId: sessionId || fallbackSessionId,
-        user: sessionId && pixel
-          ? { userId: userHash, gruid: pixel.getVisitorId(), grclid: pixel.getClickId(), graid: pixel.getGraid() }
-          : { userId: userHash },
+        user:
+          sessionId && pixel
+            ? { userId: userHash, gruid: pixel.getVisitorId(), grclid: pixel.getClickId(), graid: pixel.getGraid() }
+            : { userId: userHash },
       });
       const encoded = Buffer.from(JSON.stringify(ctx)).toString("base64url");
       return encoded.length <= GRAVITY_CONTEXT_MAX_BYTES ? encoded : undefined;

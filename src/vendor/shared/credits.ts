@@ -203,9 +203,7 @@ export function formatLimitNotice(
   let when: string | undefined;
   if (retry != null && retry > 0) {
     const useClock =
-      Boolean(opts.localTime) &&
-      Boolean(fields.clears_at) &&
-      retry >= LIMIT_NOTICE_LOCAL_TIME_AFTER_SECONDS;
+      Boolean(opts.localTime) && Boolean(fields.clears_at) && retry >= LIMIT_NOTICE_LOCAL_TIME_AFTER_SECONDS;
     when = useClock
       ? `at ${new Intl.DateTimeFormat("en-US", { timeZone: opts.timeZone, hour: "numeric", minute: "2-digit" }).format(new Date(fields.clears_at!))}`
       : `in ${Math.max(1, Math.ceil(retry / 60))} min`;

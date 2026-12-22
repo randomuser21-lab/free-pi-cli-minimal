@@ -3,12 +3,13 @@
 // /help (registered here). A plain object component (render/invalidate),
 // no @earendil-works/pi-tui dependency — same structural-typing approach as
 // packages/pi-ads/src/style.ts.
-import { THINKING_LABEL } from "./thinking-fold";
-import type { ExtensionAPI, InlineExtension } from "@earendil-works/pi-coding-agent";
-import { Text, visibleWidth } from "@earendil-works/pi-tui";
+
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import type { ExtensionAPI, InlineExtension } from "@earendil-works/pi-coding-agent";
+import { Text, visibleWidth } from "@earendil-works/pi-tui";
+import { THINKING_LABEL } from "./thinking-fold";
 import { registerToolView, shortPath } from "./tool-view";
 import { CLI_VERSION } from "./version";
 
@@ -254,7 +255,10 @@ export function createHeaderExtension(opts: CreateHeaderExtensionOptions): Inlin
           notes = undefined;
           // A widget, not a notification: the next notify (/help, a model switch) would replace a notification.
           // It stays above the ad until the first prompt.
-          ctx.ui.setWidget(STARTUP_NOTES_WIDGET, (_tui: unknown, theme: ThemeLike) => new Text(theme.fg("dim", text), 1, 0));
+          ctx.ui.setWidget(
+            STARTUP_NOTES_WIDGET,
+            (_tui: unknown, theme: ThemeLike) => new Text(theme.fg("dim", text), 1, 0),
+          );
         }
         // pi resets this label whenever it resets extension UI, so set it each session.
         ctx.ui.setHiddenThinkingLabel(THINKING_LABEL);

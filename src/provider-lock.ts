@@ -38,9 +38,10 @@ export function resolveFreePiScope(
   // "0"/"false"/"no"/"off"/"" are ways to say OFF, not an opt-out (issue #1211):
   // only a value outside that set keeps the user's env providers.
   const keep = env.FREEPI_KEEP_ENV_PROVIDERS?.trim().toLowerCase();
-  if (keep !== undefined && keep !== "" && keep !== "0" && keep !== "false" && keep !== "no" && keep !== "off") return [];
+  if (keep !== undefined && keep !== "" && keep !== "0" && keep !== "false" && keep !== "no" && keep !== "off")
+    return [];
   const scoped: ScopedModel[] = [];
-  const pickerModelIds = modelIds.map((id) => id === ULTRAFAST_CATALOG_ID ? ULTRAFAST_PICKER_ID : id);
+  const pickerModelIds = modelIds.map((id) => (id === ULTRAFAST_CATALOG_ID ? ULTRAFAST_PICKER_ID : id));
   for (const id of new Set(pickerModelIds)) {
     const model = modelRuntime.getModel(providerName, id);
     if (model) scoped.push({ model });

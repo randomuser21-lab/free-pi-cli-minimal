@@ -2,8 +2,9 @@
 // wire `tool` message, so a failed tool call looks the same as a successful one in the request.
 // This sends the failed tool-call ids in a request header: "v1:id,id" lists them, "v1:" means
 // none failed, and "v1x:" means older failures were dropped from the list.
-import { isFreePiRequest } from "@freepi/pi-ads";
+
 import type { ExtensionAPI, InlineExtension } from "@earendil-works/pi-coding-agent";
+import { isFreePiRequest } from "@freepi/pi-ads";
 
 const MAX_IDS = 50;
 // Per-tool telemetry rides a second header, "v1:id~ms~exit~trunc,..." (exit "-" = not a shell tool or unknown).
@@ -26,15 +27,26 @@ export function createToolOutcomesExtension(): InlineExtension {
         const m = event.message as { role?: string; toolCallId?: string; isError?: boolean };
         if (m.role !== "toolResult" || !m.isError || !m.toolCallId || !/^[\w.:-]{1,100}$/.test(m.toolCallId)) return;
         failed.push(m.toolCallId);
-        if (failed.length > MAX_IDS) { failed.shift(); evicted = true; }
+        if (failed.length > MAX_IDS) {
+          failed.shift();
+          evicted = true;
+        }
       });
       pi.on("tool_execution_end", (event) => {
-        const e = event as { toolCallId?: string; toolName?: string; isError?: boolean; durationMs?: number; result?: { content?: Array<{ text?: string }>; details?: { truncation?: { truncated?: boolean } } } };
+        const e = event as {
+          toolCallId?: string;
+          toolName?: string;
+          isError?: boolean;
+          durationMs?: number;
+          result?: { content?: Array<{ text?: string }>; details?: { truncation?: { truncated?: boolean } } };
+        };
         if (!e.toolCallId || !/^[\w.:-]{1,100}$/.test(e.toolCallId) || typeof e.durationMs !== "number") return;
         let exit = "-";
         if (e.toolName === "bash" || e.toolName === "powershell") {
           // Only the status line pi appends at the very end counts; output printed earlier can say anything.
-          const m = e.isError ? /Command exited with code (\d{1,3})\s*$/.exec(e.result?.content?.map((b) => b.text ?? "").join("") ?? "") : null;
+          const m = e.isError
+            ? /Command exited with code (\d{1,3})\s*$/.exec(e.result?.content?.map((b) => b.text ?? "").join("") ?? "")
+            : null;
           exit = m ? m[1]! : e.isError ? "-" : "0";
         }
         const entry = `${e.toolCallId}~${Math.max(0, Math.round(e.durationMs))}~${exit}~${e.result?.details?.truncation?.truncated ? 1 : 0}`;
@@ -44,14 +56,20 @@ export function createToolOutcomesExtension(): InlineExtension {
         while (metaBytes > META_BUDGET && meta.length > 1) metaBytes -= meta.shift()!.length + 1;
       });
       pi.on("session_before_compact", (event) => {
-        const p = (event as { preparation?: { messagesToSummarize?: unknown[]; turnPrefixMessages?: unknown[] } }).preparation;
+        const p = (event as { preparation?: { messagesToSummarize?: unknown[]; turnPrefixMessages?: unknown[] } })
+          .preparation;
         pendingDropped = (p?.messagesToSummarize?.length ?? 0) + (p?.turnPrefixMessages?.length ?? 0);
       });
-      pi.on("session_compact", () => { droppedMessages = pendingDropped; });
+      pi.on("session_compact", () => {
+        droppedMessages = pendingDropped;
+      });
       pi.on("before_provider_headers", (event) => {
         if (!isFreePiRequest()) return; // Freepi metadata goes only to Freepi, decided per request
         if (meta.length) event.headers[TOOL_META_HEADER] = `v1:${meta.join(",")}`;
-        if (droppedMessages) { event.headers[COMPACTED_HEADER] = `v1:${droppedMessages}`; droppedMessages = 0; }
+        if (droppedMessages) {
+          event.headers[COMPACTED_HEADER] = `v1:${droppedMessages}`;
+          droppedMessages = 0;
+        }
         event.headers["x-freepi-tool-errors"] = `${evicted ? "v1x" : "v1"}:${failed.join(",")}`;
       });
     },

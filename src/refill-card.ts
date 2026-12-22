@@ -44,9 +44,7 @@ export function formatRefillCard(input: {
   timeZone?: string;
 }): string {
   const refill = formatRefillLocal(input.refillAt, input.timeZone);
-  const lines = [
-    `${input.allowance.toLocaleString("en-US")} free credits refill at ${refill}.`,
-  ];
+  const lines = [`${input.allowance.toLocaleString("en-US")} free credits refill at ${refill}.`];
   if (typeof input.used === "number") {
     lines.unshift(`You used ${input.used.toLocaleString("en-US")} credits this session.`);
   }
@@ -143,11 +141,14 @@ export function formatCreditsBackNudge(stats: RefillCardStats, timeZone?: string
   return `Your credits are back. ${stats.allowanceCredits.toLocaleString("en-US")} free credits refill at ${refill}.`;
 }
 
-export function formatLowAllowanceCard(session: RefillCardSession, remaining: number, timeZone?: string): string | undefined {
+export function formatLowAllowanceCard(
+  session: RefillCardSession,
+  remaining: number,
+  timeZone?: string,
+): string | undefined {
   if (!session.show || session.shown || session.allowance === undefined) return undefined;
   if (!allowanceIsLow(remaining, session.allowance)) return undefined;
-  const used =
-    session.startRemaining !== undefined ? sessionCreditsUsed(session.startRemaining, remaining) : undefined;
+  const used = session.startRemaining !== undefined ? sessionCreditsUsed(session.startRemaining, remaining) : undefined;
   return formatRefillCard({
     used,
     allowance: session.allowance,
@@ -180,7 +181,10 @@ export function formatExitRefillCard(
  * True when a refusal's allowance_credits differs from the allowance the card quotes.
  * Turns the session's cards off for good (show=false, so the exit card is skipped too); shown stays false because none was shown.
  */
-export function suppressCardOnAllowanceMismatch(session: RefillCardSession, refusalAllowance: number | undefined): boolean {
+export function suppressCardOnAllowanceMismatch(
+  session: RefillCardSession,
+  refusalAllowance: number | undefined,
+): boolean {
   if (!session.show || refusalAllowance === undefined || refusalAllowance === session.allowance) return false;
   session.show = false;
   return true;

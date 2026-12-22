@@ -138,8 +138,14 @@ export function installPastePolish(mode: object, opts: PastePolishOptions = {}):
   let stdinWatchdog: ReturnType<typeof setTimeout> | undefined;
 
   const clearWatchdogs = () => {
-    if (editorWatchdog) { clearTimeout(editorWatchdog); editorWatchdog = undefined; }
-    if (stdinWatchdog) { clearTimeout(stdinWatchdog); stdinWatchdog = undefined; }
+    if (editorWatchdog) {
+      clearTimeout(editorWatchdog);
+      editorWatchdog = undefined;
+    }
+    if (stdinWatchdog) {
+      clearTimeout(stdinWatchdog);
+      stdinWatchdog = undefined;
+    }
   };
 
   const editor = m.defaultEditor ?? m.editor;

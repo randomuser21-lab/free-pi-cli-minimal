@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import type { CatalogModel } from "../src/provider";
 import {
   ALWAYS_USE_THEM,
   createSavedCreditsGuard,
   fetchSavedCreditBalances,
   NOT_NOW,
   SAVED_CREDITS_OPTIONS,
+  type SavedCreditBalances,
   savedCreditsAtStake,
   USE_THEM,
-  type SavedCreditBalances,
 } from "../src/saved-credits";
-import type { CatalogModel } from "../src/provider";
 
 const BALANCES: SavedCreditBalances = { remaining_credits_today: 0, bonus_credits: 1_200, premium_credits: 500 };
 
@@ -21,7 +21,9 @@ const MODELS: CatalogModel[] = [
 const PREMIUM_MODEL = { provider: "free-pi", id: "astra" };
 const FREE_MODEL = { provider: "free-pi", id: "flash" };
 
-const mk = (opts: { balances?: SavedCreditBalances | "fail"; mode?: "ask" | "auto"; writeOk?: boolean; saved?: boolean } = {}) => {
+const mk = (
+  opts: { balances?: SavedCreditBalances | "fail"; mode?: "ask" | "auto"; writeOk?: boolean; saved?: boolean } = {},
+) => {
   let balanceCalls = 0;
   const autos: boolean[] = [];
   const guard = createSavedCreditsGuard({
@@ -47,11 +49,14 @@ const ask = (answer: string | undefined) => {
   const titles: string[] = [];
   return {
     titles,
-    select: async (title: string, options: string[]) => (titles.push(title), expect(options).toEqual(SAVED_CREDITS_OPTIONS), answer),
+    select: async (title: string, options: string[]) => (
+      titles.push(title), expect(options).toEqual(SAVED_CREDITS_OPTIONS), answer
+    ),
   };
 };
 /** A select fake that must never be called. */
-const noDialog = (title: string): Promise<string | undefined> => Promise.reject(new Error(`unexpected dialog: ${title}`));
+const noDialog = (title: string): Promise<string | undefined> =>
+  Promise.reject(new Error(`unexpected dialog: ${title}`));
 
 describe("savedCreditsAtStake", () => {
   test("free_unlimited, missing, and unknown access never draw on saved credits", () => {
@@ -86,7 +91,9 @@ describe("savedCreditsAtStake", () => {
 describe("saved-credits guard", () => {
   test("a free_unlimited model sends without calling getBalances", async () => {
     const m = mk();
-    expect((await m.guard.check({ model: { provider: "free-pi", id: "particle" }, select: noDialog })).decision).toBe("send");
+    expect((await m.guard.check({ model: { provider: "free-pi", id: "particle" }, select: noDialog })).decision).toBe(
+      "send",
+    );
     expect(m.balanceCalls()).toBe(0);
   });
   test("auto mode sends without a dialog or getBalances", async () => {
@@ -96,7 +103,9 @@ describe("saved-credits guard", () => {
   });
   test("a model on the user's own key sends without getBalances", async () => {
     const m = mk({ balances: BALANCES });
-    expect((await m.guard.check({ model: { provider: "openai", id: "astra" }, select: noDialog })).decision).toBe("send");
+    expect((await m.guard.check({ model: { provider: "openai", id: "astra" }, select: noDialog })).decision).toBe(
+      "send",
+    );
     expect(m.balanceCalls()).toBe(0);
   });
   test("an unreadable or failing balance read sends without asking", async () => {
@@ -142,7 +151,7 @@ describe("saved-credits guard", () => {
     expect(wallAgain.titles).toEqual([]);
   });
   test("a model without display_name falls back to its name in the premium title", async () => {
-    const m = mk({ balances: BALANCES });
+    const _m = mk({ balances: BALANCES });
     const models = [{ id: "astra2", name: "Astra II", access: "premium_only" as const }];
     const guard = createSavedCreditsGuard({
       providerName: "free-pi",
@@ -178,7 +187,9 @@ describe("saved-credits guard", () => {
     const w = ask(NOT_NOW);
     expect((await wall.guard.check({ model: FREE_MODEL, select: w.select })).decision).toBe("cancel");
     // but a case whose own field is missing sends without asking.
-    expect((await mk({ balances: { premium_credits: 500 } }).guard.check({ model: FREE_MODEL, select: noDialog })).decision).toBe("send");
+    expect(
+      (await mk({ balances: { premium_credits: 500 } }).guard.check({ model: FREE_MODEL, select: noDialog })).decision,
+    ).toBe("send");
   });
 
   test("Not now and a dismissed dialog cancel, and the next message asks again", async () => {
@@ -249,14 +260,23 @@ describe("saved model list", () => {
     expect((await m.guard.check({ model: FREE_MODEL, select: a.select })).decision).toBe("send");
     expect(a.titles).toEqual([TITLE]);
     const b = ask(NOT_NOW);
-    expect((await mk({ balances: ALLOWANCE_LEFT, saved: true }).guard.check({ model: FREE_MODEL, select: b.select })).decision).toBe("cancel");
+    expect(
+      (await mk({ balances: ALLOWANCE_LEFT, saved: true }).guard.check({ model: FREE_MODEL, select: b.select }))
+        .decision,
+    ).toBe("cancel");
     const c = ask(ALWAYS_USE_THEM);
     const always = mk({ balances: ALLOWANCE_LEFT, saved: true });
-    expect(await always.guard.check({ model: FREE_MODEL, select: c.select })).toEqual({ decision: "send", savedAlways: true });
+    expect(await always.guard.check({ model: FREE_MODEL, select: c.select })).toEqual({
+      decision: "send",
+      savedAlways: true,
+    });
     expect(always.autos).toEqual([true]);
   });
   test("a yes to the free-wall question does not cover the saved-list question (different credits)", async () => {
-    const o = { balances: { remaining_credits_today: 0, bonus_credits: 100, premium_credits: 500 } as SavedCreditBalances, saved: false };
+    const o = {
+      balances: { remaining_credits_today: 0, bonus_credits: 100, premium_credits: 500 } as SavedCreditBalances,
+      saved: false,
+    };
     const m = mk(o);
     expect((await m.guard.check({ model: FREE_MODEL, select: ask(USE_THEM).select })).decision).toBe("send");
     o.saved = true;
@@ -274,7 +294,9 @@ describe("saved model list", () => {
     const auto = mk({ balances: ALLOWANCE_LEFT, saved: true, mode: "auto" });
     expect((await auto.guard.check({ model: FREE_MODEL, select: noDialog })).decision).toBe("send");
     const unlimited = mk({ balances: ALLOWANCE_LEFT, saved: true });
-    expect((await unlimited.guard.check({ model: { provider: "free-pi", id: "particle" }, select: noDialog })).decision).toBe("send");
+    expect(
+      (await unlimited.guard.check({ model: { provider: "free-pi", id: "particle" }, select: noDialog })).decision,
+    ).toBe("send");
     const unreadable = mk({ balances: "fail", saved: true });
     expect((await unreadable.guard.check({ model: FREE_MODEL, select: noDialog })).decision).toBe("send");
   });
@@ -310,20 +332,30 @@ describe("fetchSavedCreditBalances", () => {
       }) as unknown as typeof fetch,
     ];
     for (const fetchImpl of impls) {
-      expect(await fetchSavedCreditBalances({ baseUrl: "https://api.test", getToken: () => "tok", fetchImpl })).toBeUndefined();
+      expect(
+        await fetchSavedCreditBalances({ baseUrl: "https://api.test", getToken: () => "tok", fetchImpl }),
+      ).toBeUndefined();
     }
   });
 
   test("each field is kept independently — a non-number or missing field drops out, the rest still map", async () => {
     const cases: Array<[unknown, SavedCreditBalances]> = [
-      [{ remaining_credits_today: 3, bonus_credits: "lots", premium_credits: 7 }, { remaining_credits_today: 3, premium_credits: 7 }],
-      [{ remaining_credits_today: 3, premium_credits: 7 }, { remaining_credits_today: 3, premium_credits: 7 }],
+      [
+        { remaining_credits_today: 3, bonus_credits: "lots", premium_credits: 7 },
+        { remaining_credits_today: 3, premium_credits: 7 },
+      ],
+      [
+        { remaining_credits_today: 3, premium_credits: 7 },
+        { remaining_credits_today: 3, premium_credits: 7 },
+      ],
       [{ bonus_credits: 40 }, { bonus_credits: 40 }],
       [{}, {}],
     ];
     for (const [body, expected] of cases) {
       const fetchImpl = (async () => res(200, body)) as unknown as typeof fetch;
-      expect(await fetchSavedCreditBalances({ baseUrl: "https://api.test", getToken: () => "tok", fetchImpl })).toEqual(expected);
+      expect(await fetchSavedCreditBalances({ baseUrl: "https://api.test", getToken: () => "tok", fetchImpl })).toEqual(
+        expected,
+      );
     }
   });
 });

@@ -27,7 +27,11 @@ export const UPGRADE_NOTICE_DEDUPE_MS = 60_000;
 
 /** The header is untrusted text: strip control characters, cap length, add the retry sentence if the server omitted it. */
 export function switchNoticeText(raw: string): string {
-  const text = raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, 200).trim();
+  const text = raw
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+    .trim()
+    .slice(0, 200)
+    .trim();
   if (!text || /again in a little while/i.test(text)) return text;
   const from = /capacity for (.+?)\. Switched you to /.exec(text)?.[1];
   return `${text} Try ${from ?? "your model"} again in a little while.`;
@@ -73,7 +77,8 @@ export function wrapFetchForUpgrade(base: typeof fetch, opts: WrapOptions): type
       clearTimeout(timer);
     }
     // A proxy answering for a down backend sends no JSON; free-pi's own errors are JSON and read elsewhere.
-    if ([502, 503, 504].includes(res.status) && !(res.headers.get("content-type") ?? "").includes("json")) opts.onUnreachable();
+    if ([502, 503, 504].includes(res.status) && !(res.headers.get("content-type") ?? "").includes("json"))
+      opts.onUnreachable();
     opts.onSwitched?.(res.ok ? res.headers.get("x-freepi-notice") : null);
     if (!res.body || !(res.headers.get("content-type") ?? "").includes("text/event-stream")) return res;
     if (res.ok) opts.onRecovered?.();
@@ -97,7 +102,8 @@ export function wrapFetchForUpgrade(base: typeof fetch, opts: WrapOptions): type
           } else tail = text.slice(-UPGRADE_NOTICE_MARKER.length);
         } catch (err) {
           // A socket failure mid-stream is an outage; a user abort is not (cancel() does not reach here).
-          if (!cancelled && !init?.signal?.aborted && (err as Error | undefined)?.name !== "AbortError") opts.onUnreachable();
+          if (!cancelled && !init?.signal?.aborted && (err as Error | undefined)?.name !== "AbortError")
+            opts.onUnreachable();
           ctl.error(err);
         }
       },
@@ -118,11 +124,16 @@ export function createNoticeState(notify: (m: string) => void) {
   let down = false;
   let lastSwitch = "";
   return {
-    unreachable: () => { down = true; },
+    unreachable: () => {
+      down = true;
+    },
     switched(header: string | null): void {
       const text = header ? switchNoticeText(header) : "";
       if (text && text !== lastSwitch) {
-        if (down) { down = false; notify(`${RECONNECTED_NOTICE} ${text}`); } else notify(text);
+        if (down) {
+          down = false;
+          notify(`${RECONNECTED_NOTICE} ${text}`);
+        } else notify(text);
       }
       lastSwitch = text;
     },
@@ -138,7 +149,11 @@ let notify: ((m: string) => void) | undefined;
 const lastAt = new Map<string, number>();
 const WRAPPED = Symbol.for("free-pi.upgrade-notice");
 
-export function createUpgradeNoticeExtension(opts: { baseUrl: string; slowMs?: number; now?: () => number }): InlineExtension {
+export function createUpgradeNoticeExtension(opts: {
+  baseUrl: string;
+  slowMs?: number;
+  now?: () => number;
+}): InlineExtension {
   const now = opts.now ?? Date.now;
   const show = (message: string): void => {
     const t = now();

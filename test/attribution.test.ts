@@ -2,13 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  clearAttribution,
-  loadAttribution,
-  mergeAttribution,
-  saveAttribution,
-} from "../src/attribution";
 import { parseReferralCode, parseSignupSrc } from "@freepi/shared";
+import { clearAttribution, loadAttribution, mergeAttribution, saveAttribution } from "../src/attribution";
 
 describe("parseSignupSrc / parseReferralCode", () => {
   test("accepts the same contract as the sign-up tracking and referral work", () => {

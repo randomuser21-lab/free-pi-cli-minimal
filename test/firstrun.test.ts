@@ -2,16 +2,11 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pollForToken, startDeviceFlow } from "../src/auth-flow";
+import { parseCliArgs } from "../src/cli-args";
+import { CONSENT_TEXT, CONSENT_VERSION, REPROMPT_CONSENT_TEXT } from "../src/consent";
 import { loadJwt, saveJwt } from "../src/credentials";
 import { DEFAULT_BASE_URL, resolveBaseUrl } from "../src/env";
-import { createSessionManager } from "../src/pi-launch";
-import { buildProviderConfig, MODEL_ID } from "../src/provider";
-import { CLI_VERSION } from "../src/version";
-import { checkClientVersion } from "../src/update-check";
-import { CONSENT_TEXT, CONSENT_VERSION, REPROMPT_CONSENT_TEXT } from "../src/consent";
-import { run, type RunDeps } from "../src/run";
-import { parseCliArgs } from "../src/cli-args";
-import { pollForToken, startDeviceFlow } from "../src/auth-flow";
 import {
   FIRST_TASK_EMPTY_TEXT,
   FIRST_TASK_PROJECT_TEXT,
@@ -21,6 +16,11 @@ import {
   showFirstTaskHint,
   showIntro,
 } from "../src/onboarding";
+import { createSessionManager } from "../src/pi-launch";
+import { buildProviderConfig, MODEL_ID } from "../src/provider";
+import { type RunDeps, run } from "../src/run";
+import { checkClientVersion } from "../src/update-check";
+import { CLI_VERSION } from "../src/version";
 
 const USER_CODE = "ABCD-1234";
 const VERIFICATION_URI = "https://github.com/login/device";
@@ -63,10 +63,7 @@ function startStub(opts: StubOptions = {}): StubServer {
 
       if (req.method === "POST" && url.pathname === "/auth/guest") {
         if ((opts.guestStatus ?? 200) === 403) {
-          return Response.json(
-            { code: "guest_unavailable", message: "sign in", reason: "disabled" },
-            { status: 403 },
-          );
+          return Response.json({ code: "guest_unavailable", message: "sign in", reason: "disabled" }, { status: 403 });
         }
         return Response.json({
           token: GUEST_TOKEN,
@@ -125,7 +122,6 @@ function tempDir(): string {
   return mkdtempSync(join(tmpdir(), "free-pi-cli-test-"));
 }
 
-
 /** run() now hands startup results to launchPi to show inside the TUI; these tests read them from the log, as the user sees them. */
 function notesLogged(d: RunDeps): RunDeps {
   const inner = d.launchPi;
@@ -150,20 +146,21 @@ function baseDeps(overrides: Partial<RunDeps> & Pick<RunDeps, "baseUrl" | "agent
   });
 }
 
-async function runWithStub(
-  overrides: Partial<RunDeps> = {},
-): Promise<number> {
+async function _runWithStub(overrides: Partial<RunDeps> = {}): Promise<number> {
   const stub = startStub();
   const dir = tempDir();
   try {
-    return await run(baseDeps({
-      baseUrl: stub.url,
-      agentDir: dir,
-      credentialsPath: join(dir, "credentials.json"),
-      stdinIsTTY: overrides.stdinIsTTY ?? true,
-      launchPi: async () => {},
-      ...overrides,
-    }), ["node", "free-pi-cli"]);
+    return await run(
+      baseDeps({
+        baseUrl: stub.url,
+        agentDir: dir,
+        credentialsPath: join(dir, "credentials.json"),
+        stdinIsTTY: overrides.stdinIsTTY ?? true,
+        launchPi: async () => {},
+        ...overrides,
+      }),
+      ["node", "free-pi-cli"],
+    );
   } finally {
     stub.stop();
     rmSync(dir, { recursive: true, force: true });
@@ -280,7 +277,10 @@ describe("#63 first-run onboarding intro", () => {
         }),
       );
       expect(code).toBe(0);
-      const boxLines = logs.join("\n").split("\n").filter((l) => /^[+|]/.test(l));
+      const boxLines = logs
+        .join("\n")
+        .split("\n")
+        .filter((l) => /^[+|]/.test(l));
       if (!claim) {
         expect(boxLines).toEqual([]);
       } else {
@@ -571,14 +571,17 @@ describe("stored credential issuer at startup", () => {
     let issuer: string | undefined;
 
     try {
-      const code = await run(baseDeps({
-        baseUrl: stub.url,
-        agentDir: dir,
-        credentialsPath,
-        launchPi: async (opts) => {
-          issuer = opts.credentialIssuer;
-        },
-      }), []);
+      const code = await run(
+        baseDeps({
+          baseUrl: stub.url,
+          agentDir: dir,
+          credentialsPath,
+          launchPi: async (opts) => {
+            issuer = opts.credentialIssuer;
+          },
+        }),
+        [],
+      );
 
       expect(code).toBe(0);
       expect(issuer).toBe(stub.url);
@@ -595,15 +598,18 @@ describe("stored credential issuer at startup", () => {
     const logs: string[] = [];
 
     try {
-      const code = await run(baseDeps({
-        baseUrl: stub.url,
-        agentDir: dir,
-        credentialsPath,
-        checkClientVersion: async () => {
-          throw new Error("startup must stop before version check");
-        },
-        log: (message) => logs.push(message),
-      }), []);
+      const code = await run(
+        baseDeps({
+          baseUrl: stub.url,
+          agentDir: dir,
+          credentialsPath,
+          checkClientVersion: async () => {
+            throw new Error("startup must stop before version check");
+          },
+          log: (message) => logs.push(message),
+        }),
+        [],
+      );
 
       expect(code).toBe(1);
       expect(await loadJwt(credentialsPath)).toBe("stored-jwt");
@@ -635,18 +641,24 @@ describe("stored credential issuer at startup", () => {
     const fetchStub = spyOn(globalThis, "fetch").mockImplementation(captureRequest);
     let launched: string | undefined;
     try {
-      const code = await run(baseDeps({
-        baseUrl: DEFAULT_BASE_URL,
-        agentDir: dir,
-        credentialsPath,
-        checkClientVersion: (url, version, jwt) => checkClientVersion(url, version, fetch, jwt),
-        launchPi: async (opts) => {
-          launched = opts.credentialIssuer;
-        },
-      }), []);
+      const code = await run(
+        baseDeps({
+          baseUrl: DEFAULT_BASE_URL,
+          agentDir: dir,
+          credentialsPath,
+          checkClientVersion: (url, version, jwt) => checkClientVersion(url, version, fetch, jwt),
+          launchPi: async (opts) => {
+            launched = opts.credentialIssuer;
+          },
+        }),
+        [],
+      );
       expect(code).toBe(0);
       expect(requests[0]).toEqual({ path: "/client-version", authorization: "Bearer legacy-token" });
-      expect(JSON.parse(readFileSync(credentialsPath, "utf8"))).toEqual({ token: "legacy-token", issuer: DEFAULT_BASE_URL });
+      expect(JSON.parse(readFileSync(credentialsPath, "utf8"))).toEqual({
+        token: "legacy-token",
+        issuer: DEFAULT_BASE_URL,
+      });
       expect(launched).toBe(DEFAULT_BASE_URL);
     } finally {
       fetchStub.mockRestore();
@@ -661,7 +673,10 @@ describe("stored credential issuer at startup", () => {
     const token = `${b64({ alg: "HS256" })}.${b64({ sub: "u1", iss: stub.url })}.sig`;
     writeFileSync(credentialsPath, JSON.stringify({ token }), { mode: 0o600 });
     try {
-      const code = await run(baseDeps({ baseUrl: stub.url, agentDir: dir, credentialsPath, launchPi: async () => {} }), []);
+      const code = await run(
+        baseDeps({ baseUrl: stub.url, agentDir: dir, credentialsPath, launchPi: async () => {} }),
+        [],
+      );
       expect(code).toBe(0);
       expect(JSON.parse(readFileSync(credentialsPath, "utf8"))).toEqual({ token, issuer: new URL(stub.url).origin }); // the same sign-in, not a new one
     } finally {
@@ -690,18 +705,21 @@ describe("stored credential issuer at startup", () => {
       let prompted = false;
 
       try {
-        const code = await run(baseDeps({
-          baseUrl,
-          agentDir: dir,
-          credentialsPath,
-          stdinIsTTY: true,
-          checkClientVersion: (url, version, jwt) => checkClientVersion(url, version, fetch, jwt),
-          promptConsent: async () => {
-            prompted = true;
-            return false;
-          },
-          log: (message) => logs.push(message),
-        }), []);
+        const code = await run(
+          baseDeps({
+            baseUrl,
+            agentDir: dir,
+            credentialsPath,
+            stdinIsTTY: true,
+            checkClientVersion: (url, version, jwt) => checkClientVersion(url, version, fetch, jwt),
+            promptConsent: async () => {
+              prompted = true;
+              return false;
+            },
+            log: (message) => logs.push(message),
+          }),
+          [],
+        );
 
         expect(code).toBe(1);
         expect(requests).toEqual([]);
@@ -735,13 +753,16 @@ describe("stored credential issuer at startup", () => {
     const logs: string[] = [];
 
     try {
-      const code = await run(baseDeps({
-        baseUrl: DEFAULT_BASE_URL,
-        agentDir: dir,
-        credentialsPath,
-        checkClientVersion: (url, version, jwt) => checkClientVersion(url, version, fetch, jwt),
-        log: (message) => logs.push(message),
-      }), []);
+      const code = await run(
+        baseDeps({
+          baseUrl: DEFAULT_BASE_URL,
+          agentDir: dir,
+          credentialsPath,
+          checkClientVersion: (url, version, jwt) => checkClientVersion(url, version, fetch, jwt),
+          log: (message) => logs.push(message),
+        }),
+        [],
+      );
 
       expect(code).toBe(1);
       expect(requests).toEqual([]); // exits on the issuer check before any request can carry the token out
@@ -771,14 +792,17 @@ describe("a rejected stored login on a scripted run", () => {
       const logs: string[] = [];
 
       try {
-        const code = await run(baseDeps({
-          baseUrl: stub.url,
-          agentDir: dir,
-          credentialsPath,
-          stdinIsTTY: true,
-          promptConsent: async () => true,
-          log: (message) => logs.push(message),
-        }), argv);
+        const code = await run(
+          baseDeps({
+            baseUrl: stub.url,
+            agentDir: dir,
+            credentialsPath,
+            stdinIsTTY: true,
+            promptConsent: async () => true,
+            log: (message) => logs.push(message),
+          }),
+          argv,
+        );
 
         expect(code).toBe(1);
         expect(logs.join("\n")).toContain("interactively");
@@ -837,19 +861,22 @@ describe("401 handling", () => {
     const logs: string[] = [];
 
     try {
-      const code = await run(baseDeps({
-        baseUrl: stub.url,
-        agentDir: dir,
-        credentialsPath,
-        checkClientVersion: async () => {
-          await saveJwt(credentialsPath, "concurrent-sign-in", { issuer: stub.url });
-          return { action: "ok" };
-        },
-        promptConsent: async () => {
-          throw new Error("startup must stop before onboarding");
-        },
-        log: (message) => logs.push(message),
-      }), []);
+      const code = await run(
+        baseDeps({
+          baseUrl: stub.url,
+          agentDir: dir,
+          credentialsPath,
+          checkClientVersion: async () => {
+            await saveJwt(credentialsPath, "concurrent-sign-in", { issuer: stub.url });
+            return { action: "ok" };
+          },
+          promptConsent: async () => {
+            throw new Error("startup must stop before onboarding");
+          },
+          log: (message) => logs.push(message),
+        }),
+        [],
+      );
 
       expect(code).toBe(1);
       expect(await loadJwt(credentialsPath)).toBe("concurrent-sign-in");
@@ -867,16 +894,19 @@ describe("401 handling", () => {
     const logs: string[] = [];
 
     try {
-      const code = await run(baseDeps({
-        baseUrl: stub.url,
-        agentDir: dir,
-        credentialsPath,
-        promptConsent: async () => {
-          await saveJwt(credentialsPath, "concurrent-sign-in", { issuer: stub.url });
-          return true;
-        },
-        log: (message) => logs.push(message),
-      }), []);
+      const code = await run(
+        baseDeps({
+          baseUrl: stub.url,
+          agentDir: dir,
+          credentialsPath,
+          promptConsent: async () => {
+            await saveJwt(credentialsPath, "concurrent-sign-in", { issuer: stub.url });
+            return true;
+          },
+          log: (message) => logs.push(message),
+        }),
+        [],
+      );
 
       expect(code).toBe(1);
       expect(await loadJwt(credentialsPath)).toBe("concurrent-sign-in");
@@ -966,7 +996,8 @@ describe("consent re-prompt for existing users", () => {
     const r = await runWith("1", true);
     expect(r.promptTexts).toEqual([REPROMPT_CONSENT_TEXT]);
     expect(REPROMPT_CONSENT_TEXT.startsWith(CONSENT_TEXT)).toBe(true);
-    expect(REPROMPT_CONSENT_TEXT).toContain("asks again next time");  });
+    expect(REPROMPT_CONSENT_TEXT).toContain("asks again next time");
+  });
 
   test("401 from POST /me/consent clears the JWT and re-enters login (not a launch with a dead token)", async () => {
     const r = await runWith("1", true, 401);
@@ -1068,9 +1099,9 @@ describe("trial: server-reported model + notice (run.ts)", () => {
 
     expect(code).toBe(0);
     expect(launchedModel).toBe("Ox Alpha");
-    expect(
-      logs.some((l) => l.includes("Ox Alpha trial: prompts are processed by a third-party preview model.")),
-    ).toBe(true);
+    expect(logs.some((l) => l.includes("Ox Alpha trial: prompts are processed by a third-party preview model."))).toBe(
+      true,
+    );
   });
 
   test("no notice line when the server sends none", async () => {
@@ -1097,7 +1128,9 @@ describe("trial: server-reported model + notice (run.ts)", () => {
 
 describe("provider registration", () => {
   test("points at the configured base URL with the free-pi model", () => {
-    const config = buildProviderConfig("http://example.test:4321", "jwt-abc", "session-1", [{ id: MODEL_ID, name: "DeepSeek V4 Flash" }]);
+    const config = buildProviderConfig("http://example.test:4321", "jwt-abc", "session-1", [
+      { id: MODEL_ID, name: "DeepSeek V4 Flash" },
+    ]);
 
     // /v1 is appended because pi's openai-completions client (openai SDK)
     // appends /chat/completions to the base — verified live 2026-08-14.
@@ -1112,17 +1145,23 @@ describe("provider registration", () => {
   });
 
   test("threads sessionId through as a static x-session-id header", () => {
-    const a = buildProviderConfig("http://example.test:4321", "jwt-abc", "session-a", [{ id: MODEL_ID, name: "DeepSeek V4 Flash" }]);
+    const a = buildProviderConfig("http://example.test:4321", "jwt-abc", "session-a", [
+      { id: MODEL_ID, name: "DeepSeek V4 Flash" },
+    ]);
     // The x-client-version header rides alongside x-session-id on every completion.
     expect(a.headers).toEqual({ "x-session-id": "session-a", "x-client-version": CLI_VERSION });
 
     // Stable across repeated calls with the same sessionId, different across
     // two different sessionIds — a process's identity is fixed for its
     // lifetime (generated once per launchPi() call).
-    const aAgain = buildProviderConfig("http://example.test:4321", "jwt-abc", "session-a", [{ id: MODEL_ID, name: "DeepSeek V4 Flash" }]);
+    const aAgain = buildProviderConfig("http://example.test:4321", "jwt-abc", "session-a", [
+      { id: MODEL_ID, name: "DeepSeek V4 Flash" },
+    ]);
     expect(aAgain.headers).toEqual(a.headers);
 
-    const b = buildProviderConfig("http://example.test:4321", "jwt-abc", "session-b", [{ id: MODEL_ID, name: "DeepSeek V4 Flash" }]);
+    const b = buildProviderConfig("http://example.test:4321", "jwt-abc", "session-b", [
+      { id: MODEL_ID, name: "DeepSeek V4 Flash" },
+    ]);
     expect(b.headers).not.toEqual(a.headers);
   });
 });
@@ -1191,9 +1230,7 @@ describe("pollForToken", () => {
       { status: 403, body: { code: "consent_required", message: "consent required before sign-in" } },
     ]);
     try {
-      await expect(pollForToken(stub.url, "sess-1", 1, async () => {})).rejects.toThrow(
-        /consent_required/,
-      );
+      await expect(pollForToken(stub.url, "sess-1", 1, async () => {})).rejects.toThrow(/consent_required/);
     } finally {
       stub.stop();
     }
@@ -1208,7 +1245,7 @@ describe("pollForToken network resilience", () => {
     let calls = 0;
     const server = Bun.serve({
       port: 0,
-      fetch(req) {
+      fetch(_req) {
         calls++;
         if (calls <= 2) {
           // abruptly terminate: return a rejected promise to simulate network error
@@ -1279,7 +1316,9 @@ describe("retain.first_task first-run hint", () => {
   test("treatment shows the hint once and records one exposure", async () => {
     const { out, exposures } = await firstRun("treatment");
     expect(out).toContain("Tell Freepi what to build");
-    expect(out.split("Explain how this project is organized").length + out.split("doesn't look like a project").length).toBe(3);
+    expect(
+      out.split("Explain how this project is organized").length + out.split("doesn't look like a project").length,
+    ).toBe(3);
     expect(exposures).toBe(1);
   });
 
@@ -1302,10 +1341,10 @@ describe("retain.first_task first-run hint", () => {
     const credentialsPath = join(dir, "credentials.json");
     await saveJwt(credentialsPath, "test-jwt", { issuer: "http://127.0.0.1:1" });
     const logs: string[] = [];
-    await run(
-      baseDeps({ baseUrl: "http://127.0.0.1:1", agentDir: dir, credentialsPath, log: (m) => logs.push(m) }),
-      ["node", "free-pi-cli"],
-    );
+    await run(baseDeps({ baseUrl: "http://127.0.0.1:1", agentDir: dir, credentialsPath, log: (m) => logs.push(m) }), [
+      "node",
+      "free-pi-cli",
+    ]);
     expect(logs.join("\n")).not.toContain("Explain how this project is organized");
   });
 
@@ -1342,7 +1381,16 @@ describe("ad context consent gate", () => {
     else process.env.FREEPI_NO_GRAVITY_PIXEL = env;
     let seen: Parameters<RunDeps["launchPi"]>[0] | undefined;
     try {
-      await run(baseDeps({ baseUrl: stub.url, agentDir: dir, credentialsPath: join(dir, "credentials.json"), launchPi: async (o) => { seen = o; } }));
+      await run(
+        baseDeps({
+          baseUrl: stub.url,
+          agentDir: dir,
+          credentialsPath: join(dir, "credentials.json"),
+          launchPi: async (o) => {
+            seen = o;
+          },
+        }),
+      );
     } finally {
       if (prev === undefined) delete process.env.FREEPI_NO_GRAVITY_PIXEL;
       else process.env.FREEPI_NO_GRAVITY_PIXEL = prev;
@@ -1354,7 +1402,7 @@ describe("ad context consent gate", () => {
   test("after consent, launchPi gets adContext with a redactor; FREEPI_NO_GRAVITY_PIXEL=1 turns it off", async () => {
     const on = await launchOpts(undefined);
     expect(on!.adContext).toBeDefined();
-    expect(on!.adContext!.redact("key sk-or-v1-" + "a1b2c3d4".repeat(8))).not.toContain("a1b2c3d4");
+    expect(on!.adContext!.redact(`key sk-or-v1-${"a1b2c3d4".repeat(8)}`)).not.toContain("a1b2c3d4");
     expect((await launchOpts("1"))!.adContext).toBeUndefined();
   });
 
@@ -1368,7 +1416,17 @@ describe("ad context consent gate", () => {
     const stub = startStub();
     const dir = tempDir();
     let launched = false;
-    await run(baseDeps({ baseUrl: stub.url, agentDir: dir, credentialsPath: join(dir, "credentials.json"), promptConsent: async () => false, launchPi: async () => { launched = true; } }));
+    await run(
+      baseDeps({
+        baseUrl: stub.url,
+        agentDir: dir,
+        credentialsPath: join(dir, "credentials.json"),
+        promptConsent: async () => false,
+        launchPi: async () => {
+          launched = true;
+        },
+      }),
+    );
     stub.stop();
     expect(launched).toBe(false);
   });

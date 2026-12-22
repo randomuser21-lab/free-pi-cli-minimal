@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { ExtensionAPI, ExtensionFactory, InlineExtension, ModelRoute } from "@earendil-works/pi-coding-agent";
-import { CONTEXT_WINDOW, PROVIDER_NAME, buildProviderConfig, contextWindowFor } from "../src/provider";
-import { MAX_OUTPUT_TOKENS } from "../src/output-limit";
-import { ULTRAFAST_CATALOG_ID, ULTRAFAST_PICKER_ID, createUltrafastExtension } from "../src/ultrafast";
-import { freeModelBase, headerLines } from "../src/header";
-import { pickerModelName } from "../src/pi-launch";
 import { footerLines, shortModelName } from "../src/footer-align";
+import { freeModelBase, headerLines } from "../src/header";
+import { MAX_OUTPUT_TOKENS } from "../src/output-limit";
+import { pickerModelName } from "../src/pi-launch";
+import { buildProviderConfig, CONTEXT_WINDOW, contextWindowFor, PROVIDER_NAME } from "../src/provider";
+import { createUltrafastExtension, ULTRAFAST_CATALOG_ID, ULTRAFAST_PICKER_ID } from "../src/ultrafast";
 
 const label = "DeepSeek V4.1 Flash Ultrafast 🔥🔥🔥 · ~324x usage";
 
@@ -43,7 +43,15 @@ describe("Ultrafast virtual model", () => {
     let definition: { route: (request: unknown, ctx: unknown) => ModelRoute } | undefined;
     const pi = { registerVirtualModel: (value: typeof definition) => (definition = value) };
     inlineFactory(createUltrafastExtension(catalogModel()))(pi as unknown as ExtensionAPI);
-    const route = definition!.route({}, { modelRegistry: { find: (provider: string, id: string) => provider === PROVIDER_NAME && id === ULTRAFAST_CATALOG_ID ? physical : undefined } });
+    const route = definition!.route(
+      {},
+      {
+        modelRegistry: {
+          find: (provider: string, id: string) =>
+            provider === PROVIDER_NAME && id === ULTRAFAST_CATALOG_ID ? physical : undefined,
+        },
+      },
+    );
     expect(route.model.id).toBe(ULTRAFAST_CATALOG_ID);
   });
 
@@ -53,7 +61,10 @@ describe("Ultrafast virtual model", () => {
     expect(name).toBe(label);
     expect(freeModelBase(name)).toBeUndefined();
     expect(headerLines({ fg: (_c, text) => text, bold: (text) => text }, name!, 120).join("\n")).toContain(label);
-    const footer = footerLines(["~/project", "stats", "100 credits left today"], 80, { model: shortModelName(name), free: freeModelBase(name) !== undefined });
+    const footer = footerLines(["~/project", "stats", "100 credits left today"], 80, {
+      model: shortModelName(name),
+      free: freeModelBase(name) !== undefined,
+    });
     expect(footer.join("\n")).not.toContain("free");
   });
 });
@@ -76,7 +87,13 @@ describe("per-model context window", () => {
     expect(contextWindowFor("some-new-model")).toBe(262_144);
   });
   test("the provider config reports each model's window to pi", () => {
-    const cfg = buildProviderConfig("https://x", "jwt", "sid", [{ id: "deepseek-v4-pro", name: "p" }, { id: "m", name: "m" }, { id: "ling-3.0-flash", name: "l" }]);
-    expect((cfg.models as Array<{ contextWindow: number }>).map((m) => m.contextWindow)).toEqual([850_000, 262_144, 262_144]);
+    const cfg = buildProviderConfig("https://x", "jwt", "sid", [
+      { id: "deepseek-v4-pro", name: "p" },
+      { id: "m", name: "m" },
+      { id: "ling-3.0-flash", name: "l" },
+    ]);
+    expect((cfg.models as Array<{ contextWindow: number }>).map((m) => m.contextWindow)).toEqual([
+      850_000, 262_144, 262_144,
+    ]);
   });
 });

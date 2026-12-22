@@ -2,21 +2,28 @@
 // lifecycle/UI hooks (session_start, turn_end, session_shutdown). Ad content
 // is rendered in the terminal through ctx.ui.setWidget.
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
-import { loadConfig } from "./config";
-import type { AdsDeps, AdTrigger } from "./api";
-import { createBannerRenderer } from "./banner";
-import { createInlineRenderer } from "./inline";
-import type { AdScreen } from "./screen";
-import { renderMeter } from "./meter";
-import { isByoModel, isFreePiRequest } from "./byo";
-import { BYO_INPUT_ENTRY, byoInputData, latestPairIsPrivate } from "./api";
-import { TURN_HEADER, createTurnHeaderExtension, currentTurnId, setByoRun, startTurn, takeRenderedAdToken } from "./turn";
-import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT, AD_TOKEN_HEADER } from "@freepi/shared/constants";
 import type { MeResponse } from "@freepi/shared/api";
+import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT, AD_TOKEN_HEADER } from "@freepi/shared/constants";
+import type { AdsDeps, AdTrigger } from "./api";
+import { BYO_INPUT_ENTRY, byoInputData, latestPairIsPrivate } from "./api";
+import { createBannerRenderer } from "./banner";
+import { isByoModel, isFreePiRequest } from "./byo";
+import { loadConfig } from "./config";
+import { createInlineRenderer } from "./inline";
+import { renderMeter } from "./meter";
+import type { AdScreen } from "./screen";
+import {
+  createTurnHeaderExtension,
+  currentTurnId,
+  setByoRun,
+  startTurn,
+  TURN_HEADER,
+  takeRenderedAdToken,
+} from "./turn";
 
-export { createTurnHeaderExtension };
-export { BYO_PROVIDER_IDS, freePiRequestScope, isByoModel, isByoProvider, isFreePiRequest } from "./byo";
 export { BYO_INPUT_ENTRY, BYO_SUMMARY_ENTRY, latestPairIsPrivate, privateMessageIndexes } from "./api";
+export { BYO_PROVIDER_IDS, freePiRequestScope, isByoModel, isByoProvider, isFreePiRequest } from "./byo";
+export { createTurnHeaderExtension };
 
 /**
  * Owner decision 2026-11-11: ads are requested only when a person sends a message (plus the launch ad). Set true to bring back
@@ -127,7 +134,13 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
       // The current run (from a user message until pi settles: queued follow-ups and retries included) started on the user's own key.
       // `escalated`: it has since used something free-pi serves, so it shows an ad. Counted once, when the run settles.
       let byoRun: { provider: string; escalated: boolean } | undefined;
-      const renderBanner = async (ctx: ExtensionContext, trigger: AdTrigger, force = false, prompt?: string, noContext = false) => {
+      const renderBanner = async (
+        ctx: ExtensionContext,
+        trigger: AdTrigger,
+        force = false,
+        prompt?: string,
+        noContext = false,
+      ) => {
         if (stopped) return;
         if (!force && (bannerInFlight || Date.now() - lastBannerAt < BANNER_MIN_REFRESH_MS)) return;
         bannerInFlight = true;
@@ -190,9 +203,11 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
       // The launch ad covers the first message only while it is still that account's and still fresh (a /login after the guest
       // start, or a long wait before the first prompt, means the first message needs its own request).
       const LAUNCH_AD_MAX_AGE_MS = 60 * 60_000;
-      const isPrivateTeeModel = (model: { provider?: string } | undefined): boolean => model?.provider === "free-pi-private";
+      const isPrivateTeeModel = (model: { provider?: string } | undefined): boolean =>
+        model?.provider === "free-pi-private";
       const settleRun = () => {
-        if (byoRun && !byoRun.escalated && !isPrivateTeeModel({ provider: byoRun.provider })) opts.onByoTurn?.(byoRun.provider);
+        if (byoRun && !byoRun.escalated && !isPrivateTeeModel({ provider: byoRun.provider }))
+          opts.onByoTurn?.(byoRun.provider);
         byoRun = undefined;
         setByoRun(false);
       };
@@ -236,7 +251,8 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
       // A message typed while a run is active (steer or follow-up) is queued by pi without a new run start; it is still a user message.
       pi.on("input", (event, ctx) => {
         const e = event as { streamingBehavior?: string; source?: string; text?: string };
-        if (e.streamingBehavior && e.source !== "extension") return newMessage(ctx, e.text, true).then(() => ({ action: "continue" as const }));
+        if (e.streamingBehavior && e.source !== "extension")
+          return newMessage(ctx, e.text, true).then(() => ({ action: "continue" as const }));
         return { action: "continue" as const };
       });
 

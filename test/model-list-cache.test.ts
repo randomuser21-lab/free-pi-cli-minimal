@@ -2,11 +2,18 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ClientVersionCheck } from "../src/update-check";
 import { NO_LIST_NOTE, STALE_LIST_NOTE, withModelListFallback } from "../src/model-list-cache";
+import type { ClientVersionCheck } from "../src/update-check";
 
-const FULL = [{ id: "a", name: "A" }, { id: "b", name: "B" }];
-const good = (extra: Partial<ClientVersionCheck> = {}): ClientVersionCheck => ({ action: "ok", models: FULL, ...extra });
+const FULL = [
+  { id: "a", name: "A" },
+  { id: "b", name: "B" },
+];
+const good = (extra: Partial<ClientVersionCheck> = {}): ClientVersionCheck => ({
+  action: "ok",
+  models: FULL,
+  ...extra,
+});
 const bad: ClientVersionCheck = { action: "ok", failed: true };
 
 let dir: string;
@@ -114,14 +121,22 @@ describe("withModelListFallback", () => {
   });
 
   test("an unwritable agentDir does not break a good check", async () => {
-    const s = withModelListFallback({ check: async () => good(), agentDir: join(dir, "model-list-cache.json", "x"), origin: "o", addNote: () => {}, dropNote: () => {} });
+    const s = withModelListFallback({
+      check: async () => good(),
+      agentDir: join(dir, "model-list-cache.json", "x"),
+      origin: "o",
+      addNote: () => {},
+      dropNote: () => {},
+    });
     expect((await s("tok")).models).toEqual(FULL);
   });
 
   test("a refreshed JWT for the same sub reuses the cached list on timeout while a different sub cannot", async () => {
-    const fakeJwt = (sub: string) =>
-      `h.${Buffer.from(JSON.stringify({ sub })).toString("base64url")}.s`;
-    const withCheckpoint = [{ id: "a", name: "A", checkpoint: "1214" }, { id: "b", name: "B" }];
+    const fakeJwt = (sub: string) => `h.${Buffer.from(JSON.stringify({ sub })).toString("base64url")}.s`;
+    const withCheckpoint = [
+      { id: "a", name: "A", checkpoint: "1214" },
+      { id: "b", name: "B" },
+    ];
     await setup([good({ models: withCheckpoint })]).check(fakeJwt("user-1"));
 
     const sameUser = setup([bad]);
@@ -187,7 +202,9 @@ describe("withModelListFallback", () => {
               return { action: "ok", models: FULL, model: "a" };
             }
             const hang = ((_u: unknown, init: RequestInit) =>
-              new Promise((_r, rej) => init.signal!.addEventListener("abort", () => rej(new Error("timeout"))))) as unknown as typeof fetch;
+              new Promise((_r, rej) =>
+                init.signal!.addEventListener("abort", () => rej(new Error("timeout"))),
+              )) as unknown as typeof fetch;
             return checkClientVersion(url, ver, hang, jwt, 10);
           },
           launchPi: async (opts) => {

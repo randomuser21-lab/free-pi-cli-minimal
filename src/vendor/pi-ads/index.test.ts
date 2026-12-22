@@ -2,8 +2,8 @@
 // timer. The same x-turn-id rides on that turn's ad request and on every completion request.
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { REFRESH_ON_TURN_END, createAdsExtension, freePiRequestScope } from "./index";
 import { adContextHeader, BYO_INPUT_ENTRY, byoInputData, latestPairIsPrivate, privateMessageIndexes } from "./api";
+import { createAdsExtension, freePiRequestScope, REFRESH_ON_TURN_END } from "./index";
 
 const whenTurnEndRefreshes = REFRESH_ON_TURN_END ? test : test.skip;
 const whenNoTurnEndRefresh = REFRESH_ON_TURN_END ? test.skip : test;
@@ -30,22 +30,42 @@ async function setup(bannerGate?: () => Promise<void> | undefined, tools = ["web
   const handlers = new Map<string, Handler>();
   // The session, as pi keeps it: appendEntry adds a custom entry, like pi's SessionManager.
   const branch: Array<Record<string, unknown>> = [];
-  const pi = { on: (e: string, h: Handler) => handlers.set(e, h), appendEntry: (customType: string, data: unknown) => void branch.push({ type: "custom", customType, data }) } as unknown as ExtensionAPI;
+  const pi = {
+    on: (e: string, h: Handler) => handlers.set(e, h),
+    appendEntry: (customType: string, data: unknown) => void branch.push({ type: "custom", customType, data }),
+  } as unknown as ExtensionAPI;
   const ctx = {
     model: { provider: "free-pi", id: "m" },
     sessionManager: { getBranch: () => branch },
-    ui: { notify: (m: string) => void notes.push(m), setStatus: () => {}, setWidget: (_id: string, w: unknown) => void widgets.push(w), theme: { fg: (_c: string, t: string) => t, bold: (t: string) => t } },
+    ui: {
+      notify: (m: string) => void notes.push(m),
+      setStatus: () => {},
+      setWidget: (_id: string, w: unknown) => void widgets.push(w),
+      theme: { fg: (_c: string, t: string) => t, bold: (t: string) => t },
+    },
   } as unknown as ExtensionContext & { model: { provider: string; id: string } };
   const byoTurns: string[] = [];
   const notes: string[] = [];
   const widgets: unknown[] = [];
-  const adRequests: Array<{ slot: string | null; turn: string | null; session: string | null; trigger: string | null; context: string | null }> = [];
+  const adRequests: Array<{
+    slot: string | null;
+    turn: string | null;
+    session: string | null;
+    trigger: string | null;
+    context: string | null;
+  }> = [];
   let impressions = 0;
   const fetchImpl = (async (input: string, init?: RequestInit) => {
     const url = new URL(input.toString());
     if (url.pathname === "/ads/next") {
       const h = new Headers(init?.headers);
-      adRequests.push({ slot: url.searchParams.get("slot"), turn: h.get("x-turn-id"), session: h.get("x-session-id"), trigger: h.get("x-ad-trigger"), context: h.get("x-ad-context") });
+      adRequests.push({
+        slot: url.searchParams.get("slot"),
+        turn: h.get("x-turn-id"),
+        session: h.get("x-session-id"),
+        trigger: h.get("x-ad-trigger"),
+        context: h.get("x-ad-context"),
+      });
       await bannerGate?.();
       return adResponse();
     }
@@ -60,7 +80,15 @@ async function setup(bannerGate?: () => Promise<void> | undefined, tools = ["web
     return 0;
   }) as unknown as typeof setInterval;
   let token = "jwt";
-  const ext = createAdsExtension({ baseUrl: "https://api.test", getToken: () => token, sessionId: "s", fetchImpl, adContext: { redact: (x: string) => x }, freePiTools: tools, onByoTurn: (p) => byoTurns.push(p) }) as unknown as { factory: (pi: ExtensionAPI) => void; toolGate: { factory: (pi: ExtensionAPI) => void } };
+  const ext = createAdsExtension({
+    baseUrl: "https://api.test",
+    getToken: () => token,
+    sessionId: "s",
+    fetchImpl,
+    adContext: { redact: (x: string) => x },
+    freePiTools: tools,
+    onByoTurn: (p) => byoTurns.push(p),
+  }) as unknown as { factory: (pi: ExtensionAPI) => void; toolGate: { factory: (pi: ExtensionAPI) => void } };
   ext.factory(pi);
   // The main extension listens to no tool event: escalation lives in the gate, registered after every guard (see toolGate).
   const mainToolEvents = ["tool_call", "tool_execution_start"].filter((e) => handlers.has(e));
@@ -172,30 +200,33 @@ describe("one ad request per user message", () => {
     t.shutdown();
   });
 
-  whenTurnEndRefreshes("turn_end refreshes at most once a minute inside a turn, all under the turn's id; a new message always requests", async () => {
-    const t = await setup();
-    await t.userMessage();
-    await t.userMessage(); // request 2, turn T
-    const turn = t.completionTurn();
-    for (let i = 0; i < 5; i++) {
-      t.advance(10_000);
-      await t.toolStep(); // 10..50 s after the message's request: throttled
-    }
-    expect(t.adRequests).toHaveLength(2);
-    t.advance(15_000); // 65 s since the last request
-    await t.toolStep();
-    expect(t.adRequests).toHaveLength(3);
-    expect(t.adRequests[2]!.turn).toBe(turn);
-    t.advance(1_000);
-    await t.toolStep(); // 1 s after that refresh
-    expect(t.adRequests).toHaveLength(3);
-    t.advance(1_000);
-    await t.userMessage(); // a new message goes out even inside the minute, with a fresh id
-    expect(t.adRequests).toHaveLength(4);
-    expect(t.adRequests[3]!.turn).not.toBe(turn);
-    expect(t.completionTurn()).toBe(t.adRequests[3]!.turn!);
-    t.shutdown();
-  });
+  whenTurnEndRefreshes(
+    "turn_end refreshes at most once a minute inside a turn, all under the turn's id; a new message always requests",
+    async () => {
+      const t = await setup();
+      await t.userMessage();
+      await t.userMessage(); // request 2, turn T
+      const turn = t.completionTurn();
+      for (let i = 0; i < 5; i++) {
+        t.advance(10_000);
+        await t.toolStep(); // 10..50 s after the message's request: throttled
+      }
+      expect(t.adRequests).toHaveLength(2);
+      t.advance(15_000); // 65 s since the last request
+      await t.toolStep();
+      expect(t.adRequests).toHaveLength(3);
+      expect(t.adRequests[2]!.turn).toBe(turn);
+      t.advance(1_000);
+      await t.toolStep(); // 1 s after that refresh
+      expect(t.adRequests).toHaveLength(3);
+      t.advance(1_000);
+      await t.userMessage(); // a new message goes out even inside the minute, with a fresh id
+      expect(t.adRequests).toHaveLength(4);
+      expect(t.adRequests[3]!.turn).not.toBe(turn);
+      expect(t.completionTurn()).toBe(t.adRequests[3]!.turn!);
+      t.shutdown();
+    },
+  );
 
   whenTurnEndRefreshes("a 40-minute run of model turns refreshes about once a minute, never inline", async () => {
     const t = await setup();
@@ -305,7 +336,13 @@ describe("meter refresh hook", () => {
     } as unknown as ExtensionContext;
     let token = "guest-jwt";
     const me = (credits: number) =>
-      Response.json({ remaining_usd_today: 1, remaining_credits_today: credits, allowance_credits: 15000, refill_at: "2099-01-01T00:00:00Z", lane: "standard" });
+      Response.json({
+        remaining_usd_today: 1,
+        remaining_credits_today: credits,
+        allowance_credits: 15000,
+        refill_at: "2099-01-01T00:00:00Z",
+        lane: "standard",
+      });
     const fetchImpl = (async (input: string, init?: RequestInit) => {
       const url = new URL(input.toString());
       if (url.pathname === "/me") {
@@ -343,18 +380,38 @@ describe("startup /me snapshot", () => {
     const pi = { on: (e: string, h: Handler) => handlers.set(e, h) } as unknown as ExtensionAPI;
     const statuses: Array<string | undefined> = [];
     const ctx = {
-      ui: { setStatus: (_k: string, v: string | undefined) => statuses.push(v), setWidget: () => {}, theme: { fg: (_c: string, t: string) => t, bold: (t: string) => t } },
+      ui: {
+        setStatus: (_k: string, v: string | undefined) => statuses.push(v),
+        setWidget: () => {},
+        theme: { fg: (_c: string, t: string) => t, bold: (t: string) => t },
+      },
     } as unknown as ExtensionContext;
-    const body = (credits: number) => ({ remaining_usd_today: 1, remaining_credits_today: credits, allowance_credits: 15000, refill_at: "2099-01-01T00:00:00Z", lane: "standard" });
+    const body = (credits: number) => ({
+      remaining_usd_today: 1,
+      remaining_credits_today: credits,
+      allowance_credits: 15000,
+      refill_at: "2099-01-01T00:00:00Z",
+      lane: "standard",
+    });
     let meRequests = 0;
     const fetchImpl = (async (input: string) => {
-      if (new URL(input.toString()).pathname === "/me") { meRequests++; return Response.json(body(400)); }
+      if (new URL(input.toString()).pathname === "/me") {
+        meRequests++;
+        return Response.json(body(400));
+      }
       return new Response(null, { status: 204 });
     }) as unknown as typeof fetch;
     let snapshot: ReturnType<typeof body> | undefined = body(15000);
     const ext = createAdsExtension({
-      baseUrl: "https://api.test", getToken: () => "t", sessionId: "s", fetchImpl,
-      initialMe: () => { const s = snapshot; snapshot = undefined; return s as never; },
+      baseUrl: "https://api.test",
+      getToken: () => "t",
+      sessionId: "s",
+      fetchImpl,
+      initialMe: () => {
+        const s = snapshot;
+        snapshot = undefined;
+        return s as never;
+      },
     }) as { factory: (pi: ExtensionAPI) => void };
     ext.factory(pi);
     const realInterval = globalThis.setInterval;
@@ -482,7 +539,10 @@ describe("bring your own key: no ads on a turn that runs only on the user's key"
   });
 });
 
-const entry = (role: string, text: string, provider?: string) => ({ type: "message", message: { role, content: text, ...(provider ? { provider } : {}) } });
+const entry = (role: string, text: string, provider?: string) => ({
+  type: "message",
+  message: { role, content: text, ...(provider ? { provider } : {}) },
+});
 
 describe("ad context never includes conversation held on the user's own key", () => {
   const decode = (h: string) => JSON.parse(Buffer.from(h, "base64url").toString());
@@ -509,17 +569,44 @@ describe("ad context never includes conversation held on the user's own key", ()
   const modelChange = (provider: string) => ({ type: "model_change", provider, modelId: "m" });
   test("an unanswered BYO message (killed mid-turn, then /resume) is private by the model selected when it was sent", () => {
     // What /resume loads: pi's start-model entry, earlier free-pi talk, a switch to the user's key, and a prompt with no reply yet.
-    const resumed = [modelChange("free-pi"), entry("user", "free question"), entry("assistant", "free answer", "free-pi"), modelChange("openai"), entry("user", "SECRET unanswered")];
+    const resumed = [
+      modelChange("free-pi"),
+      entry("user", "free question"),
+      entry("assistant", "free answer", "free-pi"),
+      modelChange("openai"),
+      entry("user", "SECRET unanswered"),
+    ];
     const header = adContextHeader(deps, { sessionManager: { getBranch: () => resumed } } as never)!;
     expect(decode(header)).toEqual({ user: "free question", assistant: "free answer" });
     // Without the switch entry (old sessions), the marker recorded at input time decides.
-    const marked = [entry("user", "free question"), entry("assistant", "free answer", "free-pi"), { type: "custom", customType: BYO_INPUT_ENTRY, data: byoInputData("SECRET unanswered") }, entry("user", "SECRET unanswered")];
-    expect(Buffer.from(adContextHeader(deps, { sessionManager: { getBranch: () => marked } } as never)!, "base64url").toString()).not.toContain("SECRET");
+    const marked = [
+      entry("user", "free question"),
+      entry("assistant", "free answer", "free-pi"),
+      { type: "custom", customType: BYO_INPUT_ENTRY, data: byoInputData("SECRET unanswered") },
+      entry("user", "SECRET unanswered"),
+    ];
+    expect(
+      Buffer.from(
+        adContextHeader(deps, { sessionManager: { getBranch: () => marked } } as never)!,
+        "base64url",
+      ).toString(),
+    ).not.toContain("SECRET");
   });
 
   test("a message queued on the user's key during a free-pi run is private when it is delivered later", () => {
-    const branch = [modelChange("free-pi"), entry("user", "free task"), { type: "custom", customType: BYO_INPUT_ENTRY, data: byoInputData("SECRET follow-up") }, entry("assistant", "working", "free-pi"), entry("user", "SECRET follow-up")];
-    expect(Buffer.from(adContextHeader(deps, { sessionManager: { getBranch: () => branch } } as never)!, "base64url").toString()).not.toContain("SECRET");
+    const branch = [
+      modelChange("free-pi"),
+      entry("user", "free task"),
+      { type: "custom", customType: BYO_INPUT_ENTRY, data: byoInputData("SECRET follow-up") },
+      entry("assistant", "working", "free-pi"),
+      entry("user", "SECRET follow-up"),
+    ];
+    expect(
+      Buffer.from(
+        adContextHeader(deps, { sessionManager: { getBranch: () => branch } } as never)!,
+        "base64url",
+      ).toString(),
+    ).not.toContain("SECRET");
     expect(latestPairIsPrivate(branch)).toBe(true);
   });
 });
@@ -537,7 +624,12 @@ describe("free-pi credentials and headers are bound to the request, not to a hea
 describe("BYO turns never feed the server's remembered ad context", () => {
   test("the first free-pi completion after a BYO reply says x-ad-context: none; the next one, after a free-pi reply, does not", async () => {
     const t = await setup();
-    t.branch.push({ type: "model_change", provider: "openai" }, entry("user", "SECRET q"), entry("assistant", "SECRET a", "openai"), { type: "model_change", provider: "free-pi" });
+    t.branch.push(
+      { type: "model_change", provider: "openai" },
+      entry("user", "SECRET q"),
+      entry("assistant", "SECRET a", "openai"),
+      { type: "model_change", provider: "free-pi" },
+    );
     t.setModel("free-pi");
     await t.userMessage("next");
     t.branch.push(entry("user", "next"));
@@ -611,9 +703,17 @@ describe("third review: each queued BYO message stays private on its own, and on
     await t.queuedMessage("SECRET second");
     t.setModel("free-pi"); // switched before delivery
     await t.queuedMessage("free follow-up");
-    t.branch.push({ type: "model_change", provider: "free-pi" }, entry("assistant", "working", "free-pi"), entry("user", "SECRET first"), entry("user", "free follow-up"), entry("user", "SECRET second"));
+    t.branch.push(
+      { type: "model_change", provider: "free-pi" },
+      entry("assistant", "working", "free-pi"),
+      entry("user", "SECRET first"),
+      entry("user", "free follow-up"),
+      entry("user", "SECRET second"),
+    );
     const priv = privateMessageIndexes(t.branch);
-    const texts = t.branch.map((e, i) => (priv.has(i) ? (e as { message?: { content?: string } }).message?.content : undefined)).filter(Boolean);
+    const texts = t.branch
+      .map((e, i) => (priv.has(i) ? (e as { message?: { content?: string } }).message?.content : undefined))
+      .filter(Boolean);
     expect(texts).toEqual(["SECRET first", "SECRET second"]);
     t.shutdown();
   });
@@ -629,7 +729,10 @@ describe("third review: each queued BYO message stays private on its own, and on
     t.branch.push(
       { type: "model_change", provider: "free-pi" },
       entry("user", "ordinary free follow-up"),
-      entry("user", '<skill name="review" location="/x/SKILL.md">\nReferences are relative to /x.\n\nReview carefully.\n</skill>\n\nSECRET args'),
+      entry(
+        "user",
+        '<skill name="review" location="/x/SKILL.md">\nReferences are relative to /x.\n\nReview carefully.\n</skill>\n\nSECRET args',
+      ),
     );
     const priv = privateMessageIndexes(t.branch);
     expect(priv.has(t.branch.length - 2)).toBe(false);
@@ -676,7 +779,10 @@ describe("BYO UX: say why an ad came back on a turn on the user's key (P13)", ()
 });
 
 describe("privacy leads: templates and branch summaries", () => {
-  const msg = (role: string, text: string, extra: Record<string, unknown> = {}) => ({ type: "message", message: { role, content: text, ...extra } });
+  const msg = (role: string, text: string, extra: Record<string, unknown> = {}) => ({
+    type: "message",
+    message: { role, content: text, ...extra },
+  });
   test("a queued own-key /template, expanded beyond recognition, stays private after a provider switch (P2)", async () => {
     const { BYO_INPUT_ENTRY, byoInputData, privateMessageIndexes } = await import("./api");
     const branch = [
@@ -707,7 +813,10 @@ describe("privacy leads: templates and branch summaries", () => {
     const priv = privateMessageIndexes(branch as never);
     expect(priv.has(1)).toBe(true);
     expect(priv.size).toBeGreaterThan(0);
-    const header = adContextHeader({ baseUrl: "x", getToken: () => "t", adContext: { redact: (x: string) => x } } as never, { sessionManager: { getBranch: () => branch } } as never)!;
+    const header = adContextHeader(
+      { baseUrl: "x", getToken: () => "t", adContext: { redact: (x: string) => x } } as never,
+      { sessionManager: { getBranch: () => branch } } as never,
+    )!;
     expect(Buffer.from(header, "base64url").toString()).not.toContain("SECRET");
   });
 });

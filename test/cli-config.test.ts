@@ -45,7 +45,12 @@ describe("writeSpendBonusCredits — the config file's only writer, never throws
   test("keeps the other keys (autoUpdate, choicePrompts)", () => {
     const path = tempConfigPath(JSON.stringify({ autoUpdate: false, choicePrompts: false, unrelated: [1, 2] }));
     expect(writeSpendBonusCredits(path, true)).toBe(true);
-    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ autoUpdate: false, choicePrompts: false, unrelated: [1, 2], spendBonusCredits: true });
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+      autoUpdate: false,
+      choicePrompts: false,
+      unrelated: [1, 2],
+      spendBonusCredits: true,
+    });
   });
 
   test("false flips an existing true back to ask", () => {

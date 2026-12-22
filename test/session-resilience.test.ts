@@ -68,7 +68,14 @@ describe("session transcript resilience (#2683)", () => {
       api: "openai-completions",
       provider: "free-pi",
       model: "deepseek-v4-flash",
-      usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      usage: {
+        input: 10,
+        output: 5,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 15,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
       stopReason: "stop",
       timestamp: 2,
     });
@@ -191,7 +198,9 @@ describe("ExtensionRunner clone/OOM resilience (#2499)", () => {
   });
 
   test("isCloneOrMemoryError detects DataCloneError, ERR_OUT_OF_MEMORY, and OOM RangeErrors", () => {
-    expect(isCloneOrMemoryError(new DOMException("Data cannot be cloned, out of memory.", "DataCloneError"))).toBe(true);
+    expect(isCloneOrMemoryError(new DOMException("Data cannot be cloned, out of memory.", "DataCloneError"))).toBe(
+      true,
+    );
     expect(isCloneOrMemoryError(Object.assign(new Error("heap"), { code: "ERR_OUT_OF_MEMORY" }))).toBe(true);
     expect(isCloneOrMemoryError(new RangeError("Invalid array length"))).toBe(true);
     expect(isCloneOrMemoryError(new TypeError("cannot read property"))).toBe(false);

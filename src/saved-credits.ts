@@ -3,7 +3,7 @@
 // premium (a `premium_only` model, billed even with allowance left). `ask` is the default; strict
 // `{"spendBonusCredits": true}` in ~/.free-pi/config.json is `auto` (cli-config.ts). Any failure — the /me read, the
 // select, an exception in the caller — sends without asking: this guard never blocks a turn because of its own failure.
-import { DEFENSE_PROVIDER_NAME, type CatalogModel } from "./provider";
+import { type CatalogModel, DEFENSE_PROVIDER_NAME } from "./provider";
 import { ULTRAFAST_CATALOG_ID, ULTRAFAST_LEGACY_PICKER_ID, ULTRAFAST_PICKER_ID } from "./ultrafast";
 
 export type SpendMode = "ask" | "auto";
@@ -16,7 +16,8 @@ export const SAVED_CREDITS_OPTIONS: string[] = [USE_THEM, NOT_NOW, ALWAYS_USE_TH
 export const AUTO_NOTIFY = "Saved credits will be used without asking.";
 export const AUTO_SAVE_FAILED_NOTIFY = "Could not save that setting, so you will be asked again next time.";
 export const NOT_SENT_NOTIFY = "Not sent. Your credits are untouched and your message is back in the editor.";
-export const SPEND_BONUS_DESCRIPTION = "Ask before a message uses credits you bought or were given, or use them automatically.";
+export const SPEND_BONUS_DESCRIPTION =
+  "Ask before a message uses credits you bought or were given, or use them automatically.";
 
 /** The /me balances the rule reads; each field is independently optional — a missing or non-number value counts as 0 for its case only. */
 export interface SavedCreditBalances {
@@ -80,7 +81,8 @@ export function createSavedCreditsGuard(opts: {
       // A model on the user's own key is not billed in credits; free-pi-defense and free-pi-private bill the same wallets.
       if (!model?.id || (model.provider !== opts.providerName && model.provider !== DEFENSE_PROVIDER_NAME)) return send;
       // The ultrafast picker ids are virtual aliases of one catalog row (ultrafast.ts); ask on that row's access.
-      const catalogId = model.id === ULTRAFAST_PICKER_ID || model.id === ULTRAFAST_LEGACY_PICKER_ID ? ULTRAFAST_CATALOG_ID : model.id;
+      const catalogId =
+        model.id === ULTRAFAST_PICKER_ID || model.id === ULTRAFAST_LEGACY_PICKER_ID ? ULTRAFAST_CATALOG_ID : model.id;
       const entry = opts.models().find((m) => m.id === catalogId);
       const access = entry?.access;
       if (!entry || (access !== "free" && access !== "premium_only")) return send;
@@ -106,7 +108,11 @@ export function createSavedCreditsGuard(opts: {
       } catch {
         return send; // a balance read that fails never blocks a turn
       }
-      const atStake = !balances ? 0 : savedList ? savedCreditsAtStake("premium_only", balances) : savedCreditsAtStake(access, balances);
+      const atStake = !balances
+        ? 0
+        : savedList
+          ? savedCreditsAtStake("premium_only", balances)
+          : savedCreditsAtStake(access, balances);
       if (atStake <= 0) return send;
       const left = atStake.toLocaleString("en-US");
       const title = savedList
@@ -160,7 +166,11 @@ export async function fetchSavedCreditBalances(opts: {
       signal: AbortSignal.timeout(3_000),
     });
     if (!res.ok) return undefined;
-    const me = (await res.json()) as { remaining_credits_today?: unknown; bonus_credits?: unknown; premium_credits?: unknown } | null;
+    const me = (await res.json()) as {
+      remaining_credits_today?: unknown;
+      bonus_credits?: unknown;
+      premium_credits?: unknown;
+    } | null;
     if (me === null || typeof me !== "object") return undefined;
     const balances: SavedCreditBalances = {};
     if (typeof me.remaining_credits_today === "number") balances.remaining_credits_today = me.remaining_credits_today;

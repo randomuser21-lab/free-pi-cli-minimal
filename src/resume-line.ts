@@ -22,7 +22,8 @@ const RESUME_LABEL = "To resume this session:";
  * `pi` command word — bounded by whitespace so a later "pi" in prose is never
  * touched.
  */
-const RESUME_COMMAND_RE = /(To resume this session:(?:\u001b\[[0-9;]*m|\s)*)pi(?=\s)( --session-dir (?:'(?:[^']|'\\'')*'|\S+))?/g;
+const RESUME_COMMAND_RE =
+  /(To resume this session:(?:\u001b\[[0-9;]*m|\s)*)pi(?=\s)( --session-dir (?:'(?:[^']|'\\'')*'|\S+))?/g;
 
 /**
  * Rewrites pi's `pi --session <id>` resume command into free-pi-cli's

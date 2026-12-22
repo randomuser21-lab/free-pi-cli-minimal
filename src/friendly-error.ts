@@ -18,7 +18,10 @@ export function friendlyStatus(status: number, audience: Audience = "user", mess
       : "Your Freepi sign-in has expired. Run /login.";
   }
   if (message?.trim()) return message.trim(); // e.g. global_cap 503 "Back in 720 min": keep the real wait
-  if (status === 499) return audience === "model" ? "The request was interrupted before it finished." : "The request was interrupted before it finished. You can send your message again.";
+  if (status === 499)
+    return audience === "model"
+      ? "The request was interrupted before it finished."
+      : "The request was interrupted before it finished. You can send your message again.";
   if (status >= 500) return `Freepi is having trouble right now (HTTP ${status}). Try again in a minute.`;
   return `Freepi could not complete the request (HTTP ${status}).`;
 }

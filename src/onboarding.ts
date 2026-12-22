@@ -40,7 +40,16 @@ export function showIntro(log: (message: string) => void, env: NodeJS.ProcessEnv
 // far more often than ones in a brand-new folder.
 export const FIRST_TASK_EXPERIMENT = "retain.first_task";
 
-const PROJECT_MARKERS = [".git", "package.json", "pyproject.toml", "Cargo.toml", "go.mod", "pom.xml", "Gemfile", "composer.json"];
+const PROJECT_MARKERS = [
+  ".git",
+  "package.json",
+  "pyproject.toml",
+  "Cargo.toml",
+  "go.mod",
+  "pom.xml",
+  "Gemfile",
+  "composer.json",
+];
 
 export type FolderKind = "project" | "empty" | "general";
 

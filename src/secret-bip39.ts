@@ -43,12 +43,7 @@ function isValidBase58Check(input: string): Uint8Array | undefined {
   const checksum = decoded.subarray(decoded.length - 4);
   const hash1 = createHash("sha256").update(payload).digest();
   const hash2 = createHash("sha256").update(hash1).digest();
-  if (
-    hash2[0] === checksum[0] &&
-    hash2[1] === checksum[1] &&
-    hash2[2] === checksum[2] &&
-    hash2[3] === checksum[3]
-  ) {
+  if (hash2[0] === checksum[0] && hash2[1] === checksum[1] && hash2[2] === checksum[2] && hash2[3] === checksum[3]) {
     return payload;
   }
   return undefined;
@@ -56,11 +51,14 @@ function isValidBase58Check(input: string): Uint8Array | undefined {
 
 const WIF_CANDIDATE = /\b[5KL9c][1-9A-HJ-NP-Za-km-z]{50,51}\b/g;
 const XPRV_CANDIDATE = /\b[xyzt]prv[1-9A-HJ-NP-Za-km-z]{100,115}\b/g;
-const BECH32_SECRET = /\b(?:nsec1[02-9ac-hj-np-z]{58}|AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}|suiprivkey1[02-9ac-hj-np-z]{58,64})\b/g;
+const BECH32_SECRET =
+  /\b(?:nsec1[02-9ac-hj-np-z]{58}|AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}|suiprivkey1[02-9ac-hj-np-z]{58,64})\b/g;
 const SOLANA_KEYPAIR = /\[\s*\d{1,3}(?:\s*,\s*\d{1,3}){63}\s*\]/g;
 const EVM_HEX_KEY = /\b(?:0x)?[0-9a-fA-F]{64}\b/g;
-const KEY_CONTEXT = /(?:private[_ -]?key|priv[_ -]?key|secret[_ -]?key|wallet[_ -]?key|signer|deployer|keystore|eth[_ -]?key|evm[_ -]?key|foundry|hardhat)/i;
-const MNEMONIC_CONTEXT = /(?:mnemonic|seed[_ -]?phrase|recovery[_ -]?phrase|secret[_ -]?phrase|wallet[_ -]?phrase|bip[- ]?39|passphrase)/i;
+const KEY_CONTEXT =
+  /(?:private[_ -]?key|priv[_ -]?key|secret[_ -]?key|wallet[_ -]?key|signer|deployer|keystore|eth[_ -]?key|evm[_ -]?key|foundry|hardhat)/i;
+const MNEMONIC_CONTEXT =
+  /(?:mnemonic|seed[_ -]?phrase|recovery[_ -]?phrase|secret[_ -]?phrase|wallet[_ -]?phrase|bip[- ]?39|passphrase)/i;
 const MNEMONIC_RUN = /\b[a-z]{3,8}(?:[ \t]+[a-z]{3,8}){11,23}\b/g;
 
 export function scanCryptoSpans(text: string): SecretSpan[] {

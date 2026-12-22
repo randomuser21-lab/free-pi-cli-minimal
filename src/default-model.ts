@@ -110,7 +110,10 @@ export async function withoutModelPersistence<T>(fn: () => Promise<T> | T): Prom
 }
 
 /** Persists a chosen provider/model while keeping any saved thinking-level settings. */
-export function saveDefaultModelChoice(agentDir: string | undefined, choice: { provider: string; model: string }): void {
+export function saveDefaultModelChoice(
+  agentDir: string | undefined,
+  choice: { provider: string; model: string },
+): void {
   if (!agentDir || !choice.provider || !choice.model) return;
   try {
     const existing = readDefaultModel(agentDir) ?? {};

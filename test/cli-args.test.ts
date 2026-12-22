@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { HELP_TEXT, parseAttributionFlags, parseCliArgs, parseModelFlag, versionLine } from "../src/cli-args";
-import { CLI_VERSION } from "../src/version";
 import { parseResumeFlags } from "../src/run-flags";
+import { CLI_VERSION } from "../src/version";
 
 describe("parseCliArgs — local command dispatch", () => {
   test("no args -> run (the agent flow, unchanged default)", () => {

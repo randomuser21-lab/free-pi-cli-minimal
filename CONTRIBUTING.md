@@ -58,12 +58,14 @@ else.
 
 ```bash
 bun install
+bun run lint
 bun test
 bun run typecheck
 bun run build
 ```
 
-CI runs tests and typecheck on ubuntu, macos and windows. The Windows leg is not
+Biome handles linting and formatting (`bun run lint`, `bun run lint:fix`).
+CI runs lint, tests and typecheck on ubuntu, macos and windows. The Windows leg is not
 decoration — two of the five PRs in August fixed Windows-only bugs that had
 shipped in every release, and the reason nobody caught them is that nothing had
 ever run there. If you touch process spawning, path handling, or TTY detection,

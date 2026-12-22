@@ -1,12 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
 import { loadConfig } from "@freepi/shared";
-import { fetchAdNext, postImpression, type AdsDeps } from "./api";
+import { type AdsDeps, fetchAdNext, postImpression } from "./api";
 import { BANNER_WIDGET_ID, createBannerRenderer } from "./banner";
 import { inferErrorFromRemainingBudget, mapErrorCode } from "./errors";
 import { createInlineRenderer, INLINE_WIDGET_ID } from "./inline";
-import { CONFIRM_TURNS, LOW_CREDIT_FRACTION, creditAddedMessage, METER_STATUS_KEY, METER_WIDGET_ID, renderMeter, resetMeterState } from "./meter";
-import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import {
+  CONFIRM_TURNS,
+  creditAddedMessage,
+  LOW_CREDIT_FRACTION,
+  METER_STATUS_KEY,
+  METER_WIDGET_ID,
+  renderMeter,
+  resetMeterState,
+} from "./meter";
 import { AD_HOVER_COLOR, AD_HOVER_TTL_MS, adWidget, renderAdCard, renderPlainAdLine, sanitizeText } from "./style";
 
 const config = loadConfig({}); // defaults: adInlineTurnFrequency=5, adMinColumns=60
@@ -17,7 +25,11 @@ interface WidgetCall {
   options?: unknown;
 }
 
-function fakeCtx(): { ctx: ExtensionContext; widgetCalls: WidgetCall[]; statusCalls: { key: string; text: string | undefined }[] } {
+function fakeCtx(): {
+  ctx: ExtensionContext;
+  widgetCalls: WidgetCall[];
+  statusCalls: { key: string; text: string | undefined }[];
+} {
   const widgetCalls: WidgetCall[] = [];
   const statusCalls: { key: string; text: string | undefined }[] = [];
   const ui = {
@@ -435,7 +447,9 @@ describe("U1: whole ad card is one clickable link", () => {
     const joined = lines.join("\n");
     expect(joined).not.toContain("evil");
     // exactly one distinct link target across the whole card: the click URL.
-    const targets = new Set([...joined.matchAll(/\x1b\]8;[^;\x07]*;([^\x07]*)\x07/g)].map((m) => m[1]).filter((t) => t));
+    const targets = new Set(
+      [...joined.matchAll(/\x1b\]8;[^;\x07]*;([^\x07]*)\x07/g)].map((m) => m[1]).filter((t) => t),
+    );
     expect(targets).toEqual(new Set([clickUrl]));
   });
 });
@@ -649,19 +663,30 @@ describe("layout 2: hovered truncated rows keep the hover colour", () => {
 
 describe("meter: server-supplied notice (#225)", () => {
   function meFetch(body: Record<string, unknown>): typeof fetch {
-    return (async () => jsonResponse({ user_id: "u1", handle: "octocat", cap_usd_today: 5, tier: "established", ...body })) as unknown as typeof fetch;
+    return (async () =>
+      jsonResponse({
+        user_id: "u1",
+        handle: "octocat",
+        cap_usd_today: 5,
+        tier: "established",
+        ...body,
+      })) as unknown as typeof fetch;
   }
 
   test("a non-empty notice is rendered verbatim as the widget's one line, even with budget left", async () => {
     const { ctx, widgetCalls } = fakeCtx();
-    const notice = "out of free usage today (established tier). Buy more at https://api.test/buy/tok — $5 or $10, card or USDC. Free usage resets at 00:00 UTC.";
+    const notice =
+      "out of free usage today (established tier). Buy more at https://api.test/buy/tok — $5 or $10, card or USDC. Free usage resets at 00:00 UTC.";
     await renderMeter(deps(meFetch({ remaining_usd_today: 0, notice })), ctx);
     expect(widgetCalls).toEqual([{ id: METER_WIDGET_ID, content: [notice], options: undefined }]);
   });
 
   test("a notice is plain text: terminal control sequences are stripped, never interpreted", async () => {
     const { ctx, widgetCalls } = fakeCtx();
-    await renderMeter(deps(meFetch({ remaining_usd_today: 0, notice: "buy \u001b]0;pwned\u0007more \u001b[31mnow\u001b[0m" })), ctx);
+    await renderMeter(
+      deps(meFetch({ remaining_usd_today: 0, notice: "buy \u001b]0;pwned\u0007more \u001b[31mnow\u001b[0m" })),
+      ctx,
+    );
     expect(widgetCalls[0]!.content).toEqual(["buy more now"]);
   });
 
@@ -672,7 +697,11 @@ describe("meter: server-supplied notice (#225)", () => {
   });
 
   test("no notice (or an empty one) + budget left on an old server → no widget, as before", async () => {
-    for (const body of [{ remaining_usd_today: 4.5 }, { remaining_usd_today: 4.5, notice: "" }, { remaining_usd_today: 4.5, notice: "   " }]) {
+    for (const body of [
+      { remaining_usd_today: 4.5 },
+      { remaining_usd_today: 4.5, notice: "" },
+      { remaining_usd_today: 4.5, notice: "   " },
+    ]) {
       const { ctx, widgetCalls } = fakeCtx();
       await renderMeter(deps(meFetch(body)), ctx);
       expect(widgetCalls).toEqual([{ id: METER_WIDGET_ID, content: undefined, options: undefined }]);
@@ -701,8 +730,16 @@ describe("meter: server-supplied notice (#225)", () => {
     const run = async (extra: Record<string, unknown>) => {
       const { ctx, statusCalls } = fakeCtx();
       await renderMeter(
-        deps(meFetch({ remaining_usd_today: 0.93, allowance_credits: 15_000, remaining_credits_today: 14_613,
-          refill_at: "2026-10-15T00:00:00.000Z", lane: "standard", ...extra })),
+        deps(
+          meFetch({
+            remaining_usd_today: 0.93,
+            allowance_credits: 15_000,
+            remaining_credits_today: 14_613,
+            refill_at: "2026-10-15T00:00:00.000Z",
+            lane: "standard",
+            ...extra,
+          }),
+        ),
         ctx,
       );
       return statusCalls.at(-1)!.text;
@@ -727,7 +764,9 @@ describe("meter: server-supplied notice (#225)", () => {
       ctx,
     );
     expect(statusCalls.at(-1)).toEqual({ key: METER_STATUS_KEY, text: "0 credits · running on spare capacity" });
-    expect(widgetCalls.at(-1)!.content).toEqual(["You're out of free credits for today. You can keep working on our spare capacity while it lasts, or use /buy-credits to keep going at full speed."]);
+    expect(widgetCalls.at(-1)!.content).toEqual([
+      "You're out of free credits for today. You can keep working on our spare capacity while it lasts, or use /buy-credits to keep going at full speed.",
+    ]);
   });
 
   test("old server without credit fields and a notice both leave the footer status cleared", async () => {
@@ -744,14 +783,25 @@ describe("meter: low-credit and slow-lane nudges", () => {
   function me(remaining: number, extra: Record<string, unknown> = {}): typeof fetch {
     return (async () =>
       jsonResponse({
-        user_id: "u1", handle: "o", cap_usd_today: 5, tier: "established", remaining_usd_today: 0.5,
-        allowance_credits: 15_000, remaining_credits_today: remaining, refill_at: "2026-10-15T00:00:00.000Z",
-        lane: "standard", buy_url: BUY, ...extra,
+        user_id: "u1",
+        handle: "o",
+        cap_usd_today: 5,
+        tier: "established",
+        remaining_usd_today: 0.5,
+        allowance_credits: 15_000,
+        remaining_credits_today: remaining,
+        refill_at: "2026-10-15T00:00:00.000Z",
+        lane: "standard",
+        buy_url: BUY,
+        ...extra,
       })) as unknown as typeof fetch;
   }
   function colorCtx() {
     const r = fakeCtx();
-    (r.ctx.ui as unknown as { theme: unknown }).theme = { fg: (c: string, t: string) => `<${c}>${t}</${c}>`, bold: (t: string) => t };
+    (r.ctx.ui as unknown as { theme: unknown }).theme = {
+      fg: (c: string, t: string) => `<${c}>${t}</${c}>`,
+      bold: (t: string) => t,
+    };
     return r;
   }
   const link = (t: string) => `\x1b]8;;${BUY}\x07${t}\x1b]8;;\x07`;
@@ -759,7 +809,9 @@ describe("meter: low-credit and slow-lane nudges", () => {
   test("exactly 10% shows a warning-colored widget with a clickable link; footer unchanged", async () => {
     const { ctx, widgetCalls, statusCalls } = colorCtx();
     await renderMeter(deps(me(LOW_CREDIT_FRACTION * 15_000)), ctx);
-    expect(widgetCalls.at(-1)!.content).toEqual([`<warning>Low on credits: 1,500 left today · Buy more: ${link("freepi.ai/buy")}</warning>`]);
+    expect(widgetCalls.at(-1)!.content).toEqual([
+      `<warning>Low on credits: 1,500 left today · Buy more: ${link("freepi.ai/buy")}</warning>`,
+    ]);
     expect(statusCalls.at(-1)!.text).toBe("<muted>1,500 free credits</muted>");
   });
 
@@ -796,9 +848,7 @@ describe("meter: low-credit and slow-lane nudges", () => {
     const { ctx, widgetCalls, statusCalls } = colorCtx();
     await renderMeter(deps(me(1_500, { visible_allowance: true })), ctx);
     expect(statusCalls.at(-1)!.text).toMatch(/1,500 free credits · Free credits reset at /);
-    expect(String(widgetCalls.at(-1)!.content)).toMatch(
-      /Low on credits: 1,500 left today · resets .+ · Buy more:/,
-    );
+    expect(String(widgetCalls.at(-1)!.content)).toMatch(/Low on credits: 1,500 left today · resets .+ · Buy more:/);
     expect(String(widgetCalls.at(-1)!.content)).toContain(link("freepi.ai/buy"));
     const visible = String(widgetCalls.at(-1)!.content).replace(/\x1b\]8;;[^\x07]*\x07/g, "");
     expect(visible).not.toMatch(/handoff|trace|session logging|training data/i);
@@ -818,13 +868,23 @@ describe("meter: low-credit and slow-lane nudges", () => {
     const { ctx, widgetCalls, statusCalls } = colorCtx();
     await renderMeter(deps(me(0, { lane: "fallback" })), ctx);
     expect(statusCalls.at(-1)!.text).toBe("<muted>0 credits · running on spare capacity</muted>");
-    expect(widgetCalls.at(-1)!.content).toEqual([`<warning>You're out of free credits for today. You can keep working on our spare capacity while it lasts, or use /buy-credits to keep going at full speed. · Buy more: ${link("freepi.ai/buy")}</warning>`]);
+    expect(widgetCalls.at(-1)!.content).toEqual([
+      `<warning>You're out of free credits for today. You can keep working on our spare capacity while it lasts, or use /buy-credits to keep going at full speed. · Buy more: ${link("freepi.ai/buy")}</warning>`,
+    ]);
   });
 });
 
 describe("meter: one-turn purchase confirmation when credit_usd rises", () => {
   function meAt(credit: number | undefined, remaining = 4.5): typeof fetch {
-    return (async () => jsonResponse({ user_id: "u1", handle: "o", cap_usd_today: 5, tier: "established", remaining_usd_today: remaining, ...(credit === undefined ? {} : { credit_usd: credit }) })) as unknown as typeof fetch;
+    return (async () =>
+      jsonResponse({
+        user_id: "u1",
+        handle: "o",
+        cap_usd_today: 5,
+        tier: "established",
+        remaining_usd_today: remaining,
+        ...(credit === undefined ? {} : { credit_usd: credit }),
+      })) as unknown as typeof fetch;
   }
   test("first poll sets the baseline silently; a rise shows the confirmation for CONFIRM_TURNS polls; then normal again", async () => {
     resetMeterState();

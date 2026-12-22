@@ -93,7 +93,9 @@ describe("buildRuntimeOptions projectTrusted", () => {
   const base = () => ({ baseUrl: "http://example.test", jwt: "t", agentDir: tmp("free-pi-trust-agent-") });
 
   test("false and true are carried into the settings manager; absent means untrusted", () => {
-    expect(buildRuntimeOptions({ ...base(), projectTrusted: false }, "s").settingsManager.isProjectTrusted()).toBe(false);
+    expect(buildRuntimeOptions({ ...base(), projectTrusted: false }, "s").settingsManager.isProjectTrusted()).toBe(
+      false,
+    );
     expect(buildRuntimeOptions({ ...base(), projectTrusted: true }, "s").settingsManager.isProjectTrusted()).toBe(true);
     expect(buildRuntimeOptions(base(), "s").settingsManager.isProjectTrusted()).toBe(false);
   });
@@ -208,7 +210,11 @@ describe("trust is decided per runtime folder (P1: resume/switch into another fo
     const empty = tmp("free-pi-trust-empty-");
     new ProjectTrustStore(dir).set(empty, true);
     const asked: string[] = [];
-    const trusted = await decideProjectTrust(empty, dir, { stdinIsTTY: true, log: () => {}, askLine: async (q) => (asked.push(q), "n") });
+    const trusted = await decideProjectTrust(empty, dir, {
+      stdinIsTTY: true,
+      log: () => {},
+      askLine: async (q) => (asked.push(q), "n"),
+    });
     expect(trusted).toBe(true);
     expect(asked).toEqual([]);
   });

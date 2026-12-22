@@ -5,8 +5,12 @@ import { join } from "node:path";
 import { applyStartModel, getDefaultModelPath, readDefaultModel, withoutModelPersistence } from "../src/default-model";
 import { buildRuntimeOptions, buildSettingsManager, installModelAndThinkingPersistence } from "../src/pi-launch";
 
-const models = [{ id: "a", name: "A" }, { id: "b", name: "B" }];
-const build = (dir: string, m = models) => buildSettingsManager({ agentDir: dir, models: m } as never, m as never, false);
+const models = [
+  { id: "a", name: "A" },
+  { id: "b", name: "B" },
+];
+const build = (dir: string, m = models) =>
+  buildSettingsManager({ agentDir: dir, models: m } as never, m as never, false);
 
 test("Ctrl+S default is written to disk and read back on the next start", async () => {
   const dir = mkdtempSync(join(tmpdir(), "fp-default-"));
@@ -64,7 +68,10 @@ test("thinking level changes persist across sessions without pinning the default
   await first.flush();
   expect(JSON.parse(readFileSync(getDefaultModelPath(dir), "utf8"))).toEqual({ thinkingLevel: "high" });
   // When the server changes the default model from "a" to "c", only thinkingLevel is restored.
-  const nextCatalog = [{ id: "c", name: "C" }, { id: "b", name: "B" }];
+  const nextCatalog = [
+    { id: "c", name: "C" },
+    { id: "b", name: "B" },
+  ];
   const second = build(dir, nextCatalog);
   expect(second.getDefaultModel()).toBe("c");
   expect(second.getDefaultThinkingLevel()).toBe("high");
@@ -78,7 +85,12 @@ test("per-model thinking levels and applyStartModel preserve existing thinking p
   await first.flush();
   expect(applyStartModel(dir, "b", models)).toBeUndefined();
   const saved = readDefaultModel(dir);
-  expect(saved).toEqual({ provider: "free-pi", model: "b", thinkingLevel: "low", modelThinkingLevels: { "free-pi/b": "xhigh" } });
+  expect(saved).toEqual({
+    provider: "free-pi",
+    model: "b",
+    thinkingLevel: "low",
+    modelThinkingLevels: { "free-pi/b": "xhigh" },
+  });
   const second = build(dir);
   expect(second.getDefaultModel()).toBe("b");
   expect(second.getDefaultThinkingLevel()).toBe("low");

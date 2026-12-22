@@ -1,6 +1,6 @@
 // Fullscreen mode: a plain click on an ad opens its tracking URL; a drag is a text selection.
 import { describe, expect, test } from "bun:test";
-import { TuiAltScreen, type Terminal } from "@earendil-works/pi-tui";
+import { type Terminal, TuiAltScreen } from "@earendil-works/pi-tui";
 import { installSafeUrlOpen } from "../src/safe-url-open";
 import { adWidget } from "../src/vendor/pi-ads/style";
 
@@ -11,12 +11,21 @@ const creative = { headline: "Headline", body: "Body copy", cta: "Click here", a
 class FakeTerminal implements Terminal {
   out = "";
   onInput: (d: string) => void = () => {};
-  constructor(public columns: number, public rows = 20) {}
-  start(onInput: (d: string) => void) { this.onInput = onInput; }
+  constructor(
+    public columns: number,
+    public rows = 20,
+  ) {}
+  start(onInput: (d: string) => void) {
+    this.onInput = onInput;
+  }
   stop() {}
   async drainInput() {}
-  write(d: string) { this.out += d; }
-  get kittyProtocolActive() { return false; }
+  write(d: string) {
+    this.out += d;
+  }
+  get kittyProtocolActive() {
+    return false;
+  }
   moveBy() {}
   hideCursor() {}
   showCursor() {}
@@ -84,7 +93,9 @@ describe("click URL safety", () => {
     return opened;
   }
   test("https opens", async () => expect(await clickUrl(URL_)).toEqual([URL_]));
-  test.each(["file:///etc/passwd", "javascript:alert(1)"])("%s is ignored", async (u) => expect(await clickUrl(u)).toEqual([]));
+  test.each(["file:///etc/passwd", "javascript:alert(1)"])("%s is ignored", async (u) =>
+    expect(await clickUrl(u)).toEqual([]),
+  );
 
   test("a replacement renderer is patched too", async () => {
     const opened: string[] = [];
@@ -108,7 +119,8 @@ test("a press on a hovered card drops the highlight so the drag selection is vis
   // A distinct SGR code per colour name: the hover recolour (warning) shows up
   // on screen as \x1b[34m, the normal accent/borderAccent as 31/32.
   const sgrTheme = {
-    fg: (c: string, t: string) => `\x1b[${c === "warning" ? 34 : c === "accent" ? 31 : c === "borderAccent" ? 32 : 35}m${t}\x1b[0m`,
+    fg: (c: string, t: string) =>
+      `\x1b[${c === "warning" ? 34 : c === "accent" ? 31 : c === "borderAccent" ? 32 : 35}m${t}\x1b[0m`,
     bold: (t: string) => t,
   };
   tui.addChild(adWidget(creative, URL_, 60)(tui, sgrTheme));

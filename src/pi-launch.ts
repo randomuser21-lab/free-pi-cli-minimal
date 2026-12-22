@@ -1,55 +1,50 @@
+import { join, resolve } from "node:path";
 import {
+  type CreateAgentSessionRuntimeFactory,
   createAgentSessionFromServices,
   createAgentSessionRuntime,
   createAgentSessionServices,
   createCodemodeExtension,
   createMcpExtension,
   createToolSearchExtension,
-  initTheme,
-  InteractiveMode,
-  SessionManager,
-  SettingsManager,
-  type CreateAgentSessionRuntimeFactory,
   type ExtensionAPI,
   type InlineExtension,
+  InteractiveMode,
+  initTheme,
+  SessionManager,
+  SettingsManager,
   UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
 import { Spacer, visibleWidth } from "@earendil-works/pi-tui";
 import { createAdsExtension, isFreePiRequest } from "@freepi/pi-ads";
-import { realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { adOptOutHeaders, buildProviderConfig, webSearchAdHeaders, completionsBaseUrl, DEFENSE_PROVIDER_NAME, HTTP_IDLE_TIMEOUT_MS, MODEL_ID, PROVIDER_NAME, SAFE_TOOLS, splitCatalogModels, type CatalogModel } from "./provider";
-import { CHOICE_RULES, ASK_USER_TOOL_NAME, choiceEnabled, createChoiceToolExtension, type ChoiceArm } from "./choice-tool";
-import { getConfigPath } from "./paths";
-import { createWebToolsExtension, DOCS_LOOKUP_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from "./web-tools";
-import { BG_TOOL_NAMES } from "./bg-shell";
-import { createToolAliasesExtension } from "./tool-aliases";
-import { createActiveLimitTracker, createErrorNoticeExtension, createNoRetryLimitExtension, NO_SERVING_RECOVERY } from "./error-notice";
-import { seedModelHealthCache } from "./model-health-cache";
-import { createLoopGuardExtension } from "./loop-guard";
-import { reportExperiment } from "./experiment-telemetry";
-import { createUpgradeNoticeExtension } from "./upgrade-notice";
-import { createOutputLimitExtension } from "./output-limit";
-import { createToolOutcomesExtension } from "./tool-outcomes";
-import { createCompactFallbackExtension } from "./compact-fallback";
-import { createReasoningStallExtension } from "./reasoning-stall";
+import type { ExperimentVariant, MeResponse } from "@freepi/shared";
 import { agentRulesFor } from "./agent-rules";
-import { activeShellPromptLine, detectActiveShell, detectShell, shellPromptLine, type ActiveShell, type ShellKind } from "./windows-shell";
-import { installPastePolish } from "./paste-polish";
-import { detectStackSkills } from "./stack-skills";
-import { SKILL_TOOL_NAME, createSkillToolExtension } from "./skill-tool";
-import { createToolGuardExtension } from "./tool-guard";
-import { inputPlaceholderForFolder, installBottomPin, installCompactUserMessages, installEditorPlaceholder, installFooterRightAlign, installModelStatus, installWidthGuard } from "./footer-align";
-import { createGuestNotesExtension } from "./guest-handoff";
-import { checkBigTurnInput, createFreePiCommandsExtension, createGuestLoginExtension, installLoginHandler, installLogoutHandler } from "./commands";
-import { getToolModePath } from "./paths";
-import { installModelPicker, orderPicker, setPickerEntries } from "./model-picker";
-import { createHeaderExtension, FREE_LABEL, freeModelBase } from "./header";
-import { resolveFreePiScope } from "./provider-lock";
-import { createBigTurnGuard, fetchPremiumBalance, type BigTurnGuard } from "./big-turn";
-import { createSavedCreditsGuard, fetchSavedCreditBalances, type SavedCreditsGuard } from "./saved-credits";
+import {
+  allowanceLine,
+  getAllowanceCache,
+  installModelAllowanceHandler,
+  updateAllowanceCache,
+} from "./allowance-counter";
+import { BG_TOOL_NAMES } from "./bg-shell";
+import { type BigTurnGuard, createBigTurnGuard, fetchPremiumBalance } from "./big-turn";
+import { chatCacheKey, sameKey } from "./chat-cache";
+import {
+  ASK_USER_TOOL_NAME,
+  CHOICE_RULES,
+  type ChoiceArm,
+  choiceEnabled,
+  createChoiceToolExtension,
+} from "./choice-tool";
 import { readSpendBonusCredits, writeSpendBonusCredits } from "./cli-config";
-import { createFreePiModelRuntime } from "./model-runtime";
+import {
+  checkBigTurnInput,
+  createFreePiCommandsExtension,
+  createGuestLoginExtension,
+  installLoginHandler,
+  installLogoutHandler,
+} from "./commands";
+import { createCompactFallbackExtension } from "./compact-fallback";
+import { normalizeOrigin } from "./credentials";
 import {
   clearSavedDefaultModel,
   resetSavedGlmDefault,
@@ -59,24 +54,80 @@ import {
   saveDefaultModelChoice,
   saveDefaultThinkingLevel,
 } from "./default-model";
-import { createUltrafastExtension, ULTRAFAST_CATALOG_ID, ULTRAFAST_LEGACY_PICKER_ID, ULTRAFAST_PICKER_ID } from "./ultrafast";
-import { createShellSandbox, type ShellSandbox } from "./shell-sandbox";
+import { createActiveLimitTracker, createErrorNoticeExtension, NO_SERVING_RECOVERY } from "./error-notice";
+import { reportExperiment } from "./experiment-telemetry";
+import {
+  inputPlaceholderForFolder,
+  installBottomPin,
+  installCompactUserMessages,
+  installEditorPlaceholder,
+  installFooterRightAlign,
+  installModelStatus,
+  installWidthGuard,
+} from "./footer-align";
+import { createGuestNotesExtension } from "./guest-handoff";
+import { createHeaderExtension, FREE_LABEL, freeModelBase } from "./header";
+import { createLoopGuardExtension } from "./loop-guard";
 import { ensureManagedToolsBinaries } from "./managed-tools";
-import { patchResumeLine } from "./resume-line";
-import { installSafeUrlOpen } from "./safe-url-open";
-import { installRetryErrorCollapse, installRetryFailedLine } from "./retry-failed-line";
-import { installTuiPerfGuards } from "./tui-perf";
-import { installStreamingRenderPatch } from "./stream-perf";
-import { chatCacheKey, sameKey } from "./chat-cache";
-import { brandMcpSignIn } from "./mcp-command";
+import { seedModelHealthCache } from "./model-health-cache";
+import { installModelPicker, orderPicker, setPickerEntries } from "./model-picker";
+import { createFreePiModelRuntime } from "./model-runtime";
+import { createOutputLimitExtension } from "./output-limit";
+import { installPastePolish } from "./paste-polish";
+import { getConfigPath, getToolModePath } from "./paths";
 import { decideProjectTrustInteractive, projectTrustForCwd } from "./project-trust";
-import { formatLowAllowanceCard, suppressCardOnAllowanceMismatch, reportRefillCardShown, type RefillCardSession } from "./refill-card";
-import { getAllowanceCache, installModelAllowanceHandler, onAllowanceChange, updateAllowanceCache, allowanceLine } from "./allowance-counter";
-import { normalizeOrigin } from "./credentials";
+import {
+  adOptOutHeaders,
+  buildProviderConfig,
+  type CatalogModel,
+  completionsBaseUrl,
+  DEFENSE_PROVIDER_NAME,
+  HTTP_IDLE_TIMEOUT_MS,
+  MODEL_ID,
+  PROVIDER_NAME,
+  SAFE_TOOLS,
+  splitCatalogModels,
+  webSearchAdHeaders,
+} from "./provider";
+import { resolveFreePiScope } from "./provider-lock";
+import { createReasoningStallExtension } from "./reasoning-stall";
+import {
+  formatLowAllowanceCard,
+  type RefillCardSession,
+  reportRefillCardShown,
+  suppressCardOnAllowanceMismatch,
+} from "./refill-card";
+import { patchResumeLine } from "./resume-line";
+import { installRetryErrorCollapse, installRetryFailedLine } from "./retry-failed-line";
+import { installSafeUrlOpen } from "./safe-url-open";
+import { createSavedCreditsGuard, fetchSavedCreditBalances, type SavedCreditsGuard } from "./saved-credits";
 import { createSessionAuth, type SessionAuth } from "./session-auth";
 import { installSessionResilience } from "./session-resilience";
+import { createShellSandbox, type ShellSandbox } from "./shell-sandbox";
+import { createSkillToolExtension, SKILL_TOOL_NAME } from "./skill-tool";
+import { detectStackSkills } from "./stack-skills";
+import { installStreamingRenderPatch } from "./stream-perf";
+import { createToolAliasesExtension } from "./tool-aliases";
+import { createToolGuardExtension } from "./tool-guard";
+import { createToolOutcomesExtension } from "./tool-outcomes";
+import { installTuiPerfGuards } from "./tui-perf";
+import {
+  createUltrafastExtension,
+  ULTRAFAST_CATALOG_ID,
+  ULTRAFAST_LEGACY_PICKER_ID,
+  ULTRAFAST_PICKER_ID,
+} from "./ultrafast";
+import { createUpgradeNoticeExtension } from "./upgrade-notice";
 import { CLI_VERSION } from "./version";
-import type { ExperimentVariant, MeResponse } from "@freepi/shared";
+import { createWebToolsExtension, DOCS_LOOKUP_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from "./web-tools";
+import {
+  type ActiveShell,
+  activeShellPromptLine,
+  detectActiveShell,
+  detectShell,
+  type ShellKind,
+  shellPromptLine,
+} from "./windows-shell";
 
 export interface LaunchOptions {
   baseUrl: string;
@@ -166,13 +217,19 @@ export function pickerModelName(opts: LaunchOptions, id: string | undefined, pro
 }
 
 /** Header title for the active model: its picker name. */
-export function headerModelName(opts: LaunchOptions, model: { provider?: string; id?: string } | undefined): string | undefined {
+export function headerModelName(
+  opts: LaunchOptions,
+  model: { provider?: string; id?: string } | undefined,
+): string | undefined {
   if (!model?.id) return undefined;
   return pickerModelName(opts, model.id, model.provider);
 }
 
 /** Footer tag for the active model: "🔥 <name> · free" on a free free-pi model. */
-export function footerTag(opts: LaunchOptions, model: { provider?: string; id?: string } | undefined): string | undefined {
+export function footerTag(
+  opts: LaunchOptions,
+  model: { provider?: string; id?: string } | undefined,
+): string | undefined {
   // Not "no ads": a turn that also uses a free-pi tool shows an ad.
   const free = freeModelBase(pickerModelName(opts, model?.id, model?.provider));
   return free ? `🔥 ${free.toLowerCase()} · free` : undefined;
@@ -182,28 +239,11 @@ function defenseModelsFor(opts: LaunchOptions): CatalogModel[] {
   return splitCatalogModels(opts.models ?? []).defense;
 }
 
-
-/** Attestation policy per private model, as the local TIMP proxy enforces it. */
-export function timpTargetsFor(models: CatalogModel[]): TimpModelTarget[] {
-  return models
-    .filter((m) => Boolean(m.timp_enclave_url))
-    .map((m) => ({
-      modelId: m.id,
-      enclaveUrl: m.timp_enclave_url!,
-      expectedMrtd: m.timp_expected_mrtd,
-      expectedRtmr0: m.timp_expected_rtmr0,
-      expectedRtmr1: m.timp_expected_rtmr1,
-      expectedRtmr2: m.timp_expected_rtmr2,
-      expectedRtmr3: m.timp_expected_rtmr3,
-      requireAllRegisters: m.timp_require_all_registers,
-      streamSupported: m.timp_stream_supported,
-    }));
-}
-
 /** The completely free models the server is serving (it labels them FREE_LABEL), main section first in the server's order. */
 export function freeCatalogModels(opts: LaunchOptions): Array<{ provider: string; id: string; unavailable?: boolean }> {
-  const candidates = (opts.models ?? [])
-    .filter((m) => m.section !== "private" && (m.access === "free_unlimited" || m.name.includes(FREE_LABEL)));
+  const candidates = (opts.models ?? []).filter(
+    (m) => m.section !== "private" && (m.access === "free_unlimited" || m.name.includes(FREE_LABEL)),
+  );
   const main = candidates.filter((m) => m.section !== "defense");
   const defense = candidates.filter((m) => m.section === "defense");
   return [...main, ...defense].map((m) => ({
@@ -214,7 +254,9 @@ export function freeCatalogModels(opts: LaunchOptions): Array<{ provider: string
 }
 
 /** Main-section models usable under the free daily allowance (used for paid-model refusals when no free_unlimited model is listed). */
-export function allowanceCatalogModels(opts: LaunchOptions): Array<{ provider: string; id: string; unavailable?: boolean }> {
+export function allowanceCatalogModels(
+  opts: LaunchOptions,
+): Array<{ provider: string; id: string; unavailable?: boolean }> {
   return (opts.models ?? [])
     .filter((m) => m.access === "free" && m.section !== "defense" && m.section !== "private")
     .map((m) => ({ provider: PROVIDER_NAME, id: m.id, ...(m.unavailable ? { unavailable: true } : {}) }));
@@ -222,9 +264,13 @@ export function allowanceCatalogModels(opts: LaunchOptions): Array<{ provider: s
 
 /** Models usable for compaction fallback: free_unlimited first, then any regular free-allowance main model when none is unlimited. */
 export function compactFreeModels(opts: LaunchOptions): Array<{ provider: string; id: string }> {
-  const unlimited = freeCatalogModels(opts).filter((m) => !m.unavailable).map(({ provider, id }) => ({ provider, id }));
+  const unlimited = freeCatalogModels(opts)
+    .filter((m) => !m.unavailable)
+    .map(({ provider, id }) => ({ provider, id }));
   if (unlimited.length > 0) return unlimited;
-  return allowanceCatalogModels(opts).filter((m) => !m.unavailable).map(({ provider, id }) => ({ provider, id }));
+  return allowanceCatalogModels(opts)
+    .filter((m) => !m.unavailable)
+    .map(({ provider, id }) => ({ provider, id }));
 }
 
 // The exact, closed set of tool names the shipped distro ever
@@ -323,11 +369,22 @@ export function buildSettingsManager(
       : undefined;
   const defense = defenseModelsFor(opts);
   const known = new Map<string, Set<string>>([
-    [PROVIDER_NAME, new Set([...models.map((m) => m.id), ...(models.some((m) => m.id === ULTRAFAST_CATALOG_ID) ? [ULTRAFAST_PICKER_ID] : [])])],
+    [
+      PROVIDER_NAME,
+      new Set([
+        ...models.map((m) => m.id),
+        ...(models.some((m) => m.id === ULTRAFAST_CATALOG_ID) ? [ULTRAFAST_PICKER_ID] : []),
+      ]),
+    ],
     [DEFENSE_PROVIDER_NAME, new Set(defense.map((m) => m.id))],
   ]);
   const unavailable = new Map<string, Set<string>>([
-    [PROVIDER_NAME, new Set(models.filter((m) => m.unavailable).map((m) => (m.id === ULTRAFAST_CATALOG_ID ? ULTRAFAST_PICKER_ID : m.id)))],
+    [
+      PROVIDER_NAME,
+      new Set(
+        models.filter((m) => m.unavailable).map((m) => (m.id === ULTRAFAST_CATALOG_ID ? ULTRAFAST_PICKER_ID : m.id)),
+      ),
+    ],
     [DEFENSE_PROVIDER_NAME, new Set(defense.filter((m) => m.unavailable).map((m) => m.id))],
   ]);
   const isUnavailable = saved ? unavailable.get(saved.provider)?.has(saved.model) === true : false;
@@ -340,34 +397,34 @@ export function buildSettingsManager(
     onUnavailableSavedModel?.(saved, fallbackModelId);
   }
   const settings = {
-      defaultProvider: start?.provider ?? PROVIDER_NAME,
-      // The picker starts on the saved default, else the first available catalog model (the server lists the
-      // default first); the user switches with /model.
-      defaultModel: start?.model ?? fallbackModelId,
-      defaultTools: [...SAFE_TOOLS],
-      packages: [],
-      // Hides pi's own startup header/skills/extensions dump so the
-      // free-pi-header extension's setHeader is the only header shown (R5).
-      quietStartup: true,
-      // Restores the user's saved reasoning level (default "medium"). pi clamps the level to "off" for a model
-      // that cannot reason (e.g. a user's own-key model).
-      defaultThinkingLevel: raw?.thinkingLevel ?? "medium",
-      ...(raw?.modelThinkingLevels ? { modelThinkingLevels: raw.modelThinkingLevels } : {}),
-      // Collapse thinking blocks to one line; ctrl+t shows them (label set in the header extension).
-      hideThinkingBlock: true,
-      // Fullscreen (alternate screen) so pi captures the mouse: a plain click on an ad's OSC 8 link
-      // opens it. Copy-on-select stays at pi's default (on) so selecting text still copies it.
-      tuiMode: "fullscreen",
-      // On exit, leave the terminal clean and print only the resume command instead of dumping the full transcript.
-      fullscreenExitOutput: "resume-hint",
-      // Fork minimal: one theme only, the built-in dark.json. No light/system/auto theme.
-      theme: "dark",
-      // Pi's own install ping to pi.dev/api/report-install (interactive-mode.js)
-      // is off for free-pi users; PI_TELEMETRY=0 below enforces it too.
-      enableInstallTelemetry: false,
-      // Savant 1.4 can be silent for many minutes before its first token on a very long prompt (provider.ts HTTP_IDLE_TIMEOUT_MS).
-      httpIdleTimeoutMs: HTTP_IDLE_TIMEOUT_MS,
-      // Cost A/B: only the compact100 arm sets this; otherwise pi's defaults apply.
+    defaultProvider: start?.provider ?? PROVIDER_NAME,
+    // The picker starts on the saved default, else the first available catalog model (the server lists the
+    // default first); the user switches with /model.
+    defaultModel: start?.model ?? fallbackModelId,
+    defaultTools: [...SAFE_TOOLS],
+    packages: [],
+    // Hides pi's own startup header/skills/extensions dump so the
+    // free-pi-header extension's setHeader is the only header shown (R5).
+    quietStartup: true,
+    // Restores the user's saved reasoning level (default "medium"). pi clamps the level to "off" for a model
+    // that cannot reason (e.g. a user's own-key model).
+    defaultThinkingLevel: raw?.thinkingLevel ?? "medium",
+    ...(raw?.modelThinkingLevels ? { modelThinkingLevels: raw.modelThinkingLevels } : {}),
+    // Collapse thinking blocks to one line; ctrl+t shows them (label set in the header extension).
+    hideThinkingBlock: true,
+    // Fullscreen (alternate screen) so pi captures the mouse: a plain click on an ad's OSC 8 link
+    // opens it. Copy-on-select stays at pi's default (on) so selecting text still copies it.
+    tuiMode: "fullscreen",
+    // On exit, leave the terminal clean and print only the resume command instead of dumping the full transcript.
+    fullscreenExitOutput: "resume-hint",
+    // Fork minimal: one theme only, the built-in dark.json. No light/system/auto theme.
+    theme: "dark",
+    // Pi's own install ping to pi.dev/api/report-install (interactive-mode.js)
+    // is off for free-pi users; PI_TELEMETRY=0 below enforces it too.
+    enableInstallTelemetry: false,
+    // Savant 1.4 can be silent for many minutes before its first token on a very long prompt (provider.ts HTTP_IDLE_TIMEOUT_MS).
+    httpIdleTimeoutMs: HTTP_IDLE_TIMEOUT_MS,
+    // Cost A/B: only the compact100 arm sets this; otherwise pi's defaults apply.
   };
   const storage = new DefaultModelStorage(opts.agentDir);
   storage.withLock("global", () => JSON.stringify(settings, null, 2));
@@ -450,12 +507,21 @@ export function buildRuntimeOptions(
   // No adContext (opted out or no current consent): tell the server so it keeps no copy of the conversation for ads.
   const optOutHeader = adOptOutHeaders(opts.adContext);
   const registerProviders = (pi: ExtensionAPI, sid: string, extraHeaders?: Record<string, string>) => {
-    pi.registerProvider(PROVIDER_NAME, buildProviderConfig(opts.baseUrl, auth.getJwt(), sid, models, PROVIDER_NAME, { ...optOutHeader, ...extraHeaders }));
+    pi.registerProvider(
+      PROVIDER_NAME,
+      buildProviderConfig(opts.baseUrl, auth.getJwt(), sid, models, PROVIDER_NAME, {
+        ...optOutHeader,
+        ...extraHeaders,
+      }),
+    );
     const defense = defenseModelsFor(opts);
     if (defense.length > 0) {
       pi.registerProvider(
         DEFENSE_PROVIDER_NAME,
-        buildProviderConfig(opts.baseUrl, auth.getJwt(), sid, defense, DEFENSE_PROVIDER_NAME, { ...optOutHeader, ...extraHeaders }),
+        buildProviderConfig(opts.baseUrl, auth.getJwt(), sid, defense, DEFENSE_PROVIDER_NAME, {
+          ...optOutHeader,
+          ...extraHeaders,
+        }),
       );
     }
     pi.on("before_provider_headers", (event) => {
@@ -533,7 +599,8 @@ export function buildRuntimeOptions(
         // Never auto-pick an uncensored "defense" model; the first main-section premium row is the target.
         .filter((m) => m.access === "premium_only" && m.section !== "defense")
         .map((m) => ({ provider: PROVIDER_NAME, id: m.id, name: m.display_name ?? m.name })),
-    premiumCredits: async () => (await fetchSavedCreditBalances({ baseUrl: opts.baseUrl, getToken: () => auth.getJwt() }))?.premium_credits,
+    premiumCredits: async () =>
+      (await fetchSavedCreditBalances({ baseUrl: opts.baseUrl, getToken: () => auth.getJwt() }))?.premium_credits,
     onPaidAccepted: () => opts.savedCredits?.accept("premium_only"),
     noServingRecovery: opts.noServingRecovery === true,
     reportNoServing: (event) =>
@@ -569,11 +636,12 @@ export function buildRuntimeOptions(
 
   // ask_user (hidden): FREEPI_CHOICE=1 or the server's treatment arm; off by FREEPI_NO_CHOICE or config.
   // Disabled adds no tool and no prompt text, so the prompt stays byte-identical for the cache.
-  const choiceOn = choiceEnabled({ env: process.env, arm: opts.choiceArm, configPath: opts.choiceConfigPath ?? getConfigPath() });
-  const allowedTools: readonly string[] = [
-    ...ALLOWED_TOOL_NAMES,
-    ...(choiceOn ? [ASK_USER_TOOL_NAME] : []),
-  ];
+  const choiceOn = choiceEnabled({
+    env: process.env,
+    arm: opts.choiceArm,
+    configPath: opts.choiceConfigPath ?? getConfigPath(),
+  });
+  const allowedTools: readonly string[] = [...ALLOWED_TOOL_NAMES, ...(choiceOn ? [ASK_USER_TOOL_NAME] : [])];
 
   // Defense-in-depth block + report for any tool outside
   // ALLOWED_TOOL_NAMES that somehow reaches a tool_call event.
@@ -616,9 +684,16 @@ export function buildRuntimeOptions(
   const activeShell = opts.activeShell ?? (opts.shell ? undefined : detectActiveShell());
   const shell = opts.shell ?? activeShell?.kind ?? detectShell();
   const shellLine = activeShell ? activeShellPromptLine(activeShell) : shellPromptLine(shell);
-  const toolAliasesExtension: InlineExtension = createToolAliasesExtension({ sandbox: shellSandbox, shell, background: true });
+  const toolAliasesExtension: InlineExtension = createToolAliasesExtension({
+    sandbox: shellSandbox,
+    shell,
+    background: true,
+  });
   const mcpExtension: InlineExtension = { name: "pi-mcp", factory: createMcpExtension() };
-  const codemodeExtension: InlineExtension = { name: "pi-codemode", factory: createCodemodeExtension({ models: false }) };
+  const codemodeExtension: InlineExtension = {
+    name: "pi-codemode",
+    factory: createCodemodeExtension({ models: false }),
+  };
   const toolSearchExtension: InlineExtension = { name: "pi-tool-search", factory: createToolSearchExtension() };
 
   const choiceExtension: InlineExtension | undefined = choiceOn
@@ -663,7 +738,14 @@ export function buildRuntimeOptions(
       stacks: detectStackSkills,
       checkBigTurnInput: (pi, ctx, measuredText, restoreText) => {
         if (!opts.bigTurn) return Promise.resolve(false);
-        return checkBigTurnInput(opts.bigTurn, () => freeCatalogModels(opts).filter(m => !m.unavailable), pi, ctx, measuredText, restoreText);
+        return checkBigTurnInput(
+          opts.bigTurn,
+          () => freeCatalogModels(opts).filter((m) => !m.unavailable),
+          pi,
+          ctx,
+          measuredText,
+          restoreText,
+        );
       },
     }),
     // Reacts to a compaction that failed at the token cap (retries once with a brevity instruction)
@@ -706,7 +788,11 @@ export function buildRuntimeOptions(
       extensionFactories,
       // Keep pi's trusted user and project discovery. Freepi content is looked up on demand.
       additionalSkillPaths: [],
-      appendSystemPromptOverride: (base) => [...base, choiceOn ? `${agentRulesFor()}\n${CHOICE_RULES}` : agentRulesFor(), ...(shellLine ? [shellLine] : [])],
+      appendSystemPromptOverride: (base) => [
+        ...base,
+        choiceOn ? `${agentRulesFor()}\n${CHOICE_RULES}` : agentRulesFor(),
+        ...(shellLine ? [shellLine] : []),
+      ],
     },
     extensionNames: extensionFactories.map((e) => (e as { name: string }).name),
     tools: [...SDK_TOOLS, ...(choiceOn ? [ASK_USER_TOOL_NAME] : [])],
@@ -817,8 +903,16 @@ export function pickerRows(opts: LaunchOptions) {
 }
 
 export function pickerScopeFor(modelRuntime: Parameters<typeof resolveFreePiScope>[0], opts: LaunchOptions) {
-  const main = resolveFreePiScope(modelRuntime, PROVIDER_NAME, catalogModelsFor(opts).map((m) => m.id));
-  const defense = resolveFreePiScope(modelRuntime, DEFENSE_PROVIDER_NAME, defenseModelsFor(opts).map((m) => m.id));
+  const main = resolveFreePiScope(
+    modelRuntime,
+    PROVIDER_NAME,
+    catalogModelsFor(opts).map((m) => m.id),
+  );
+  const defense = resolveFreePiScope(
+    modelRuntime,
+    DEFENSE_PROVIDER_NAME,
+    defenseModelsFor(opts).map((m) => m.id),
+  );
   // The completely free models (the server labels them FREE_LABEL, and only while it serves them) come first, whichever provider
   // group they sit in, in the server's order. Every other model follows, alphabetical by id.
   const all = [...main, ...defense];
@@ -829,10 +923,20 @@ export function pickerScopeFor(modelRuntime: Parameters<typeof resolveFreePiScop
   const rows = pickerRows(opts);
   if (rows.some((r) => r.access)) {
     const entry = new Map(rows.map((r) => [`${r.provider}\0${r.id}`, r]));
-    const own = orderPicker(all, (s) => entry.get(`${(s.model as { provider: string }).provider}\0${idOf(s)}`) ?? { id: idOf(s), display_name: nameOf(s) }, opts.model);
+    const own = orderPicker(
+      all,
+      (s) =>
+        entry.get(`${(s.model as { provider: string }).provider}\0${idOf(s)}`) ?? {
+          id: idOf(s),
+          display_name: nameOf(s),
+        },
+      opts.model,
+    );
     return [...own];
   }
-  const free = all.filter((s) => nameOf(s).includes(FREE_LABEL)).sort((a, b) => (serverOrder.get(idOf(a)) ?? 0) - (serverOrder.get(idOf(b)) ?? 0));
+  const free = all
+    .filter((s) => nameOf(s).includes(FREE_LABEL))
+    .sort((a, b) => (serverOrder.get(idOf(a)) ?? 0) - (serverOrder.get(idOf(b)) ?? 0));
   const others = all.filter((s) => !free.includes(s)).sort((a, b) => idOf(a).localeCompare(idOf(b)));
   // Credit tiers do not reorder the picker: a premium model keeps its marker in the label but sorts alphabetically with the rest.
   // With no free-pi scope (FREEPI_KEEP_ENV_PROVIDERS) pi shows everything anyway.
@@ -840,8 +944,16 @@ export function pickerScopeFor(modelRuntime: Parameters<typeof resolveFreePiScop
 }
 
 /** pi sends `initialMessage` as the first user prompt (a normal turn) once the TUI is up. */
-export function interactiveModeOptions(opts: LaunchOptions): { initialImages: []; initialMessages: []; initialMessage?: string } {
-  return { initialImages: [], initialMessages: [], ...(opts.initialMessage ? { initialMessage: opts.initialMessage } : {}) };
+export function interactiveModeOptions(opts: LaunchOptions): {
+  initialImages: [];
+  initialMessages: [];
+  initialMessage?: string;
+} {
+  return {
+    initialImages: [],
+    initialMessages: [],
+    ...(opts.initialMessage ? { initialMessage: opts.initialMessage } : {}),
+  };
 }
 
 export interface InstallPiPatchesOptions {
@@ -873,10 +985,7 @@ export interface InstallPiPatchesOptions {
  * Only active for the first 350ms while the editor is completely empty and before
  * any non-newline input arrives.
  */
-export function installStartupNewlineGuard(
-  mode: object,
-  opts: { now?: () => number; windowMs?: number } = {},
-): void {
+export function installStartupNewlineGuard(mode: object, opts: { now?: () => number; windowMs?: number } = {}): void {
   const now = opts.now ?? Date.now;
   const windowMs = opts.windowMs ?? 350;
   const m = mode as { defaultEditor?: { handleInput?: (d: string) => void; getText?: () => string } };
@@ -913,7 +1022,10 @@ export function installModelAndThinkingPersistence(
 ): void {
   const m = mode as {
     session?: object;
-    settingsManager?: { setDefaultModelAndProvider?(p: string, m: string): void; setDefaultThinkingLevel?(l: string): void };
+    settingsManager?: {
+      setDefaultModelAndProvider?(p: string, m: string): void;
+      setDefaultThinkingLevel?(l: string): void;
+    };
     cycleThinkingLevel?: () => unknown;
     selectThinkingLevel?: (level: string, persist?: boolean) => unknown;
     bindCurrentSessionExtensions?: () => Promise<unknown>;
@@ -980,7 +1092,9 @@ export function installModelAndThinkingPersistence(
     const origCycleThinking = m.cycleThinkingLevel.bind(mode);
     m.cycleThinkingLevel = () => {
       const res = origCycleThinking();
-      const s = (m.session ?? runtime.session) as { thinkingLevel?: string; supportsThinking?: () => boolean } | undefined;
+      const s = (m.session ?? runtime.session) as
+        | { thinkingLevel?: string; supportsThinking?: () => boolean }
+        | undefined;
       if (s?.thinkingLevel && (typeof s.supportsThinking !== "function" || s.supportsThinking())) {
         persistThinking(s.thinkingLevel);
       }
@@ -1050,7 +1164,13 @@ export function installPiPatches(mode: object, p: InstallPiPatchesOptions): { mo
   // Clamps each chat child to the width itself (also the "×N" count); the width guard below skips the chat.
   // Keep rendered transcript lines only near the viewport: long sessions release offscreen line caches and re-render
   // rows when they scroll back in.
-  const collapseHandle = installRetryErrorCollapse(mode, (c) => c instanceof Spacer, visibleWidth, { key: chatCacheKey, same: sameKey }, { window: true });
+  const collapseHandle = installRetryErrorCollapse(
+    mode,
+    (c) => c instanceof Spacer,
+    visibleWidth,
+    { key: chatCacheKey, same: sameKey },
+    { window: true },
+  );
   installTuiPerfGuards(mode, collapseHandle);
   installWidthGuard(mode);
   installSessionResilience({
@@ -1096,11 +1216,7 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
   const { resourceLoaderOptions, tools } = buildRuntimeOptions({ ...launchOpts, projectTrusted }, sessionId, onLogin);
   const launchTrust = { cwd, trusted: projectTrusted };
 
-  const createRuntime: CreateAgentSessionRuntimeFactory = async ({
-    cwd: rtCwd,
-    sessionManager,
-    sessionStartEvent,
-  }) => {
+  const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd: rtCwd, sessionManager, sessionStartEvent }) => {
     // free-pi's JWT goes only to free-pi's API base (see model-runtime.ts guard).
     const modelRuntime = await createFreePiModelRuntime({
       agentDir: opts.agentDir,

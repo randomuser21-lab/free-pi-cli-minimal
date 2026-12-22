@@ -6,11 +6,12 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicRenameSync } from "./atomic-rename";
-import { parseModelsPayload, type ClientVersionCheck } from "./update-check";
+import { type ClientVersionCheck, parseModelsPayload } from "./update-check";
 
 type SavedList = { models: NonNullable<ClientVersionCheck["models"]> };
 
-export const STALE_LIST_NOTE = "Could not refresh the model list, so this is the last saved one. Prices may have changed.";
+export const STALE_LIST_NOTE =
+  "Could not refresh the model list, so this is the last saved one. Prices may have changed.";
 export const NO_LIST_NOTE = "Could not load the full model list. Restart Freepi to try again.";
 
 /** A model can turn from free to paid, so an older list is not trusted. */
@@ -31,7 +32,9 @@ function accountKeySegment(jwt: string | null | undefined): string {
   return `tok:${jwt}`;
 }
 const keyOf = (origin: string, jwt: string | null | undefined) =>
-  createHash("sha256").update(`${origin}\0${accountKeySegment(jwt)}`).digest("hex");
+  createHash("sha256")
+    .update(`${origin}\0${accountKeySegment(jwt)}`)
+    .digest("hex");
 
 function load(agentDir: string, key: string): SavedList | undefined {
   try {

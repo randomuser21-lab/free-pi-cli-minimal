@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { SessionManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, SessionManager } from "@earendil-works/pi-coding-agent";
 import {
   createErrorNoticeExtension,
   freeOfferSwitched,
   noServingNonInteractiveHint,
   noServingReasonLine,
+  PROVIDER_FAILING_NOTICE,
   parseErrorEnvelope,
   parseNoServingRecovery,
-  PROVIDER_FAILING_NOTICE,
   selectNoServingTarget,
 } from "../src/error-notice";
 import { createFreeFallbackPromptComponent } from "../src/free-fallback-prompt";
@@ -76,7 +76,14 @@ describe("treatment one-key retry", () => {
       api: "openai-completions",
       provider: PROVIDER_NAME,
       model: "gemini-4-hydrogen",
-      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
       stopReason: "error",
       errorMessage: noServingRaw,
       timestamp: 2,
@@ -108,7 +115,14 @@ describe("treatment one-key retry", () => {
       sessionManager: sm,
       ui: {
         notify: (m: string, t?: string) => void notes.push({ m, t }),
-        custom: async (factory: (tui: { requestRender(): void }, theme: { fg(c: string, t: string): string; bold(t: string): string }, kb: unknown, done: (r: unknown) => void) => { handleInput(d: string): void }) => {
+        custom: async (
+          factory: (
+            tui: { requestRender(): void },
+            theme: { fg(c: string, t: string): string; bold(t: string): string },
+            kb: unknown,
+            done: (r: unknown) => void,
+          ) => { handleInput(d: string): void },
+        ) => {
           let resolved: unknown;
           const comp = factory({ requestRender() {} }, { fg: (_c, t) => t, bold: (t) => t }, {}, (r) => {
             resolved = r;
@@ -125,7 +139,9 @@ describe("treatment one-key retry", () => {
       stopReason: "error",
       errorMessage: noServingRaw,
     };
-    const rewritten = (handlers["message_end"]!({ type: "message_end", message: msg }, ctx) as { message: typeof msg } | undefined)?.message ?? msg;
+    const rewritten =
+      (handlers["message_end"]!({ type: "message_end", message: msg }, ctx) as { message: typeof msg } | undefined)
+        ?.message ?? msg;
     await handlers["turn_end"]!({ type: "turn_end", messageEntryId: failedId, message: rewritten }, ctx);
 
     expect(setModels).toEqual([{ provider: PROVIDER_NAME, id: "particle" }]);
@@ -141,7 +157,10 @@ describe("treatment one-key retry", () => {
       continue: true,
     });
     for (const edit of settle.entries) sm.appendContextEdit(edit.targetId, edit.replacement);
-    const projected = sm.buildSessionProjection().messages as Array<{ role: string; content: Array<{ type: string; text?: string }> }>;
+    const projected = sm.buildSessionProjection().messages as Array<{
+      role: string;
+      content: Array<{ type: string; text?: string }>;
+    }>;
     expect(projected).toHaveLength(1);
     expect(projected[0]!.content[0]!.text).toBe("fix the router");
 
@@ -179,7 +198,14 @@ describe("treatment one-key retry", () => {
       sessionManager: { getBranch: () => [{ type: "message", id: "user-1", message: { role: "user" } }] },
       ui: {
         notify: () => {},
-        custom: async (factory: (tui: { requestRender(): void }, theme: { fg(c: string, t: string): string; bold(t: string): string }, kb: unknown, done: (r: unknown) => void) => { handleInput(d: string): void }) => {
+        custom: async (
+          factory: (
+            tui: { requestRender(): void },
+            theme: { fg(c: string, t: string): string; bold(t: string): string },
+            kb: unknown,
+            done: (r: unknown) => void,
+          ) => { handleInput(d: string): void },
+        ) => {
           let resolved: unknown;
           const comp = factory({ requestRender() {} }, { fg: (_c, t) => t, bold: (t) => t }, {}, (r) => {
             resolved = r;
@@ -229,7 +255,19 @@ describe("treatment one-key retry", () => {
 
     await handlers["turn_end"]!(
       { type: "turn_end", messageEntryId: "err-1", message: { stopReason: "error", errorMessage: noServingRaw } },
-      { mode: "print", hasUI: false, model: { provider: PROVIDER_NAME, id: "gemini-4-hydrogen" }, modelRegistry: { find: () => undefined }, sessionManager: { getBranch: () => [] }, ui: { notify: () => {}, custom: async () => { customCalls++; } } },
+      {
+        mode: "print",
+        hasUI: false,
+        model: { provider: PROVIDER_NAME, id: "gemini-4-hydrogen" },
+        modelRegistry: { find: () => undefined },
+        sessionManager: { getBranch: () => [] },
+        ui: {
+          notify: () => {},
+          custom: async () => {
+            customCalls++;
+          },
+        },
+      },
     );
     expect(customCalls).toBe(0);
   });
@@ -263,7 +301,9 @@ describe("treatment one-key retry", () => {
       },
     };
     const msg = { role: "assistant", provider: PROVIDER_NAME, stopReason: "error", errorMessage: noServingRaw };
-    const out = handlers["message_end"]!({ type: "message_end", message: msg }, ctx) as { message: { errorMessage: string } };
+    const out = handlers["message_end"]!({ type: "message_end", message: msg }, ctx) as {
+      message: { errorMessage: string };
+    };
     expect(out.message.errorMessage).toContain(PROVIDER_FAILING_NOTICE);
     expect(out.message.errorMessage).not.toContain("This model has no healthy route");
     expect(out.message.errorMessage).not.toContain("Switch to");
@@ -277,7 +317,12 @@ describe("prompt keys", () => {
     const results: string[] = [];
     const make = () =>
       createFreeFallbackPromptComponent(
-        { targetLabel: "Particle-1", isUnlimited: true, kind: "no_serving", reasonLine: "This model has no healthy route right now." },
+        {
+          targetLabel: "Particle-1",
+          isUnlimited: true,
+          kind: "no_serving",
+          reasonLine: "This model has no healthy route right now.",
+        },
         { requestRender() {} },
         { fg: (_c, t) => t, bold: (t) => t },
         (choice) => {
@@ -304,7 +349,12 @@ describe("picker health cache never blocks startup", () => {
     expect(cachedModelHealth("unknown")).toBeUndefined();
     refreshModelHealthInBackground(() => new Promise(() => {}));
     expect(Date.now() - started).toBeLessThan(50);
-    expect(formatPickerRow({ id: "kimi-k2.5", display_name: "Kimi", access: "premium_only", healthy: false } satisfies PickerEntry, { selected: false, current: false })).toContain("no route");
+    expect(
+      formatPickerRow(
+        { id: "kimi-k2.5", display_name: "Kimi", access: "premium_only", healthy: false } satisfies PickerEntry,
+        { selected: false, current: false },
+      ),
+    ).toContain("no route");
     resetModelHealthCacheForTests();
   });
 });

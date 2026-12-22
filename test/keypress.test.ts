@@ -12,7 +12,12 @@ test("readOneKeypress does not crash when stdin.setRawMode throws (Git Bash / mi
     pause() {},
   }) as unknown as NodeJS.ReadStream;
   const writes: string[] = [];
-  const fakeStdout = { write: (s: string) => { writes.push(s); return true; } } as unknown as NodeJS.WriteStream;
+  const fakeStdout = {
+    write: (s: string) => {
+      writes.push(s);
+      return true;
+    },
+  } as unknown as NodeJS.WriteStream;
 
   const p = readOneKeypress("Continue? ", fakeStdin, fakeStdout);
   fakeStdin.emit("data", Buffer.from("y\n"));

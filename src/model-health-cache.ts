@@ -20,9 +20,7 @@ export function cachedModelHealth(id: string): boolean | undefined {
  * Fire-and-forget refresh. Callers must not await this on the startup or
  * admission path. A never-resolving refresh cannot stall the caller.
  */
-export function refreshModelHealthInBackground(
-  refresh: () => Promise<Array<{ id: string; healthy?: boolean }>>,
-): void {
+export function refreshModelHealthInBackground(refresh: () => Promise<Array<{ id: string; healthy?: boolean }>>): void {
   void Promise.resolve()
     .then(() => refresh())
     .then(seedModelHealthCache)

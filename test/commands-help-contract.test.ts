@@ -5,11 +5,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  ToolExecutionComponent,
-  type ExtensionAPI,
-  type InlineExtension,
-} from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type InlineExtension, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { helpLines } from "../src/header";
 import { buildRuntimeOptions, type LaunchOptions } from "../src/pi-launch";
 import { PROVIDER_NAME } from "../src/provider";
@@ -119,15 +115,7 @@ describe("slash-command registration & /help contract", () => {
     const names = cmds.map((c) => c.name);
 
     // Core free-pi commands + pi-mcp's /mcp present in every signed-in session
-    for (const expected of [
-      "help",
-      "exit",
-      "close-other-session",
-      "rename",
-      "jobs",
-      "tools",
-      "mcp",
-    ]) {
+    for (const expected of ["help", "exit", "close-other-session", "rename", "jobs", "tools", "mcp"]) {
       expect(names).toContain(expected);
     }
 
@@ -148,15 +136,7 @@ describe("slash-command registration & /help contract", () => {
 
     // Reverse /help parity: every /command advertised by helpLines([]) must map to a
     // real SDK built-in, a patched InteractiveMode handler, or a registered extension command.
-    const builtinOrPatched = new Set([
-      "new",
-      "resume",
-      "compact",
-      "quit",
-      "login",
-      "logout",
-      "model",
-    ]);
+    const builtinOrPatched = new Set(["new", "resume", "compact", "quit", "login", "logout", "model"]);
     const registeredNames = new Set(names);
     for (const line of helpLines([])) {
       const m = /^\/([a-z0-9-]+)\b/.exec(line);
@@ -193,5 +173,4 @@ describe("slash-command registration & /help contract", () => {
     expect(help).not.toContain("/gift");
     expect(help).not.toContain("/spend-bonus-credits");
   });
-
 });

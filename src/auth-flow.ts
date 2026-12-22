@@ -1,12 +1,12 @@
-import { readChoicePrompts } from "./cli-config";
-import { getConfigPath } from "./paths";
 import type {
-  ConnectStartResponse,
   AuthTokenResponse,
+  ConnectStartResponse,
   FunnelEventName,
   GithubDeviceResponse,
 } from "@freepi/shared/api";
 import type { Attribution } from "./attribution";
+import { readChoicePrompts } from "./cli-config";
+import { getConfigPath } from "./paths";
 
 export class UnauthorizedError extends Error {
   constructor() {
@@ -28,7 +28,12 @@ const AUTH_REQUEST_TIMEOUT_MS = 10_000;
 /** One token-poll request may run longer; a hang counts as a transient failure and the poll retries. */
 const POLL_REQUEST_TIMEOUT_MS = 30_000;
 
-async function postJson(baseUrl: string, path: string, body: unknown, extraHeaders: Record<string, string> = {}): Promise<Response> {
+async function postJson(
+  baseUrl: string,
+  path: string,
+  body: unknown,
+  extraHeaders: Record<string, string> = {},
+): Promise<Response> {
   return fetch(new URL(path, baseUrl), {
     method: "POST",
     headers: { "content-type": "application/json", ...extraHeaders },
@@ -173,12 +178,19 @@ export async function startConnect(
   attribution: Attribution = {},
   client: { os?: string; cli_version?: string } = {},
 ): Promise<ConnectStartResponse> {
-  const res = await postJsonRetry(baseUrl, "/auth/connect/start", {
-    consent_version: consentVersion,
-    client,
-    ...(attribution.signup_src ? { signup_src: attribution.signup_src } : {}),
-    ...(attribution.referral_code ? { referral_code: attribution.referral_code } : {}),
-  }, undefined, undefined, { [SIGNIN_EXP_HEADER]: "1" });
+  const res = await postJsonRetry(
+    baseUrl,
+    "/auth/connect/start",
+    {
+      consent_version: consentVersion,
+      client,
+      ...(attribution.signup_src ? { signup_src: attribution.signup_src } : {}),
+      ...(attribution.referral_code ? { referral_code: attribution.referral_code } : {}),
+    },
+    undefined,
+    undefined,
+    { [SIGNIN_EXP_HEADER]: "1" },
+  );
   if (!res.ok) {
     const body = await readRefusal(res);
     throwIfUpgradeRequired(res.status, body);
@@ -415,7 +427,11 @@ export async function pollForToken(
       res = await doFetch(new URL(opts.endpoint ?? "/auth/token", baseUrl), {
         method: "POST",
         headers,
-        body: JSON.stringify({ session_id: sessionId, ...(opts.pollSecret ? { poll_secret: opts.pollSecret } : {}), ...deviceReport() }),
+        body: JSON.stringify({
+          session_id: sessionId,
+          ...(opts.pollSecret ? { poll_secret: opts.pollSecret } : {}),
+          ...deviceReport(),
+        }),
         signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
         // Never follow a redirect to another origin with the JWT attached; a redirect counts below as a transient failure.
         redirect: "error",
@@ -454,7 +470,10 @@ export async function pollForToken(
       // before the retry branch: GitHub's access_denied (a 502) is the user's own Cancel, a 429
       // account_ceiling is the daily account cap, and the connect session's delivery was claimed once.
       // Servers before d71c72b86 sent the denial as 502 { code: "upstream_error", message: "access_denied" }.
-      if (body?.code === "access_denied" || (res.status === 502 && body?.code === "upstream_error" && body.message === "access_denied")) {
+      if (
+        body?.code === "access_denied" ||
+        (res.status === 502 && body?.code === "upstream_error" && body.message === "access_denied")
+      ) {
         throw new LoginDeniedError();
       }
       if (body?.code === "account_ceiling") {
@@ -489,16 +508,19 @@ export async function pollForToken(
     }
     // GitHub answers slow_down when polled too fast, and the server forwards
     // the interval it asked for. Keep that floor for the rest of this poll.
-    const retryAfter =
-      "retry_after" in parsed && typeof parsed.retry_after === "number" ? parsed.retry_after : 0;
+    const retryAfter = "retry_after" in parsed && typeof parsed.retry_after === "number" ? parsed.retry_after : 0;
     if (retryAfter > waitSeconds) {
       waitSeconds = retryAfter;
       opts.onSlowDown?.(waitSeconds);
     } else if (retryAfter > 0) {
       opts.onSlowDown?.(waitSeconds);
     }
-    if (opts.slowAfterMs !== undefined && now() - startedAt >= opts.slowAfterMs) waitSeconds = Math.max(waitSeconds, 10);
-    const waitMs = finalPoll && opts.deadline !== undefined ? Math.min(waitSeconds * 1000, Math.max(0, opts.deadline - now())) : waitSeconds * 1000;
+    if (opts.slowAfterMs !== undefined && now() - startedAt >= opts.slowAfterMs)
+      waitSeconds = Math.max(waitSeconds, 10);
+    const waitMs =
+      finalPoll && opts.deadline !== undefined
+        ? Math.min(waitSeconds * 1000, Math.max(0, opts.deadline - now()))
+        : waitSeconds * 1000;
     await sleep(waitMs);
     if (opts.signal?.aborted) throw new PollAbortedError();
   }
@@ -558,7 +580,10 @@ export interface MeSnapshot {
 export async function fetchMe(
   baseUrl: string,
   jwt: string,
-  o: { env: Record<string, string | undefined>; configPath: string } = { env: process.env, configPath: getConfigPath() },
+  o: { env: Record<string, string | undefined>; configPath: string } = {
+    env: process.env,
+    configPath: getConfigPath(),
+  },
 ): Promise<MeSnapshot | null> {
   // Opted-out users (FREEPI_NO_CHOICE=1 or config choicePrompts:false) must never be assigned an arm.
   const optedOut = o.env.FREEPI_NO_CHOICE === "1" || !readChoicePrompts(o.configPath);

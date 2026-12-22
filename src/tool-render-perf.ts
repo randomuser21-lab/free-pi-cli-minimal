@@ -143,9 +143,7 @@ export function fastWriteRenderCall(
   context: WriteRenderContext,
 ): FastWriteCallComponent {
   const component =
-    context.lastComponent instanceof FastWriteCallComponent
-      ? context.lastComponent
-      : new FastWriteCallComponent();
+    context.lastComponent instanceof FastWriteCallComponent ? context.lastComponent : new FastWriteCallComponent();
   component.setText(formatWriteCall(component, (args ?? {}) as Record<string, unknown>, theme, context));
   return component;
 }

@@ -1,8 +1,8 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { initTheme, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Loader, Spacer, TuiAltScreen, visibleWidth } from "@earendil-works/pi-tui";
 import { chatCacheKey, sameKey } from "../src/chat-cache";
 import { installBottomPin } from "../src/footer-align";
@@ -10,10 +10,9 @@ import { installRetryErrorCollapse } from "../src/retry-failed-line";
 import { installThinkingFold } from "../src/thinking-fold";
 import { registerToolView } from "../src/tool-view";
 import { installTuiPerfGuards, isStatusOnlyRenderActive } from "../src/tui-perf";
+import { installTestTheme } from "./test-theme";
 
-beforeAll(() => {
-  initTheme();
-});
+installTestTheme();
 
 function fakeTerminal() {
   return {
@@ -177,7 +176,12 @@ describe("TUI idle CPU and spinner dirty-rect isolation (#1932, #2283)", () => {
     const origClearInterval = globalThis.clearInterval;
     globalThis.clearInterval = (() => {}) as unknown as typeof clearInterval;
     try {
-      const loader = new Loader({ requestRender() {} } as never, (s) => s, (s) => s, "Working");
+      const loader = new Loader(
+        { requestRender() {} } as never,
+        (s) => s,
+        (s) => s,
+        "Working",
+      );
       loader.stop();
       expect(unrefCalled).toBe(true);
     } finally {

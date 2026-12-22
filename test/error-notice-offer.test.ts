@@ -3,8 +3,14 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { FREE_OFFER_ACCEPT, FREE_OFFER_CODES, FREE_OFFER_DECLINE, FREE_OFFER_SWITCHED, FREE_OFFER_TITLE, createErrorNoticeExtension } from "../src/error-notice";
-import { buildSettingsManager, installModelAndThinkingPersistence } from "../src/pi-launch";
+import {
+  createErrorNoticeExtension,
+  FREE_OFFER_ACCEPT,
+  FREE_OFFER_CODES,
+  FREE_OFFER_DECLINE,
+  FREE_OFFER_SWITCHED,
+  FREE_OFFER_TITLE,
+} from "../src/error-notice";
 
 // A refused prompt is a pause, not a dead end: for limits the free model would not hit, offer to switch and resend. The extension continues at most once per offer; pi's normal retries still apply to the resent request.
 const FREE = { provider: "free-pi", id: "particle" };
@@ -12,7 +18,11 @@ const PAID = { provider: "free-pi", id: "deepseek-v4-pro" };
 const CATALOG = [{ id: "particle", name: "Particle-1" }, { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro" }, { id: "premium-model", name: "Premium" }];
 const envFor = (code: string, status: number) =>
   `${status}: ${JSON.stringify({ code, message: `refused: ${code}`, ...(status === 429 ? { remaining_credits_today: 0, allowance_credits: 6000 } : {}) })}`;
-const errTurn = (code: string, entryId: string, status = 409) => ({ type: "turn_end", messageEntryId: entryId, message: { stopReason: "error", errorMessage: envFor(code, status) } });
+const errTurn = (code: string, entryId: string, status = 409) => ({
+  type: "turn_end",
+  messageEntryId: entryId,
+  message: { stopReason: "error", errorMessage: envFor(code, status) },
+});
 const settleEvent = (outcome: string) => ({ type: "agent_before_settle", outcome });
 
 interface HarnessOptions {
@@ -33,10 +43,19 @@ function harness(o: HarnessOptions = {}) {
   const setModels: unknown[] = [];
   let userEntryId = "user-1";
   const choice = "choice" in o ? o.choice : FREE_OFFER_ACCEPT;
-  const ext = createErrorNoticeExtension({ now: () => 0, freeModels: () => o.free ?? [FREE], ...("terminal" in o ? { terminal: o.terminal } : { terminal: true }) });
+  const ext = createErrorNoticeExtension({
+    now: () => 0,
+    freeModels: () => o.free ?? [FREE],
+    ...("terminal" in o ? { terminal: o.terminal } : { terminal: true }),
+  });
   (ext as { factory: (pi: ExtensionAPI) => void }).factory({
-    on: (name: string, h: (event: unknown, ctx: unknown) => unknown) => { handlers[name] = h; },
-    setModel: async (m: unknown) => { setModels.push(m); return o.setModelOk ?? true; },
+    on: (name: string, h: (event: unknown, ctx: unknown) => unknown) => {
+      handlers[name] = h;
+    },
+    setModel: async (m: unknown) => {
+      setModels.push(m);
+      return o.setModelOk ?? true;
+    },
   } as unknown as ExtensionAPI);
   const ctx = {
     mode: o.mode ?? "tui",
@@ -51,10 +70,22 @@ function harness(o: HarnessOptions = {}) {
     },
     ui: {
       notify: (m: string, t?: string) => void notes.push({ m, t }),
-      select: async (title: string, options: string[]) => { selects.push({ title, options }); return choice; },
+      select: async (title: string, options: string[]) => {
+        selects.push({ title, options });
+        return choice;
+      },
     },
   };
-  return { handlers, notes, selects, setModels, ctx, newPrompt: (id: string) => { userEntryId = id; } };
+  return {
+    handlers,
+    notes,
+    selects,
+    setModels,
+    ctx,
+    newPrompt: (id: string) => {
+      userEntryId = id;
+    },
+  };
 }
 
 describe("regression: the resend never duplicates the user's message", () => {
@@ -63,15 +94,31 @@ describe("regression: the resend never duplicates the user's message", () => {
     const sm = SessionManager.inMemory("/tmp/limit-pause-test");
     sm.appendMessage({ role: "user", content: [{ type: "text", text: "write a haiku" }], timestamp: 1 });
     const failedReply = sm.appendMessage({
-      role: "assistant", content: [], api: "openai-completions", provider: "free-pi", model: "deepseek-v4-pro",
-      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-      stopReason: "error", errorMessage: envFor("daily_cap", 429), timestamp: 2,
+      role: "assistant",
+      content: [],
+      api: "openai-completions",
+      provider: "free-pi",
+      model: "deepseek-v4-pro",
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+      stopReason: "error",
+      errorMessage: envFor("daily_cap", 429),
+      timestamp: 2,
     } as never);
 
     // The extension's own output for that failed reply, applied the way pi applies boundary drafts.
     const h = harness();
     await h.handlers["turn_end"]!(errTurn("daily_cap", failedReply, 429), h.ctx);
-    const result = (await h.handlers["agent_before_settle"]!(settleEvent("error"), h.ctx)) as { entries: Array<{ targetId: string; replacement: null }>; continue: boolean };
+    const result = (await h.handlers["agent_before_settle"]!(settleEvent("error"), h.ctx)) as {
+      entries: Array<{ targetId: string; replacement: null }>;
+      continue: boolean;
+    };
     expect(result.continue).toBe(true);
     for (const edit of result.entries) sm.appendContextEdit(edit.targetId, edit.replacement);
 
@@ -80,8 +127,23 @@ describe("regression: the resend never duplicates the user's message", () => {
   });
 
   test("only the six limits the free model is admitted past can open the offer; account and global limits never can", () => {
-    expect([...FREE_OFFER_CODES].sort()).toEqual(["daily_cap", "model_at_capacity", "model_requires_credits", "premium_allowance", "queue_wait", "rolling_cap"]);
-    for (const code of ["ads_required", "account_review", "region_unavailable", "concurrent_session", "guest_allowance", "github_signin", "global_cap"]) {
+    expect([...FREE_OFFER_CODES].sort()).toEqual([
+      "daily_cap",
+      "model_at_capacity",
+      "model_requires_credits",
+      "premium_allowance",
+      "queue_wait",
+      "rolling_cap",
+    ]);
+    for (const code of [
+      "ads_required",
+      "account_review",
+      "region_unavailable",
+      "concurrent_session",
+      "guest_allowance",
+      "github_signin",
+      "global_cap",
+    ]) {
       expect(FREE_OFFER_CODES.has(code)).toBe(false);
     }
   });
@@ -106,28 +168,43 @@ describe("which model counts as the free one", () => {
 });
 
 describe("free-model offer on a refused prompt", () => {
-  test.each(["daily_cap", "queue_wait", "rolling_cap", "premium_allowance", "model_at_capacity", "model_requires_credits"])(
-    "%s: shows the limit message, then one choice to switch to the free model",
-    async (code) => {
-      const h = harness();
-      await h.handlers["turn_end"]!(errTurn(code, "err-1", ["daily_cap", "queue_wait", "rolling_cap"].includes(code) ? 429 : 409), h.ctx);
-      // The limit message comes first; after the accepted choice, one line says the model changed.
-      expect(h.notes[0]!.t).toBe("info");
-      expect(h.notes[0]!.m).not.toBe(FREE_OFFER_SWITCHED);
-      expect(h.notes.map((n) => n.m)).toEqual([h.notes[0]!.m, FREE_OFFER_SWITCHED]);
-      expect(h.selects).toEqual([{ title: FREE_OFFER_TITLE, options: [FREE_OFFER_ACCEPT, FREE_OFFER_DECLINE] }]);
-    },
-  );
+  test.each([
+    "daily_cap",
+    "queue_wait",
+    "rolling_cap",
+    "premium_allowance",
+    "model_at_capacity",
+    "model_requires_credits",
+  ])("%s: shows the limit message, then one choice to switch to the free model", async (code) => {
+    const h = harness();
+    await h.handlers["turn_end"]!(
+      errTurn(code, "err-1", ["daily_cap", "queue_wait", "rolling_cap"].includes(code) ? 429 : 409),
+      h.ctx,
+    );
+    // The limit message comes first; after the accepted choice, one line says the model changed.
+    expect(h.notes[0]!.t).toBe("info");
+    expect(h.notes[0]!.m).not.toBe(FREE_OFFER_SWITCHED);
+    expect(h.notes.map((n) => n.m)).toEqual([h.notes[0]!.m, FREE_OFFER_SWITCHED]);
+    expect(h.selects).toEqual([{ title: FREE_OFFER_TITLE, options: [FREE_OFFER_ACCEPT, FREE_OFFER_DECLINE] }]);
+  });
 
-  test.each(["ads_required", "account_review", "region_unavailable", "concurrent_session", "guest_allowance", "guest_unavailable", "global_cap", "hourly_ceiling", "upstream_error", "upgrade_required"])(
-    "%s: today's notice only, no offer",
-    async (code) => {
-      const h = harness();
-      await h.handlers["turn_end"]!(errTurn(code, "err-1", 429), h.ctx);
-      expect(h.notes).toHaveLength(1);
-      expect(h.selects).toEqual([]);
-    },
-  );
+  test.each([
+    "ads_required",
+    "account_review",
+    "region_unavailable",
+    "concurrent_session",
+    "guest_allowance",
+    "guest_unavailable",
+    "global_cap",
+    "hourly_ceiling",
+    "upstream_error",
+    "upgrade_required",
+  ])("%s: today's notice only, no offer", async (code) => {
+    const h = harness();
+    await h.handlers["turn_end"]!(errTurn(code, "err-1", 429), h.ctx);
+    expect(h.notes).toHaveLength(1);
+    expect(h.selects).toEqual([]);
+  });
 
   test.each<[string, HarnessOptions]>([
     ["print mode", { mode: "print", hasUI: false }],
@@ -137,7 +214,13 @@ describe("free-model offer on a refused prompt", () => {
     ["terminal availability not provided", { terminal: undefined }],
     ["no free model in the catalog", { free: [] }],
     ["already on the free model", { model: FREE }],
-    ["already on another free model", { free: [FREE, { provider: "free-pi", id: "glm-5.3-flash" }], model: { provider: "free-pi", id: "glm-5.3-flash" } }],
+    [
+      "already on another free model",
+      {
+        free: [FREE, { provider: "free-pi", id: "glm-5.3-flash" }],
+        model: { provider: "free-pi", id: "glm-5.3-flash" },
+      },
+    ],
   ])("no offer in %s; the notice still shows", async (_label, o) => {
     const h = harness(o);
     await h.handlers["turn_end"]!(errTurn("daily_cap", "err-1", 429), h.ctx);
@@ -149,7 +232,11 @@ describe("free-model offer on a refused prompt", () => {
   test("without the freeModels option only message_end and turn_end are registered (today's behavior)", () => {
     const handlers: Record<string, unknown> = {};
     const ext = createErrorNoticeExtension({ now: () => 0 });
-    (ext as { factory: (pi: ExtensionAPI) => void }).factory({ on: (name: string, h: unknown) => { handlers[name] = h; } } as unknown as ExtensionAPI);
+    (ext as { factory: (pi: ExtensionAPI) => void }).factory({
+      on: (name: string, h: unknown) => {
+        handlers[name] = h;
+      },
+    } as unknown as ExtensionAPI);
     expect(Object.keys(handlers).sort()).toEqual(["message_end", "turn_end"]);
   });
 
@@ -192,15 +279,18 @@ describe("free-model offer on a refused prompt", () => {
     expect(await h.handlers["agent_before_settle"]!(settleEvent("error"), h.ctx)).toBeUndefined();
   });
 
-  test.each([FREE_OFFER_DECLINE, undefined])("decline (%s): no model change, no resend, and pi's retries of the same prompt are not offered again", async (choice) => {
-    const h = harness({ choice });
-    await h.handlers["turn_end"]!(errTurn("daily_cap", "err-1", 429), h.ctx);
-    await h.handlers["turn_end"]!(errTurn("daily_cap", "err-2", 429), h.ctx);
-    await h.handlers["turn_end"]!(errTurn("daily_cap", "err-3", 429), h.ctx);
-    expect(h.selects).toHaveLength(1);
-    expect(h.setModels).toEqual([]);
-    expect(await h.handlers["agent_before_settle"]!(settleEvent("error"), h.ctx)).toBeUndefined();
-  });
+  test.each([FREE_OFFER_DECLINE, undefined])(
+    "decline (%s): no model change, no resend, and pi's retries of the same prompt are not offered again",
+    async (choice) => {
+      const h = harness({ choice });
+      await h.handlers["turn_end"]!(errTurn("daily_cap", "err-1", 429), h.ctx);
+      await h.handlers["turn_end"]!(errTurn("daily_cap", "err-2", 429), h.ctx);
+      await h.handlers["turn_end"]!(errTurn("daily_cap", "err-3", 429), h.ctx);
+      expect(h.selects).toHaveLength(1);
+      expect(h.setModels).toEqual([]);
+      expect(await h.handlers["agent_before_settle"]!(settleEvent("error"), h.ctx)).toBeUndefined();
+    },
+  );
 
   test("a declined offer does not silence the next refused prompt, and the 15 s notice dedupe still holds", async () => {
     const h = harness({ choice: FREE_OFFER_DECLINE });
@@ -219,7 +309,10 @@ describe("free-model offer on a refused prompt", () => {
 
   test("an error that is not a limit envelope never opens the dialog", async () => {
     const h = harness();
-    await h.handlers["turn_end"]!({ type: "turn_end", messageEntryId: "e", message: { stopReason: "error", errorMessage: "socket hang up" } }, h.ctx);
+    await h.handlers["turn_end"]!(
+      { type: "turn_end", messageEntryId: "e", message: { stopReason: "error", errorMessage: "socket hang up" } },
+      h.ctx,
+    );
     expect(h.selects).toEqual([]);
   });
 });

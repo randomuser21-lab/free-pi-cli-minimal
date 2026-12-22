@@ -4,18 +4,36 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AssistantMessageComponent, initTheme, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { Box, Container, Input, Markdown, Spacer, stripTerminalSequences, Text, visibleWidth } from "@earendil-works/pi-tui";
+import {
+  AssistantMessageComponent,
+  ToolExecutionComponent,
+  UserMessageComponent,
+} from "@earendil-works/pi-coding-agent";
+import {
+  Box,
+  Container,
+  Input,
+  Markdown,
+  Spacer,
+  stripTerminalSequences,
+  Text,
+  visibleWidth,
+} from "@earendil-works/pi-tui";
 import { chatCacheKey, sameKey } from "../src/chat-cache";
+import { createLineClamp } from "../src/footer-align";
 import { installRetryErrorCollapse } from "../src/retry-failed-line";
 import { registerToolView, ToolRows } from "../src/tool-view";
-import { createLineClamp } from "../src/footer-align";
+import { installTestTheme } from "./test-theme";
 
-initTheme("dark");
+installTestTheme();
 const ui = { requestRender() {} };
 let resolver: any;
 const handlers = new Map<string, any>();
-const pi = { registerToolRenderer: (r: any) => (resolver = r), registerCommand() {}, on: (n: string, h: any) => handlers.set(n, h) };
+const pi = {
+  registerToolRenderer: (r: any) => (resolver = r),
+  registerCommand() {},
+  on: (n: string, h: any) => handlers.set(n, h),
+};
 registerToolView(pi as never, join(mkdtempSync(join(tmpdir(), "cache-")), "mode"));
 const ctx = { ui: { setWidget() {}, notify() {} } };
 const start = () => handlers.get("agent_start")({}, ctx);
@@ -24,14 +42,27 @@ const end = () => handlers.get("agent_end")({}, ctx);
 function chat(...children: object[]) {
   const c = new Container();
   for (const x of children) c.addChild(x as never);
-  installRetryErrorCollapse({ chatContainer: c }, (x) => x instanceof Spacer, visibleWidth, { key: chatCacheKey, same: sameKey });
+  installRetryErrorCollapse({ chatContainer: c }, (x) => x instanceof Spacer, visibleWidth, {
+    key: chatCacheKey,
+    same: sameKey,
+  });
   return c;
 }
 const plain = (lines: string[]) => lines.map((l) => stripTerminalSequences(l).trim()).filter(Boolean);
-const uncached = (c: Container, w = 80) => plain(c.children.flatMap((x) => (x as { render(w: number): string[] }).render(w)));
-const asst = (content: any[], stopReason = "stop") => new AssistantMessageComponent({ role: "assistant", content, stopReason } as never, true, undefined, "Thinking…", 1);
+const uncached = (c: Container, w = 80) =>
+  plain(c.children.flatMap((x) => (x as { render(w: number): string[] }).render(w)));
+const asst = (content: any[], stopReason = "stop") =>
+  new AssistantMessageComponent({ role: "assistant", content, stopReason } as never, true, undefined, "Thinking…", 1);
 const tool = (id: string) => {
-  const t = new ToolExecutionComponent("bash", id, { command: `cmd-${id}` }, { outputPad: 1 }, resolver("bash", () => undefined), ui as never, "/tmp");
+  const t = new ToolExecutionComponent(
+    "bash",
+    id,
+    { command: `cmd-${id}` },
+    { outputPad: 1 },
+    resolver("bash", () => undefined),
+    ui as never,
+    "/tmp",
+  );
   t.markExecutionStarted();
   t.updateResult({ content: [{ type: "text", text: "out" }], isError: false, durationMs: 10 } as never, false);
   return t;
@@ -41,7 +72,20 @@ describe("chat render cache", () => {
   test("a finished transcript is drawn once: later frames render no message again", () => {
     start();
     const kids: object[] = [];
-    for (let i = 0; i < 300; i++) kids.push(new UserMessageComponent(`q${i}`), asst([{ type: "thinking", thinking: "t" }, { type: "text", text: `a${i}` }, { type: "toolCall", id: `k${i}`, name: "bash", arguments: { command: `cmd-k${i}` } }], "toolUse"), tool(`k${i}`), asst([{ type: "text", text: `done ${i}` }]));
+    for (let i = 0; i < 300; i++)
+      kids.push(
+        new UserMessageComponent(`q${i}`),
+        asst(
+          [
+            { type: "thinking", thinking: "t" },
+            { type: "text", text: `a${i}` },
+            { type: "toolCall", id: `k${i}`, name: "bash", arguments: { command: `cmd-k${i}` } },
+          ],
+          "toolUse",
+        ),
+        tool(`k${i}`),
+        asst([{ type: "text", text: `done ${i}` }]),
+      );
     const c = chat(...kids);
     c.render(80);
     end();
@@ -64,11 +108,24 @@ describe("chat render cache", () => {
 
   test("thought count: a thought that lands just before the turn ends updates the summary above it", () => {
     start();
-    const a = asst([{ type: "thinking", thinking: "one" }, { type: "toolCall", id: "tc1", name: "bash", arguments: { command: "cmd-tc1" } }], "toolUse");
+    const a = asst(
+      [
+        { type: "thinking", thinking: "one" },
+        { type: "toolCall", id: "tc1", name: "bash", arguments: { command: "cmd-tc1" } },
+      ],
+      "toolUse",
+    );
     const b = asst([]);
     const c = chat(a, tool("tc1"), b);
     c.render(80);
-    b.updateContent({ role: "assistant", content: [{ type: "thinking", thinking: "two" }, { type: "text", text: "final" }], stopReason: "stop" } as never);
+    b.updateContent({
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "two" },
+        { type: "text", text: "final" },
+      ],
+      stopReason: "stop",
+    } as never);
     end();
     c.render(80); // the summary draws before b adds its thought, as in pi
     const out = plain(c.render(80));
@@ -163,22 +220,29 @@ describe("chat render cache", () => {
     const c = chat(new UserMessageComponent("hi"), live);
     expect(chatCacheKey(live)).toBeUndefined();
     // Thinking shown (ctrl+t): the fold does not track this row, yet it belongs to the running turn.
-    const shown = new AssistantMessageComponent({ role: "assistant", content: [{ type: "text", text: "x" }], stopReason: "stop" } as never, false);
+    const shown = new AssistantMessageComponent(
+      { role: "assistant", content: [{ type: "text", text: "x" }], stopReason: "stop" } as never,
+      false,
+    );
     expect(chatCacheKey(shown)).toBeUndefined();
     c.render(80);
-    live.updateContent({ role: "assistant", content: [{ type: "text", text: "partial more" }], stopReason: "stop" } as never);
+    live.updateContent({
+      role: "assistant",
+      content: [{ type: "text", text: "partial more" }],
+      stopReason: "stop",
+    } as never);
     expect(plain(c.render(80))).toContain("partial more");
     end();
     expect(chatCacheKey(live)).toBeDefined();
     c.render(80);
     expect(plain(c.render(10)).every((l) => visibleWidth(l) <= 10)).toBe(true);
     const dark = c.render(80).join("");
-    initTheme("light");
+    installTestTheme({ userMessageBg: "#000000", userMessageText: "#ffffff", text: "#ffffff" });
     c.invalidate(); // what pi's theme change does
     try {
       expect(c.render(80).join("")).not.toBe(dark);
     } finally {
-      initTheme("dark");
+      installTestTheme();
     }
   });
   test("custom render override: an allowlisted class with its own instance render is drawn every frame", () => {

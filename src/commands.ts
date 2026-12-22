@@ -2,23 +2,20 @@
 // /rename, /exit and account commands. One inline extension
 // (free-pi-commands) registers them.
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
+import type { ExperimentVariant } from "@freepi/shared";
+import { notifyAllowance } from "./allowance-counter";
 import { getAttributionPath, loadAttribution } from "./attribution";
-import { withoutModelPersistence } from "./default-model";
-import { pickerEntry } from "./model-picker";
-import { openBrowser } from "./browser";
-import { clearJwt, loadCredentials, saveJwt, type StoredCredentials } from "./credentials";
-import { runLogout, type LogoutResult } from "./logout";
 import { fetchMe, LoginDeniedError, LoginTimeoutError } from "./auth-flow";
+import { type BigTurnGuard, COMPACT_OFFER_MIN_TOKENS, roughTokens } from "./big-turn";
+import { openBrowser } from "./browser";
+import { clearJwt, loadCredentials, type StoredCredentials, saveJwt } from "./credentials";
+import { withoutModelPersistence } from "./default-model";
 import { parseErrorEnvelope, rawErrorMessage } from "./error-notice";
-import {
-  GUEST_NEAR_WALL_LINE,
-  isHandoffTreatment,
-  LOGIN_VALUE_LINE,
-  SIGNED_IN_CONTINUE_LINE,
-} from "./guest-handoff";
+import { GUEST_NEAR_WALL_LINE, isHandoffTreatment, LOGIN_VALUE_LINE, SIGNED_IN_CONTINUE_LINE } from "./guest-handoff";
 import { LOGIN_DENIED_LINE, LOGIN_REWARD_LINE, LOGIN_TIMEOUT_LINE, runLoginAuto, signedInLine } from "./login-ux";
+import { type LogoutResult, runLogout } from "./logout";
+import { pickerEntry } from "./model-picker";
 import { clearPendingLogin } from "./pending-login";
-import { COMPACT_OFFER_MIN_TOKENS, roughTokens, type BigTurnGuard } from "./big-turn";
 import {
   AUTO_NOTIFY,
   AUTO_SAVE_FAILED_NOTIFY,
@@ -26,8 +23,6 @@ import {
   type SavedCreditsCheck,
   type SavedCreditsGuard,
 } from "./saved-credits";
-import { notifyAllowance } from "./allowance-counter";
-import type { ExperimentVariant } from "@freepi/shared";
 
 export interface CreateCommandsOptions {
   baseUrl: string;
@@ -84,7 +79,9 @@ export async function checkBigTurnInput(
   } catch {
     context = 0;
   }
-  const freeRef = freeModels?.().find(f => !(ctx.model && ctx.model.provider === f.provider && ctx.model.id === f.id));
+  const freeRef = freeModels?.().find(
+    (f) => !(ctx.model && ctx.model.provider === f.provider && ctx.model.id === f.id),
+  );
   const freeModel = freeRef ? ctx.modelRegistry.find(freeRef.provider, freeRef.id) : undefined;
   const choice = await guard.check({
     model: ctx.model,
@@ -105,7 +102,11 @@ export async function checkBigTurnInput(
     }
     const restore = async () => {
       if (originalModel && ctx.model?.provider === freeModel.provider && ctx.model?.id === freeModel.id) {
-        try { await withoutModelPersistence(() => pi.setModel(originalModel)); } catch { /* best-effort restore */ }
+        try {
+          await withoutModelPersistence(() => pi.setModel(originalModel));
+        } catch {
+          /* best-effort restore */
+        }
       }
     };
     if (!ctx.isIdle()) {
@@ -131,7 +132,10 @@ export async function checkBigTurnInput(
   if (choice === "fresh") {
     const ui = ctx.ui;
     setTimeout(() => {
-      guard.startFresh().then(() => ui.setEditorText(restoreText)).catch(() => ui.setEditorText(restoreText));
+      guard
+        .startFresh()
+        .then(() => ui.setEditorText(restoreText))
+        .catch(() => ui.setEditorText(restoreText));
     }, 0);
   } else {
     ctx.ui.setEditorText(restoreText);
@@ -167,9 +171,7 @@ export async function closeOtherSession(opts: CreateCommandsOptions, ctx: Notify
     const parsed = SessionResetResponseSchema.safeParse(await res.json());
     const released = parsed.success ? parsed.data.released : false;
     ctx.ui.notify(
-      released
-        ? "Cleared your other session — you can start a new one now."
-        : "No other session was running.",
+      released ? "Cleared your other session — you can start a new one now." : "No other session was running.",
       "info",
     );
   } catch {
@@ -420,18 +422,18 @@ export function renameSession(
     return;
   }
   pi.setSessionName(name);
-  ctx.ui.notify(`Session name set: ${pi.getSessionName() ?? name}. If you have not sent a message yet, the name is saved with your first message.`, "info");
+  ctx.ui.notify(
+    `Session name set: ${pi.getSessionName() ?? name}. If you have not sent a message yet, the name is saved with your first message.`,
+    "info",
+  );
 }
 
 // ---- extension ------------------------------------------------------------
 
 /** Wall copy: the guest can't continue as a guest. guest_unavailable also fires for a model guests can't use, so its line doesn't say the trial is used up. */
-const GUEST_WALL_LINE =
-  "Your guest trial is used up. Opening sign-in in your browser…";
-const GUEST_BUSY_LINE =
-  "Guest access is busy right now. Opening sign-in in your browser…";
-const GUEST_UNAVAILABLE_LINE =
-  "Sign in to keep going. Opening your browser…";
+const GUEST_WALL_LINE = "Your guest trial is used up. Opening sign-in in your browser…";
+const GUEST_BUSY_LINE = "Guest access is busy right now. Opening sign-in in your browser…";
+const GUEST_UNAVAILABLE_LINE = "Sign in to keep going. Opening your browser…";
 
 /**
  * Starts sign-in with the reward line. Two triggers:
@@ -471,10 +473,18 @@ export function createGuestLoginExtension(opts: CreateCommandsOptions): InlineEx
         if (!opts.isGuest?.()) return;
         const msg = event.message as { stopReason?: string; errorMessage?: unknown } | undefined;
         const envelope = msg?.stopReason === "error" ? parseErrorEnvelope(rawErrorMessage(msg)) : undefined;
-        if (envelope && (envelope.code === "guest_allowance" || envelope.code === "guest_unavailable" || envelope.prompt === "github_signin")) {
+        if (
+          envelope &&
+          (envelope.code === "guest_allowance" ||
+            envelope.code === "guest_unavailable" ||
+            envelope.prompt === "github_signin")
+        ) {
           if (!inFlight && !signedIn) {
             const busy = envelope.code === "guest_allowance" && (envelope.remaining_credits_today ?? 0) > 0;
-            start(ctx, envelope.code === "guest_unavailable" ? GUEST_UNAVAILABLE_LINE : busy ? GUEST_BUSY_LINE : GUEST_WALL_LINE);
+            start(
+              ctx,
+              envelope.code === "guest_unavailable" ? GUEST_UNAVAILABLE_LINE : busy ? GUEST_BUSY_LINE : GUEST_WALL_LINE,
+            );
           }
           return;
         }
@@ -507,10 +517,14 @@ const roundTokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : Str
  * big-turn.ts already prints a one-line notice on the first send after a switch, and free_unlimited costs the user nothing. */
 function switchContextNotice(
   ev: { model?: { provider?: string; id?: string; name?: string }; previousModel?: { provider?: string; id?: string } },
-  ctx: { getContextUsage?: () => { tokens?: number | null } | undefined; ui: { notify(m: string, t?: "info" | "warning" | "error"): void } },
+  ctx: {
+    getContextUsage?: () => { tokens?: number | null } | undefined;
+    ui: { notify(m: string, t?: "info" | "warning" | "error"): void };
+  },
 ): void {
   const { model, previousModel } = ev;
-  if (!model?.id || (previousModel && previousModel.provider === model.provider && previousModel.id === model.id)) return;
+  if (!model?.id || (previousModel && previousModel.provider === model.provider && previousModel.id === model.id))
+    return;
   const tokens = ctx.getContextUsage?.()?.tokens ?? 0;
   if (tokens < 2000) return;
   const entry = pickerEntry(model.provider ?? "", model.id);
@@ -545,7 +559,10 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
       // /model is a pi built-in (the picker). We cannot replace it; model_select
       // fires after a pick so treatment users still see remaining credits there.
       pi.on("model_select", (event, ctx) => {
-        const ev = event as { model?: { provider?: string; id?: string; name?: string }; previousModel?: { provider?: string; id?: string } };
+        const ev = event as {
+          model?: { provider?: string; id?: string; name?: string };
+          previousModel?: { provider?: string; id?: string };
+        };
         switchContextNotice(ev, ctx);
         notifyAllowance(ctx);
       });
@@ -575,7 +592,13 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
           // handler is registered before this one and already used its text as ad context, so "Not sent" would be a
           // lie — and two queued messages would fight over pi's one selector slot. Known limit: only a message that
           // starts a run is asked about.
-          if (e.streamingBehavior || e.source === "extension" || !text.trim() || (text.trimStart().startsWith("/") && !text.trimStart().startsWith("/skill:"))) return { action: "continue" as const };
+          if (
+            e.streamingBehavior ||
+            e.source === "extension" ||
+            !text.trim() ||
+            (text.trimStart().startsWith("/") && !text.trimStart().startsWith("/skill:"))
+          )
+            return { action: "continue" as const };
           let result: SavedCreditsCheck;
           try {
             result = await guard.check({ model: ctx.model, select: (title, options) => ctx.ui.select(title, options) });
@@ -610,7 +633,7 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
             if (!skillInput || (opts.deferSkillBigTurn && !e.streamingBehavior)) return { action: "continue" as const };
           }
           const handled = await checkBigTurnInput(guard, opts.freeModels, pi, ctx, text);
-          return { action: handled ? "handled" as const : "continue" as const };
+          return { action: handled ? ("handled" as const) : ("continue" as const) };
         });
       }
     },

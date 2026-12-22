@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CONSENT_VERSION } from "../src/consent";
 import { saveJwt } from "../src/credentials";
 import {
   GUEST_NEAR_WALL_LINE,
@@ -9,11 +10,10 @@ import {
   LOGIN_VALUE_LINE,
   SIGNED_IN_CONTINUE_LINE,
 } from "../src/guest-handoff";
-import { formatDeviceCodePrompt, DEVICE_REWARD_LINE, runDeviceLogin } from "../src/login-ux";
-import { createSessionAuth } from "../src/session-auth";
+import { DEVICE_REWARD_LINE, formatDeviceCodePrompt, runDeviceLogin } from "../src/login-ux";
 import { FINISH_SIGNIN_LINE, loadPendingLogin, pendingLoginPath, savePendingLogin } from "../src/pending-login";
-import { run, type RunDeps } from "../src/run";
-import { CONSENT_VERSION } from "../src/consent";
+import { type RunDeps, run } from "../src/run";
+import { createSessionAuth } from "../src/session-auth";
 
 describe("handoff copy + variant gate", () => {
   test("treatment uses the value line; control keeps the 15k reward line", () => {
@@ -109,7 +109,6 @@ describe("runDeviceLogin headless fallback", () => {
   });
 });
 
-
 /** run() now hands startup results to launchPi to show inside the TUI; these tests read them from the log, as the user sees them. */
 function notesLogged(d: RunDeps): RunDeps {
   const inner = d.launchPi;
@@ -122,11 +121,7 @@ function notesLogged(d: RunDeps): RunDeps {
   };
 }
 
-function runDeps(
-  dir: string,
-  baseUrl: string,
-  overrides: Partial<RunDeps> = {},
-): RunDeps {
+function runDeps(dir: string, baseUrl: string, overrides: Partial<RunDeps> = {}): RunDeps {
   return notesLogged({
     baseUrl,
     agentDir: dir,
@@ -171,9 +166,7 @@ describe("first-run banner + pending-login reminder", () => {
     });
     const dir = mkdtempSync(join(tmpdir(), "free-pi-handoff-run-"));
     try {
-      const code = await run(
-        runDeps(dir, server.url.toString(), { log: (m) => logs.push(m) }),
-      );
+      const code = await run(runDeps(dir, server.url.toString(), { log: (m) => logs.push(m) }));
       expect(code).toBe(0);
       expect(logs.join("\n")).toContain(LOGIN_VALUE_LINE);
       expect(logs.join("\n")).not.toContain("15,000 free credits a day");
@@ -187,7 +180,8 @@ describe("first-run banner + pending-login reminder", () => {
     const server = Bun.serve({
       port: 0,
       fetch(req) {
-        if (new URL(req.url).pathname === "/me") return Response.json({ user_id: "u1", guest: true, consent_version: CONSENT_VERSION });
+        if (new URL(req.url).pathname === "/me")
+          return Response.json({ user_id: "u1", guest: true, consent_version: CONSENT_VERSION });
         return new Response("no", { status: 404 });
       },
     });
@@ -234,9 +228,7 @@ describe("first-run banner + pending-login reminder", () => {
     });
     try {
       await saveJwt(credentialsPath, "guest-jwt", { issuer: server.url.toString() });
-      const code = await run(
-        runDeps(dir, server.url.toString(), { log: (m) => logs.push(m), credentialsPath }),
-      );
+      const code = await run(runDeps(dir, server.url.toString(), { log: (m) => logs.push(m), credentialsPath }));
       expect(code).toBe(0);
       expect(logs.join("\n")).toContain(FINISH_SIGNIN_LINE);
     } finally {

@@ -4,10 +4,15 @@ import { createHash } from "node:crypto";
 // widget and move on — nothing here may block or delay the chat turn.
 import { arch } from "node:os";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { currentTurnId } from "./turn";
-import { isByoProvider } from "./byo";
-import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT, AD_CONTEXT_MAX_CHARS, GRAVITY_CONTEXT_HEADER } from "@freepi/shared/constants";
 import type { AdNextResponse, AdSlot, MeResponse } from "@freepi/shared/api";
+import {
+  AD_CONTEXT_HEADER,
+  AD_CONTEXT_MAX_CHARS,
+  AD_CONTEXT_OPT_OUT,
+  GRAVITY_CONTEXT_HEADER,
+} from "@freepi/shared/constants";
+import { isByoProvider } from "./byo";
+import { currentTurnId } from "./turn";
 
 /** What made the client ask for an ad; sent as x-ad-trigger so the server can compare click-through by trigger. */
 export type AdTrigger = "launch" | "user_message" | "turn_end";
@@ -83,7 +88,10 @@ async function authedFetch(deps: AdsDeps, path: string, init?: RequestInit): Pro
 function localeHeaders(): Record<string, string> {
   try {
     const o = Intl.DateTimeFormat().resolvedOptions();
-    return { ...(o.timeZone ? { "x-client-timezone": o.timeZone } : {}), ...(o.locale ? { "x-client-locale": o.locale } : {}) };
+    return {
+      ...(o.timeZone ? { "x-client-timezone": o.timeZone } : {}),
+      ...(o.locale ? { "x-client-locale": o.locale } : {}),
+    };
   } catch {
     return {};
   }
@@ -98,12 +106,22 @@ function gravityHeader(deps: AdsDeps): Record<string, string> {
   }
 }
 
-type SessionEntry = { type?: string; id?: string; provider?: string; customType?: string; data?: unknown; message?: { role?: string; content?: unknown; provider?: string } };
+type SessionEntry = {
+  type?: string;
+  id?: string;
+  provider?: string;
+  customType?: string;
+  data?: unknown;
+  message?: { role?: string; content?: unknown; provider?: string };
+};
 
 function textParts(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
-  return content.map((p) => (p && p.type === "text" && typeof p.text === "string" ? p.text : "")).filter(Boolean).join("\n");
+  return content
+    .map((p) => (p && p.type === "text" && typeof p.text === "string" ? p.text : ""))
+    .filter(Boolean)
+    .join("\n");
 }
 
 /**
@@ -164,7 +182,11 @@ export function privateMessageIndexes(entries: ReadonlyArray<SessionEntry>): Set
   // Queued "/template" inputs: pi expands them beyond recognition, so while one is pending every unmatched user message is private
   // (over-marking, never leaking). One is dropped once it has been used and its run has ended, or after two ended runs unused.
   const templates: Array<{ used: boolean; ends: number }> = [];
-  const summaryIds = new Set(entries.filter((e) => e.type === "custom" && e.customType === BYO_SUMMARY_ENTRY).map((e) => (e.data as { summaryId?: string } | undefined)?.summaryId));
+  const summaryIds = new Set(
+    entries
+      .filter((e) => e.type === "custom" && e.customType === BYO_SUMMARY_ENTRY)
+      .map((e) => (e.data as { summaryId?: string } | undefined)?.summaryId),
+  );
   entries.forEach((e, i) => {
     if (e.type === "model_change") provider = e.provider;
     if (e.type === "custom" && e.customType === BYO_INPUT_ENTRY) {
@@ -173,7 +195,8 @@ export function privateMessageIndexes(entries: ReadonlyArray<SessionEntry>): Set
       if (data.template) templates.push({ used: false, ends: 0 });
     }
     // A branch summary made from private turns, and the marker that records it.
-    if ((e.id !== undefined && summaryIds.has(e.id)) || (e.type === "custom" && e.customType === BYO_SUMMARY_ENTRY)) out.add(i);
+    if ((e.id !== undefined && summaryIds.has(e.id)) || (e.type === "custom" && e.customType === BYO_SUMMARY_ENTRY))
+      out.add(i);
     const m = e.type === "message" ? e.message : undefined;
     if (!m) return;
     if (m.role === "user") {
@@ -265,7 +288,8 @@ export function adContextHeader(deps: AdsDeps, ctx: ExtensionContext | undefined
     if (limit < 600) return undefined;
     let encoded = Buffer.from(JSON.stringify(out)).toString("base64url");
     while (encoded.length > limit && (out.user || out.assistant)) {
-      for (const k of ["user", "assistant"] as const) if (out[k]) out[k] = out[k]!.slice(0, Math.floor(out[k]!.length / 2));
+      for (const k of ["user", "assistant"] as const)
+        if (out[k]) out[k] = out[k]!.slice(0, Math.floor(out[k]!.length / 2));
       encoded = Buffer.from(JSON.stringify(out)).toString("base64url");
     }
     return encoded;
@@ -299,7 +323,9 @@ export function fireGravityImpression(deps: AdsDeps, ad: AdNextResponse): boolea
   if (ad.source !== "gravity" || !isGravityImpUrl(ad.imp_url)) return false;
   if (!(deps.isTTY?.() ?? process.stdout.isTTY === true)) return false; // Gravity: skip pipes, scripts and CI
   try {
-    void Promise.resolve((deps.fetchImpl ?? fetch)(ad.imp_url, { method: "GET", signal: AbortSignal.timeout(IMP_TIMEOUT_MS) })).catch(() => {});
+    void Promise.resolve(
+      (deps.fetchImpl ?? fetch)(ad.imp_url, { method: "GET", signal: AbortSignal.timeout(IMP_TIMEOUT_MS) }),
+    ).catch(() => {});
   } catch {
     // synchronous failure still counts as attempted
   }
@@ -307,7 +333,14 @@ export function fireGravityImpression(deps: AdsDeps, ad: AdNextResponse): boolea
 }
 
 /** GET /ads/next?slot=<slot>. 204 (no active ad) and any failure both resolve to undefined. */
-export async function fetchAdNext(deps: AdsDeps, slot: AdSlot, trigger?: AdTrigger, ctx?: ExtensionContext, prompt?: string, noContext = false): Promise<AdNextResponse | undefined> {
+export async function fetchAdNext(
+  deps: AdsDeps,
+  slot: AdSlot,
+  trigger?: AdTrigger,
+  ctx?: ExtensionContext,
+  prompt?: string,
+  noContext = false,
+): Promise<AdNextResponse | undefined> {
   try {
     // noContext: the turn started on the user's own key, so no conversation text may be sent, whatever the consent says.
     const pair = noContext ? AD_CONTEXT_OPT_OUT : adContextHeader(deps, ctx, prompt);

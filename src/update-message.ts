@@ -29,10 +29,7 @@ export function detectInstallMethod(env: Record<string, string | undefined>, cli
  * or partially extracted cache (especially on Windows) or a global npm install
  * fails to overwrite in place.
  */
-export function cacheClearUpdateLines(
-  method: InstallMethod,
-  platform: NodeJS.Platform = process.platform,
-): string[] {
+export function cacheClearUpdateLines(method: InstallMethod, platform: NodeJS.Platform = process.platform): string[] {
   if (method === "global") {
     return [
       "If it still fails, clear the npm cache and reinstall:",
@@ -42,8 +39,8 @@ export function cacheClearUpdateLines(
   if (platform === "win32") {
     return [
       "If it still starts an old version, clear the npx cache and run it again:",
-      "  cmd:        npm cache clean --force && rmdir /s /q \"%LocalAppData%\\npm-cache\\_npx\" 2>nul && npx --yes free-pi-cli@latest",
-      "  PowerShell: npm cache clean --force; Remove-Item -Recurse -Force \"$env:LOCALAPPDATA\\npm-cache\\_npx\" -ErrorAction SilentlyContinue; npx --yes free-pi-cli@latest",
+      '  cmd:        npm cache clean --force && rmdir /s /q "%LocalAppData%\\npm-cache\\_npx" 2>nul && npx --yes free-pi-cli@latest',
+      '  PowerShell: npm cache clean --force; Remove-Item -Recurse -Force "$env:LOCALAPPDATA\\npm-cache\\_npx" -ErrorAction SilentlyContinue; npx --yes free-pi-cli@latest',
     ];
   }
   return [

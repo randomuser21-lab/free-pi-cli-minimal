@@ -11,7 +11,9 @@ test("token is taken once, then cleared", () => {
 });
 test("widget reports painted only on the first non-empty render", () => {
   let n = 0;
-  const w = adWidget({ headline: "h", body: "b", cta: "c" } as never, "https://x", 40, () => n++)(undefined, theme) as { render(w: number): string[] };
+  const w = adWidget({ headline: "h", body: "b", cta: "c" } as never, "https://x", 40, () => n++)(undefined, theme) as {
+    render(w: number): string[];
+  };
   w.render(0);
   expect(n).toBe(0);
   w.render(80);

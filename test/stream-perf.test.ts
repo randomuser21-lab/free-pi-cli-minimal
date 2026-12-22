@@ -1,14 +1,18 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { performance } from "node:perf_hooks";
-import { AssistantMessageComponent, getMarkdownTheme, initTheme } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { Markdown, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { newBlockCache, renderStreamingMarkdown, UpdateThrottle, installStreamingRenderPatch } from "../src/stream-perf";
-import { FastWriteCallComponent, fastWriteRenderCall } from "../src/tool-render-perf";
+import {
+  installStreamingRenderPatch,
+  newBlockCache,
+  renderStreamingMarkdown,
+  UpdateThrottle,
+} from "../src/stream-perf";
 import { createToolAliasesExtension } from "../src/tool-aliases";
+import { FastWriteCallComponent, fastWriteRenderCall } from "../src/tool-render-perf";
+import { installTestTheme } from "./test-theme";
 
-beforeAll(() => {
-  initTheme("dark");
-});
+installTestTheme();
 
 describe("streaming update throttle", () => {
   test("flushes once immediately, coalesces updates, and forces the final update", () => {
@@ -88,11 +92,7 @@ describe("streaming markdown renderer", () => {
     let last: string[] = [];
     for (let i = 0; i < source.length; i += 100) {
       const part = source.slice(0, i + 100);
-      last = renderStreamingMarkdown(
-        new Markdown(part, 1, 0, theme, undefined, options) as never,
-        100,
-        cache,
-      );
+      last = renderStreamingMarkdown(new Markdown(part, 1, 0, theme, undefined, options) as never, 100, cache);
       for (const line of last) maxWidth = Math.max(maxWidth, visibleWidth(line));
     }
     const ms = performance.now() - started;
@@ -139,7 +139,9 @@ describe("streaming markdown renderer", () => {
 describe("fast write renderer", () => {
   const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t };
   const textOf = (component: FastWriteCallComponent) => (component as unknown as { text: string }).text;
-  const content = Array.from({ length: 5000 }, (_, i) => `const value_${i} = computeSomething(${i}, "str"); // c`).join("\n");
+  const content = Array.from({ length: 5000 }, (_, i) => `const value_${i} = computeSomething(${i}, "str"); // c`).join(
+    "\n",
+  );
 
   test("collapsed streaming of a 270KB file stays well under budget and reports the line count", () => {
     const args: Record<string, unknown> = { path: "big.ts", content: "" };

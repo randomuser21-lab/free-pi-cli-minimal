@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHash } from "node:crypto";
-import { GRAVITY_PIXEL_ID, startGravityPixel } from "../src/gravity-pixel";
-import { saveJwt } from "../src/credentials";
 import { CONSENT_VERSION } from "../src/consent";
-import { run, type RunDeps } from "../src/run";
+import { saveJwt } from "../src/credentials";
+import { GRAVITY_PIXEL_ID, startGravityPixel } from "../src/gravity-pixel";
+import { type RunDeps, run } from "../src/run";
 
 const jwtFor = (sub: string) => `h.${Buffer.from(JSON.stringify({ sub })).toString("base64url")}.s`;
 const tick = () => new Promise((r) => setTimeout(r, 30));
@@ -66,14 +66,22 @@ describe("startGravityPixel", () => {
   });
 
   test("SDK load failure: no throw, getter yields undefined", async () => {
-    const a = startGravityPixel(jwtFor("u"), "/x", {}, async () => { throw new Error("no sdk"); })!;
+    const a = startGravityPixel(jwtFor("u"), "/x", {}, async () => {
+      throw new Error("no sdk");
+    })!;
     await tick();
     expect(a()).toBeUndefined();
   });
 
   test("context is sent before the pixel has a session, and when start() fails, using a local session id and no pixel ids", async () => {
     const early = fakeSdk();
-    early.sdk.gravityPixel = (o: any) => ({ start: async () => {}, getSessionId: () => undefined, getVisitorId: () => "v", getClickId: () => undefined, getGraid: () => undefined });
+    early.sdk.gravityPixel = (_o: any) => ({
+      start: async () => {},
+      getSessionId: () => undefined,
+      getVisitorId: () => "v",
+      getClickId: () => undefined,
+      getGraid: () => undefined,
+    });
     const a = startGravityPixel(jwtFor("u"), "/x", {}, async () => early.sdk)!;
     const failing = fakeSdk({ startThrows: true });
     const b = startGravityPixel(jwtFor("u"), "/x", {}, async () => failing.sdk)!;
@@ -85,7 +93,11 @@ describe("startGravityPixel", () => {
   });
 
   test("the SDK's SIGINT/SIGTERM exit handlers are removed, its exit listener and others are kept", async () => {
-    const before = { int: process.listeners("SIGINT").length, term: process.listeners("SIGTERM").length, exit: process.listeners("exit").length };
+    const before = {
+      int: process.listeners("SIGINT").length,
+      term: process.listeners("SIGTERM").length,
+      exit: process.listeners("exit").length,
+    };
     const own = () => {};
     const { sdk } = fakeSdk();
     const base = sdk.gravityPixel;
@@ -95,8 +107,14 @@ describe("startGravityPixel", () => {
         await tick();
         const self = { shutdownSync() {} };
         process.on("exit", () => {});
-        process.on("SIGINT", () => { self.shutdownSync(); process.exit(0); });
-        process.on("SIGTERM", () => { self.shutdownSync(); process.exit(0); });
+        process.on("SIGINT", () => {
+          self.shutdownSync();
+          process.exit(0);
+        });
+        process.on("SIGTERM", () => {
+          self.shutdownSync();
+          process.exit(0);
+        });
         process.on("SIGINT", own); // an unrelated listener added meanwhile stays
       };
       return p;
@@ -109,7 +127,12 @@ describe("startGravityPixel", () => {
     expect(process.listeners("SIGTERM").length).toBe(before.term);
     expect(process.listeners("exit").length).toBe(before.exit + 1);
     process.removeListener("SIGINT", own);
-    process.listeners("exit").slice(before.exit).forEach((l) => process.removeListener("exit", l as () => void));
+    process
+      .listeners("exit")
+      .slice(before.exit)
+      .forEach((l) => {
+        process.removeListener("exit", l as () => void);
+      });
   });
 
   test("oversize context is dropped", async () => {
@@ -123,10 +146,16 @@ describe("startGravityPixel", () => {
   test("deferred mode loads only when whenReady() or the getter needs it", async () => {
     let loads = 0;
     const { sdk } = fakeSdk();
-    const get = startGravityPixel(jwtFor("u"), "/x", {}, async () => {
-      loads++;
-      return sdk;
-    }, { defer: true })!;
+    const get = startGravityPixel(
+      jwtFor("u"),
+      "/x",
+      {},
+      async () => {
+        loads++;
+        return sdk;
+      },
+      { defer: true },
+    )!;
     await tick();
     expect(loads).toBe(0);
     await get.whenReady!();
@@ -134,10 +163,16 @@ describe("startGravityPixel", () => {
     expect(get()).toBeString();
 
     let getterLoads = 0;
-    const other = startGravityPixel(jwtFor("u"), "/x", {}, async () => {
-      getterLoads++;
-      return sdk;
-    }, { defer: true })!;
+    const other = startGravityPixel(
+      jwtFor("u"),
+      "/x",
+      {},
+      async () => {
+        getterLoads++;
+        return sdk;
+      },
+      { defer: true },
+    )!;
     expect(other()).toBeUndefined();
     await tick();
     expect(getterLoads).toBe(1);
@@ -155,7 +190,13 @@ describe("run(): pixel starts only after consent for the current version", () =>
       port: 0,
       fetch(req) {
         const p = new URL(req.url).pathname;
-        if (p === "/me") return Response.json({ user_id: "u1", handle: "h", remaining_usd_today: 1, ...(meConsent !== undefined ? { consent_version: meConsent } : {}) });
+        if (p === "/me")
+          return Response.json({
+            user_id: "u1",
+            handle: "h",
+            remaining_usd_today: 1,
+            ...(meConsent !== undefined ? { consent_version: meConsent } : {}),
+          });
         return Response.json({ ok: true });
       },
     });

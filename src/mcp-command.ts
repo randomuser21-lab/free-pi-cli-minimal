@@ -28,7 +28,12 @@ export interface McpCommandDeps {
 
 /** Where pi's `mcp` command module lives, beside the package entry. */
 export function piMcpCliPath(): string {
-  return join(dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))), "extensions", "mcp", "cli.js");
+  return join(
+    dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"))),
+    "extensions",
+    "mcp",
+    "cli.js",
+  );
 }
 
 const MCP_UNAVAILABLE = "free-pi-cli mcp isn't available in this install. Reinstall with npx -y free-pi-cli@latest.";

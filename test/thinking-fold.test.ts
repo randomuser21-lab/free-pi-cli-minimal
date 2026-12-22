@@ -22,14 +22,18 @@ describe("thinking fold", () => {
     recordTurnTool(t, "edit");
     recordTurnTool(t, "bash");
     t.failed = 1;
-    expect(summaryText(t, 65_000)).toBe("Thought ×2 · Read 1 file, edited 2 files, ran 1 command · 1 failed · 1m 5s · ctrl+t to expand");
+    expect(summaryText(t, 65_000)).toBe(
+      "Thought ×2 · Read 1 file, edited 2 files, ran 1 command · 1 failed · 1m 5s · ctrl+t to expand",
+    );
     expect(summaryText(t, 65_000, { colorFailures: true })).toContain("\x1b[31m1 failed\x1b[39m");
 
     const t2 = newTurn(0);
     t2.thinking.push({});
     for (let i = 0; i < 4; i++) recordTurnTool(t2, "look_at_image");
     t2.failed = 3;
-    expect(summaryText(t2, 10_000)).toBe("Thought ×1 · Called look_at_image 4 times · 3 failed · 10s · ctrl+t to expand");
+    expect(summaryText(t2, 10_000)).toBe(
+      "Thought ×1 · Called look_at_image 4 times · 3 failed · 10s · ctrl+t to expand",
+    );
   });
 
   test("only the first thinking line of a turn survives, as the summary", () => {
@@ -54,10 +58,20 @@ describe("thinking fold", () => {
 
   test("a compact Ran row never leaks raw output", () => {
     const body = '{"a":"https://x.test/1"}\n{"b":"https://x.test/2"}\nplain';
-    expect(toolLines({ name: "bash", args: { command: "curl x" }, result: out(body) }).map((r) => r.text)).toEqual(["✓ Ran curl x · 3 lines"]);
-    expect(toolLines({ name: "create_website", args: {}, result: out("Site: https://x.test/s\nnote") }).map((r) => r.text)).toEqual(["✓ Create_website"]);
+    expect(toolLines({ name: "bash", args: { command: "curl x" }, result: out(body) }).map((r) => r.text)).toEqual([
+      "✓ Ran curl x · 3 lines",
+    ]);
+    expect(
+      toolLines({ name: "create_website", args: {}, result: out("Site: https://x.test/s\nnote") }).map((r) => r.text),
+    ).toEqual(["✓ Create_website"]);
     // create_artifact writes local files now: its paths are not URLs and never get a link row.
-    expect(toolLines({ name: "create_artifact", args: {}, result: out("Saved /tmp/x/a.html\nIndex: /tmp/x/index.html") }).map((r) => r.text)).toEqual(["✓ Create_artifact"]);
+    expect(
+      toolLines({
+        name: "create_artifact",
+        args: {},
+        result: out("Saved /tmp/x/a.html\nIndex: /tmp/x/index.html"),
+      }).map((r) => r.text),
+    ).toEqual(["✓ Create_artifact"]);
   });
 });
 
@@ -71,36 +85,64 @@ test("a later message that was only thinking draws nothing", () => {
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AssistantMessageComponent, initTheme, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { registerToolView } from "../src/tool-view";
+import { installTestTheme } from "./test-theme";
 
 describe("fold with real components", () => {
-  initTheme("dark");
+  installTestTheme();
   const ui = { requestRender() {} };
   function fakePi() {
     let resolver: any;
     let cmd: any;
     const handlers = new Map<string, any>();
-    const pi = { registerToolRenderer: (r: any) => (resolver = r), registerCommand: (_n: string, c: any) => (cmd = c), on: (n: string, h: any) => handlers.set(n, h) };
+    const pi = {
+      registerToolRenderer: (r: any) => (resolver = r),
+      registerCommand: (_n: string, c: any) => (cmd = c),
+      on: (n: string, h: any) => handlers.set(n, h),
+    };
     const view = registerToolView(pi as never, join(mkdtempSync(join(tmpdir(), "fold-")), "mode"));
     const ctx = { ui: { setWidget() {}, notify() {} } };
-    return { resolver, cmd, ctx, view, start: () => handlers.get("agent_start")({}, ctx), end: () => handlers.get("agent_end")({}, ctx), shutdown: () => handlers.get("session_shutdown")({}, ctx) };
+    return {
+      resolver,
+      cmd,
+      ctx,
+      view,
+      start: () => handlers.get("agent_start")({}, ctx),
+      end: () => handlers.get("agent_end")({}, ctx),
+      shutdown: () => handlers.get("session_shutdown")({}, ctx),
+    };
   }
   const msg = (thinking: string, calls: string[]) => ({
     role: "assistant",
-    content: [{ type: "thinking", thinking }, ...calls.map((id) => ({ type: "toolCall", id, name: "bash", arguments: { command: `cmd-${id}` } }))],
+    content: [
+      { type: "thinking", thinking },
+      ...calls.map((id) => ({ type: "toolCall", id, name: "bash", arguments: { command: `cmd-${id}` } })),
+    ],
     stopReason: "toolUse",
   });
   const asst = (m: any) => new AssistantMessageComponent(m, true, undefined, "Thinking…", 1);
   const tool = (p: ReturnType<typeof fakePi>, id: string, running = false) => {
-    const t = new ToolExecutionComponent("bash", id, { command: `cmd-${id}` }, { outputPad: 1 }, p.resolver("bash", () => undefined), ui as never, "/tmp");
+    const t = new ToolExecutionComponent(
+      "bash",
+      id,
+      { command: `cmd-${id}` },
+      { outputPad: 1 },
+      p.resolver("bash", () => undefined),
+      ui as never,
+      "/tmp",
+    );
     t.markExecutionStarted();
     if (!running) t.updateResult({ content: [{ type: "text", text: "a" }], isError: false, durationMs: 10 }, false);
     return t;
   };
   // The summary sits above the rows it counts, so a frame sees the previous frame's later rows: draw twice, as the TUI does.
-  const text = (cs: any[], w = 80) => (cs.flatMap((c) => c.render(w)), cs).flatMap((c) => c.render(w)).map((l: string) => stripTerminalSequences(l).trimEnd()).filter(Boolean);
+  const text = (cs: any[], w = 80) =>
+    (cs.flatMap((c) => c.render(w)), cs)
+      .flatMap((c) => c.render(w))
+      .map((l: string) => stripTerminalSequences(l).trimEnd())
+      .filter(Boolean);
 
   test("a live turn folds; a rebuild after the turn is history", () => {
     const p = fakePi();
@@ -174,4 +216,5 @@ describe("fold with real components", () => {
     for (const l of chat[0].render(30)) expect(visibleWidthOf(l)).toBeLessThanOrEqual(30);
   });
 });
+
 import { visibleWidth as visibleWidthOf } from "@earendil-works/pi-tui";

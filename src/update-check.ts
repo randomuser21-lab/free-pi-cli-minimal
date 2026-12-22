@@ -12,7 +12,21 @@ export interface ClientVersionCheck {
   /** Server-reported active model to display (see /client-version). */
   model?: string;
   /** The selectable model catalog (id = request model, name = label). */
-  models?: Array<{ id: string; name: string; section?: string; display_name?: string; access?: "free_unlimited" | "free" | "premium_only"; usage_x?: string | null; unavailable?: boolean; healthy?: boolean; vision?: boolean; checkpoint?: string; tier?: "regular" | "premium"; input_credits_per_mtok?: number; output_credits_per_mtok?: number }>;
+  models?: Array<{
+    id: string;
+    name: string;
+    section?: string;
+    display_name?: string;
+    access?: "free_unlimited" | "free" | "premium_only";
+    usage_x?: string | null;
+    unavailable?: boolean;
+    healthy?: boolean;
+    vision?: boolean;
+    checkpoint?: string;
+    tier?: "regular" | "premium";
+    input_credits_per_mtok?: number;
+    output_credits_per_mtok?: number;
+  }>;
   /** Optional one-line startup notice (e.g. a trial data-handling disclosure). */
   notice?: string;
   /** Sticky A/B assignments from /client-version (absent on old servers). */
@@ -49,7 +63,8 @@ function sanitizeModelRow(value: unknown): ModelRow | undefined {
     out.tier = value.tier;
   }
   if (value.access !== undefined) {
-    if (value.access !== "free_unlimited" && value.access !== "free" && value.access !== "premium_only") return undefined;
+    if (value.access !== "free_unlimited" && value.access !== "free" && value.access !== "premium_only")
+      return undefined;
     out.access = value.access;
   }
   for (const key of ["free", "unavailable", "healthy", "vision"] as const) {
@@ -106,7 +121,10 @@ function parseExperiments(value: unknown): Experiments | undefined {
   const out: Record<string, { variant: "control" | "treatment"; recent_hours?: number }> = {};
   for (const [key, item] of Object.entries(value)) {
     if (!isRecord(item) || (item.variant !== "control" && item.variant !== "treatment")) return undefined;
-    if (item.recent_hours !== undefined && (typeof item.recent_hours !== "number" || !Number.isFinite(item.recent_hours))) {
+    if (
+      item.recent_hours !== undefined &&
+      (typeof item.recent_hours !== "number" || !Number.isFinite(item.recent_hours))
+    ) {
       return undefined;
     }
     // The old schema used passthrough() here: preserve extra experiment knobs.
@@ -115,19 +133,28 @@ function parseExperiments(value: unknown): Experiments | undefined {
   return out;
 }
 
-function parseClientVersionPayload(value: unknown): {
-  min: string;
-  latest: string;
-  model?: string;
-  models?: ModelRow[];
-  notice?: string;
-  experiments?: Experiments;
-} | undefined {
+function parseClientVersionPayload(value: unknown):
+  | {
+      min: string;
+      latest: string;
+      model?: string;
+      models?: ModelRow[];
+      notice?: string;
+      experiments?: Experiments;
+    }
+  | undefined {
   if (!isRecord(value) || typeof value.min !== "string" || typeof value.latest !== "string") return undefined;
   for (const key of [
-    "model", "default_model", "notice",
-    "min_desktop_version", "latest_desktop_version", "min_web_version", "latest_web_version",
-    "min_dsh_plugin_version", "latest_dsh_plugin_version", "desktop_download_url",
+    "model",
+    "default_model",
+    "notice",
+    "min_desktop_version",
+    "latest_desktop_version",
+    "min_web_version",
+    "latest_web_version",
+    "min_dsh_plugin_version",
+    "latest_dsh_plugin_version",
+    "desktop_download_url",
   ]) {
     if (value[key] !== undefined && typeof value[key] !== "string") return undefined;
   }
@@ -135,7 +162,14 @@ function parseClientVersionPayload(value: unknown): {
   if (value.models !== undefined && !models) return undefined;
   const experiments = parseExperiments(value.experiments);
   if (value.experiments !== undefined && !experiments) return undefined;
-  const out: { min: string; latest: string; model?: string; models?: ModelRow[]; notice?: string; experiments?: Experiments } = {
+  const out: {
+    min: string;
+    latest: string;
+    model?: string;
+    models?: ModelRow[];
+    notice?: string;
+    experiments?: Experiments;
+  } = {
     min: value.min,
     latest: value.latest,
   };
@@ -168,7 +202,21 @@ export async function checkClientVersion(
     // response still returns exactly {action,...} (keeps the shape minimal).
     const extra: {
       model?: string;
-      models?: Array<{ id: string; name: string; section?: string; display_name?: string; access?: "free_unlimited" | "free" | "premium_only"; usage_x?: string | null; unavailable?: boolean; healthy?: boolean; vision?: boolean; checkpoint?: string; tier?: "regular" | "premium"; input_credits_per_mtok?: number; output_credits_per_mtok?: number }>;
+      models?: Array<{
+        id: string;
+        name: string;
+        section?: string;
+        display_name?: string;
+        access?: "free_unlimited" | "free" | "premium_only";
+        usage_x?: string | null;
+        unavailable?: boolean;
+        healthy?: boolean;
+        vision?: boolean;
+        checkpoint?: string;
+        tier?: "regular" | "premium";
+        input_credits_per_mtok?: number;
+        output_credits_per_mtok?: number;
+      }>;
       notice?: string;
       experiments?: Record<string, { variant: "control" | "treatment"; recent_hours?: number }>;
     } = {};

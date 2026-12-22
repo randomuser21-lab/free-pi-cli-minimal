@@ -9,7 +9,12 @@ import { activeShellPromptLine, shellPromptLine } from "../src/windows-shell";
 describe("always-on agent rules", () => {
   test("the append override keeps base entries and adds AGENT_RULES last", () => {
     const opts = buildRuntimeOptions(
-      { baseUrl: "http://example.test", jwt: "t", agentDir: mkdtempSync(join(tmpdir(), "free-pi-rules-")), shell: "posix" },
+      {
+        baseUrl: "http://example.test",
+        jwt: "t",
+        agentDir: mkdtempSync(join(tmpdir(), "free-pi-rules-")),
+        shell: "posix",
+      },
       "s",
     );
     const override = opts.resourceLoaderOptions.appendSystemPromptOverride;
@@ -62,10 +67,19 @@ describe("always-on agent rules", () => {
 
   test("on Windows the shell line follows AGENT_RULES", () => {
     const opts = buildRuntimeOptions(
-      { baseUrl: "http://example.test", jwt: "t", agentDir: mkdtempSync(join(tmpdir(), "free-pi-rules-")), shell: "powershell" },
+      {
+        baseUrl: "http://example.test",
+        jwt: "t",
+        agentDir: mkdtempSync(join(tmpdir(), "free-pi-rules-")),
+        shell: "powershell",
+      },
       "s",
     );
-    expect(opts.resourceLoaderOptions.appendSystemPromptOverride(["a"])).toEqual(["a", AGENT_RULES, shellPromptLine("powershell")!]);
+    expect(opts.resourceLoaderOptions.appendSystemPromptOverride(["a"])).toEqual([
+      "a",
+      AGENT_RULES,
+      shellPromptLine("powershell")!,
+    ]);
   });
 
   test("activeShell overrides inject exact shell-specific rules after AGENT_RULES", () => {
@@ -77,7 +91,12 @@ describe("always-on agent rules", () => {
     ] as const;
     for (const activeShell of cases) {
       const opts = buildRuntimeOptions(
-        { baseUrl: "http://example.test", jwt: "t", agentDir: mkdtempSync(join(tmpdir(), "free-pi-rules-")), activeShell },
+        {
+          baseUrl: "http://example.test",
+          jwt: "t",
+          agentDir: mkdtempSync(join(tmpdir(), "free-pi-rules-")),
+          activeShell,
+        },
         "s",
       );
       expect(opts.resourceLoaderOptions.appendSystemPromptOverride(["a"])).toEqual([

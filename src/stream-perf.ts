@@ -7,8 +7,8 @@
 //   fences are not syntax-highlighted until the final message lands. The final updateContent
 //   (isStreaming=false) uses pi's normal Markdown renderer for exact output.
 import { AssistantMessageComponent } from "@earendil-works/pi-coding-agent";
-import { Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { DefaultTextStyle, MarkdownOptions, MarkdownTheme } from "@earendil-works/pi-tui";
+import { Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 export const STREAM_RENDER_INTERVAL_MS = 80;
 export const FAST_TAIL_CHARS = 4000;
@@ -262,9 +262,11 @@ function renderOpenFence(
   );
   const out = [...open];
   for (const line of fence.body.split("\n")) {
-    out.push(...cachedLines(cache, `${base}l:${line}`, () =>
-      padWrapped([`${indent}${theme.codeBlock(line)}`], source, width, contentWidth),
-    ));
+    out.push(
+      ...cachedLines(cache, `${base}l:${line}`, () =>
+        padWrapped([`${indent}${theme.codeBlock(line)}`], source, width, contentWidth),
+      ),
+    );
   }
   out.push(...close);
   return out;
@@ -278,7 +280,13 @@ function renderPlainTail(tail: string, source: MarkdownLike, width: number, cont
   return raw.map((line) => padLine(line, source, width));
 }
 
-function renderTail(tail: string, source: MarkdownLike, width: number, contentWidth: number, cache: BlockCache): string[] {
+function renderTail(
+  tail: string,
+  source: MarkdownLike,
+  width: number,
+  contentWidth: number,
+  cache: BlockCache,
+): string[] {
   if (!tail || tail.trim() === "") return [];
   const fence = openFenceInfo(tail);
   if (fence) return renderOpenFence(fence, source, width, contentWidth, cache);

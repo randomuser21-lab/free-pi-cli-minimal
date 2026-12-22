@@ -1,6 +1,9 @@
 // Visible allowance counter (treatment of the visible_allowance experiment).
 // Numbers come from GET /me — the same poll the meter already makes. No extra
 // server call. Copy is limited to the allowance numbers.
+
+import type { UsageLane } from "@freepi/shared/api";
+import { formatTieredModelStatus } from "@freepi/shared/credit-tiers";
 import {
   CREDITS_PER_USD,
   formatLowAllowanceWarning,
@@ -9,8 +12,6 @@ import {
   formatVisibleAllowanceStatus,
   SLOW_LANE_METER_LINE,
 } from "@freepi/shared/credits";
-import { formatTieredModelStatus } from "@freepi/shared/credit-tiers";
-import type { UsageLane } from "@freepi/shared/api";
 
 export interface AllowanceSnapshot {
   remaining: number;
@@ -99,7 +100,11 @@ export function updateAllowanceCache(input: {
     guest: input.guest === true,
     visible: input.visible_allowance === true,
     ...(input.credit_tiers === true && typeof input.premium_credits === "number"
-      ? { premium: input.premium_credits, ...(typeof input.regular_wallet_credits === "number" ? { regularWallet: input.regular_wallet_credits } : {}), ...(typeof input.premium_get_line === "string" ? { getLine: input.premium_get_line } : {}) }
+      ? {
+          premium: input.premium_credits,
+          ...(typeof input.regular_wallet_credits === "number" ? { regularWallet: input.regular_wallet_credits } : {}),
+          ...(typeof input.premium_get_line === "string" ? { getLine: input.premium_get_line } : {}),
+        }
       : {}),
   };
   notifyListeners();
@@ -126,7 +131,12 @@ export function allowanceLine(snapshot = cached, timeZone?: string): string | un
       const head = `0 credits · ${SLOW_LANE_METER_LINE} · ${snapshot.premium.toLocaleString("en-US")} premium credits`;
       return snapshot.getLine ? `${head}\nGet premium credits: ${snapshot.getLine}` : head;
     }
-    return formatTieredModelStatus({ remaining: snapshot.remaining, regularWallet: snapshot.regularWallet, premium: snapshot.premium, getLine: snapshot.getLine });
+    return formatTieredModelStatus({
+      remaining: snapshot.remaining,
+      regularWallet: snapshot.regularWallet,
+      premium: snapshot.premium,
+      getLine: snapshot.getLine,
+    });
   }
   if (!snapshot?.visible) return undefined;
   if (snapshot.lane === "fallback" && !snapshot.guest && snapshot.remaining === 0) {
@@ -181,7 +191,9 @@ export function installModelAllowanceHandler(
   return true;
 }
 
-export function notifyAllowance(ctx: { ui: { notify(message: string, type?: "info" | "warning" | "error"): void } }): void {
+export function notifyAllowance(ctx: {
+  ui: { notify(message: string, type?: "info" | "warning" | "error"): void };
+}): void {
   const line = allowanceLine();
   if (line) ctx.ui.notify(line, "info");
 }

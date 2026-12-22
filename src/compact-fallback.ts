@@ -16,19 +16,20 @@
 //
 // Limit/capacity/credit refusals (COMPACT_LIMIT_CODES) are rethrown so Path 1 below can
 // temporarily compact on a free model and restore the user's selected model.
+
+import { contentText } from "@earendil-works/pi-ai";
 import {
   AgentSession,
-  compact,
-  generateSummaryWithUsage,
   type CompactionResult,
+  compact,
   type ExtensionAPI,
   type ExtensionContext,
+  generateSummaryWithUsage,
   type InlineExtension,
   type SessionBeforeCompactEvent,
 } from "@earendil-works/pi-coding-agent";
-import { contentText } from "@earendil-works/pi-ai";
 import { withoutModelPersistence } from "./default-model";
-import { friendlyError, friendlyRawText, parseErrorEnvelope, type ActiveLimitTracker } from "./error-notice";
+import { type ActiveLimitTracker, friendlyError, friendlyRawText, parseErrorEnvelope } from "./error-notice";
 import { friendlyStatus } from "./friendly-error";
 
 /** pi's wording for a "length" stop (getSummarizationFailure in pi-coding-agent's compaction). */
@@ -105,10 +106,8 @@ const MEDIA_PAYLOAD_KEYS = new Set([
 
 const DATA_MEDIA_URI_RE =
   /data:(?:image\\*\/[a-z0-9.+-]+|video\\*\/[a-z0-9.+-]+|application\\*\/pdf)(?:;[a-z0-9=.+-]+)*;base64,(?:(?!data:)(?:[A-Za-z0-9+/=_-]|\\+[\/nrt]|\s)){16,}/gi;
-const DATA_IMAGE_TEXT_URI_RE =
-  /data:image\\*\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*,[^\s"'`<>]{8,}/gi;
-const BARE_MEDIA_BASE64_RE =
-  /(?:iVBORw0KGgo|\/9j\/|R0lGOD[0-9a-zA-Z]|UklGR|JVBERi0)[A-Za-z0-9+/=_-]{24,}/g;
+const DATA_IMAGE_TEXT_URI_RE = /data:image\\*\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*,[^\s"'`<>]{8,}/gi;
+const BARE_MEDIA_BASE64_RE = /(?:iVBORw0KGgo|\/9j\/|R0lGOD[0-9a-zA-Z]|UklGR|JVBERi0)[A-Za-z0-9+/=_-]{24,}/g;
 
 /** Replaces inline base64 media data URIs in text with a concise compaction placeholder. */
 export function stripImageDataUris(text: string, aggressive = false): string {
@@ -184,7 +183,10 @@ function stripMediaFromValue(value: unknown, depth: number, inContentArray: bool
   let changed = false;
   const out: Record<string, unknown> = {};
   for (const [k, val] of Object.entries(rec)) {
-    if (depth === 0 && (MEDIA_PAYLOAD_KEYS.has(k) || (k === "type" && typeof val === "string" && MEDIA_BLOCK_TYPES.has(val)))) {
+    if (
+      depth === 0 &&
+      (MEDIA_PAYLOAD_KEYS.has(k) || (k === "type" && typeof val === "string" && MEDIA_BLOCK_TYPES.has(val)))
+    ) {
       if (k !== "url" && k !== "data" && k !== "file") {
         changed = true;
         continue;
@@ -274,7 +276,8 @@ function extractJsonFailureMessage(statusNum: number | undefined, jsonStr: strin
       error_description?: unknown;
       error?: unknown;
     };
-    const errObj = body.error && typeof body.error === "object" ? (body.error as { message?: unknown; code?: unknown }) : undefined;
+    const errObj =
+      body.error && typeof body.error === "object" ? (body.error as { message?: unknown; code?: unknown }) : undefined;
     const text = [
       body.message,
       errObj?.message,
@@ -290,7 +293,9 @@ function extractJsonFailureMessage(statusNum: number | undefined, jsonStr: strin
     if (code === "image_input_disabled") {
       return "Image input is temporarily disabled across Freepi.";
     }
-    return statusNum !== undefined ? friendlyStatus(statusNum, "user") : "Compaction failed due to an unexpected server error.";
+    return statusNum !== undefined
+      ? friendlyStatus(statusNum, "user")
+      : "Compaction failed due to an unexpected server error.";
   } catch {
     return statusNum !== undefined ? friendlyStatus(statusNum, "user") : undefined;
   }
@@ -309,7 +314,8 @@ export function formatCompactionError(raw: string): string {
   let cause = outerMatch ? trimmed.slice(outerMatch[0].length).trim() : trimmed;
   cause = cause.replace(SUMMARIZATION_INNER_PREFIX, "").trim();
 
-  const statusJson = /^(\d{3})(?::)?\s*(\{[\s\S]*\})\s*$/.exec(cause) ?? /(\d{3})(?::)?\s*(\{[\s\S]*\})\s*$/.exec(cause);
+  const statusJson =
+    /^(\d{3})(?::)?\s*(\{[\s\S]*\})\s*$/.exec(cause) ?? /(\d{3})(?::)?\s*(\{[\s\S]*\})\s*$/.exec(cause);
   if (statusJson) {
     const status = Number(statusJson[1]);
     const jsonStr = statusJson[2]!;
@@ -397,7 +403,10 @@ function estimateMessageSize(value: unknown, depth = 0): number {
 }
 
 /** Split messages into at most `maxChunks` balanced slices for bounded chunked summarization. */
-export function splitMessagesIntoChunks(messages: SummarizedMessages, maxChunks = MAX_SUMMARY_CHUNKS): SummarizedMessages[] {
+export function splitMessagesIntoChunks(
+  messages: SummarizedMessages,
+  maxChunks = MAX_SUMMARY_CHUNKS,
+): SummarizedMessages[] {
   if (messages.length <= 1 || maxChunks <= 1) return [messages];
   const chunkCount = Math.min(maxChunks, messages.length);
   const weights = messages.map((m) => Math.max(1, estimateMessageSize(m)));
@@ -511,7 +520,13 @@ interface AgentSessionCompactionInternal {
   _getSummarizationRequestAuth(
     model: ModelRef,
     signal?: AbortSignal,
-  ): Promise<{ model: PiModel; apiKey?: string; headers?: Record<string, string>; env?: Record<string, string>; thinkingLevel?: string }>;
+  ): Promise<{
+    model: PiModel;
+    apiKey?: string;
+    headers?: Record<string, string>;
+    env?: Record<string, string>;
+    thinkingLevel?: string;
+  }>;
   _summarizationRetryCallbacks(meta: { source: string; reason: string }): RetryCallbacks;
   _runDefaultCompaction(
     preparation: Preparation,
@@ -758,7 +773,10 @@ export function installCompactionRecovery(proto: object = AgentSession.prototype
     // Stage 3: Accept usable partial summary + drop older messages, or deterministic checkpoint.
     if (isUsablePartialSummary(bestPartial)) {
       const cleaned = cleanPartialSummary(bestPartial);
-      notify("Session compacted with a partial summary (older messages were dropped to fit the context limit).", "warning");
+      notify(
+        "Session compacted with a partial summary (older messages were dropped to fit the context limit).",
+        "warning",
+      );
       return {
         summary: `${cleaned}\n\n[Note: summary was truncated at the output limit; older messages were dropped to continue.]${opsSuffix}`,
         firstKeptEntryId: activePrep.firstKeptEntryId,
@@ -785,7 +803,10 @@ export function createCompactFallbackExtension(opts: CompactFallbackOptions = {}
 
       const attemptPending = (ctx: ExtensionContext) => {
         if (!pending || retrying || !ctx.isIdle()) return;
-        if (opts.limitTracker && (opts.limitTracker.isAccountLimitActive(now()) || opts.limitTracker.isFreeModelLimitActive(now()))) {
+        if (
+          opts.limitTracker &&
+          (opts.limitTracker.isAccountLimitActive(now()) || opts.limitTracker.isFreeModelLimitActive(now()))
+        ) {
           pending = undefined;
           return;
         }
@@ -824,7 +845,10 @@ export function createCompactFallbackExtension(opts: CompactFallbackOptions = {}
               onComplete: () => {
                 void restore().finally(() => {
                   retrying = false;
-                  ctx.ui.notify(`Session compacted using ${freeModel.id} (your current model was at its limit).`, "info");
+                  ctx.ui.notify(
+                    `Session compacted using ${freeModel.id} (your current model was at its limit).`,
+                    "info",
+                  );
                 });
               },
               onError: (error) => {
@@ -870,7 +894,11 @@ export function createCompactFallbackExtension(opts: CompactFallbackOptions = {}
         const env = parseCompactionEnvelope(msg);
         if (env && COMPACT_LIMIT_CODES.has(env.code) && opts.freeModels) {
           const t = now();
-          if (opts.limitTracker && (opts.limitTracker.isAccountLimitActive(t) || opts.limitTracker.isFreeModelLimitActive(t))) return;
+          if (
+            opts.limitTracker &&
+            (opts.limitTracker.isAccountLimitActive(t) || opts.limitTracker.isFreeModelLimitActive(t))
+          )
+            return;
           const current = ctx.model;
           const free = opts.freeModels();
           // Already on a free model (for example the big-turn "compact with free model first" path): its own caller restores the

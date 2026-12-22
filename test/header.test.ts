@@ -1,8 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { COMPACTION_NOTE, createHeaderExtension, fitTail, freeModelBase, gitBranch, headerLines, helpLines, placeLine, type ThemeLike } from "../src/header";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
+import {
+  COMPACTION_NOTE,
+  createHeaderExtension,
+  fitTail,
+  freeModelBase,
+  gitBranch,
+  headerLines,
+  helpLines,
+  placeLine,
+  type ThemeLike,
+} from "../src/header";
 
 function asObjectExtension(ext: unknown): { name: string; factory: (pi: unknown) => void } {
   return ext as { name: string; factory: (pi: unknown) => void };
@@ -49,7 +59,6 @@ describe("headerLines: one line", () => {
     }
   });
 
-
   test("a line wider than the terminal is shown dim and truncated on plain text", () => {
     const lines = headerLines(fakeTheme(), FREE, 30, "0.6.15");
     expect(lines[0]).toStartWith(" <fg:dim>");
@@ -95,7 +104,6 @@ describe("/help lists every command", () => {
     expect(lines.indexOf("Account & Credits")).toBeLessThan(lines.indexOf("Shell & Other"));
     expect(lines.indexOf("Shell & Other")).toBeLessThan(lines.indexOf("More"));
   });
-
 });
 
 describe("createHeaderExtension", () => {
@@ -120,7 +128,10 @@ describe("createHeaderExtension", () => {
     ).factory(pi);
     let label: string | undefined;
     let factory: ((t: unknown, th: ThemeLike) => { render(w: number): string[] }) | undefined;
-    const ctx = { model: { id: "particle" } as { id: string }, ui: { setHiddenThinkingLabel: (l: string) => (label = l), setHeader: (f: typeof factory) => (factory = f) } };
+    const ctx = {
+      model: { id: "particle" } as { id: string },
+      ui: { setHiddenThinkingLabel: (l: string) => (label = l), setHeader: (f: typeof factory) => (factory = f) },
+    };
     handlers.get("session_start")!({}, ctx);
     expect(label).toBe("Thinking…");
     const comp = factory!({}, fakeTheme());
@@ -133,7 +144,9 @@ describe("createHeaderExtension", () => {
 
   test("startup notes are a widget that survives later notifications and clears at the first prompt", () => {
     const { pi, handlers } = setup();
-    asObjectExtension(createHeaderExtension({ modelName: FREE, startupNotes: ["\nAdded 10 credits.\n", "Tip: x"] })).factory(pi);
+    asObjectExtension(
+      createHeaderExtension({ modelName: FREE, startupNotes: ["\nAdded 10 credits.\n", "Tip: x"] }),
+    ).factory(pi);
     const widgets = new Map<string, unknown>();
     const notifies: string[] = [];
     const ctx = {
@@ -147,7 +160,10 @@ describe("createHeaderExtension", () => {
     handlers.get("session_start")!({}, ctx);
     handlers.get("session_start")!({}, ctx);
     expect(notifies).toEqual([]); // never a notification: the next one (/help, a model switch) would replace it
-    const factory = widgets.get("freepi-startup-notes") as (t: unknown, th: ThemeLike) => { render(w: number): string[] };
+    const factory = widgets.get("freepi-startup-notes") as (
+      t: unknown,
+      th: ThemeLike,
+    ) => { render(w: number): string[] };
     expect(plain(factory({}, fakeTheme()).render(80).join("\n"))).toContain("Added 10 credits.");
     expect(plain(factory({}, fakeTheme()).render(80).join("\n"))).toContain("Tip: x");
     handlers.get("agent_start")!({}, ctx); // first prompt
@@ -175,7 +191,9 @@ describe("createHeaderExtension", () => {
     handlers.get("session_compact")!({ reason: "overflow" }, ctx);
     await new Promise((r) => setTimeout(r, 400)); // the note is printed just after pi rebuilds the chat
     expect(notes).toEqual([COMPACTION_NOTE]); // back-to-back events print one note
-    expect(COMPACTION_NOTE).toBe("◇ Long conversation: earlier steps were summarized to keep replies fast. Some models summarize sooner than others.");
+    expect(COMPACTION_NOTE).toBe(
+      "◇ Long conversation: earlier steps were summarized to keep replies fast. Some models summarize sooner than others.",
+    );
   });
 
   test("turn_end refreshes the git branch shown in the header after a mid-session checkout", () => {
@@ -197,8 +215,6 @@ describe("createHeaderExtension", () => {
     handlers.get("turn_end")!({}, ctx);
     expect(plain(comp.render(120).join("\n"))).toContain("(feat/new-branch)");
   });
-
-
 });
 
 describe("header place line", () => {

@@ -31,9 +31,7 @@ export interface AtomicRenameOptions {
 }
 
 function errorCode(err: unknown): string | undefined {
-  return typeof err === "object" && err !== null && "code" in err
-    ? String((err as { code: unknown }).code)
-    : undefined;
+  return typeof err === "object" && err !== null && "code" in err ? String((err as { code: unknown }).code) : undefined;
 }
 
 function isRetryableWin32Error(err: unknown): boolean {

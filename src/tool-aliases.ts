@@ -14,9 +14,9 @@ import {
   createLocalPowerShellOperations,
   createReadToolDefinition,
   createWriteToolDefinition,
+  type ExtensionAPI,
   getPowerShellConfig,
   getShellConfig,
-  type ExtensionAPI,
   type InlineExtension,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -26,12 +26,12 @@ import {
   BG_OUTPUT_TOOL_NAME,
   BG_STOP_TOOL_NAME,
   BgShellManager,
+  type BgShellManagerOptions,
   buildShellEnv,
   registerBackgroundShellToolsAndCommands,
-  type BgShellManagerOptions,
 } from "./bg-shell";
+import { type FastGrepParams, fastGrepExecute } from "./fast-grep";
 import type { ShellSandbox } from "./shell-sandbox";
-import { fastGrepExecute, type FastGrepParams } from "./fast-grep";
 import { fastWriteRenderCall } from "./tool-render-perf";
 import { detectShell, type ShellKind } from "./windows-shell";
 
@@ -136,12 +136,14 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
         promptSnippet: baseSnippet,
         promptGuidelines: bgGuidelines,
         ...(backgroundEnabled ? { parameters: BASH_BG_PARAMS } : {}),
-        prepareArguments: (a) => aliasArgs(bash.prepareArguments ? bash.prepareArguments(a) : a, "command", ["cmd"]) as never,
+        prepareArguments: (a) =>
+          aliasArgs(bash.prepareArguments ? bash.prepareArguments(a) : a, "command", ["cmd"]) as never,
         execute: async (id, params, signal, onUpdate, ctx) => {
           const s = pi.getSettings();
           const shellPath = s.shellPath ? normalizeShellPath(s.shellPath) : s.shellPath;
           const taken = sandbox?.enabled ? sandbox.take(id) : ({ mode: "unsandboxed" } as const);
-          if (taken.mode === "none") throw new Error("Hive: no approval was recorded for this shell command, so it did not run.");
+          if (taken.mode === "none")
+            throw new Error("Hive: no approval was recorded for this shell command, so it did not run.");
           const runInBackground = Boolean((params as { background?: unknown })?.background);
           if (runInBackground) {
             if (!bgManager) {
@@ -152,7 +154,9 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
               if (taken.mode === "sandboxed") taken.finish();
               throw new Error("aborted");
             }
-            const resolvedCommand = s.shellCommandPrefix ? `${s.shellCommandPrefix}\n${params.command}` : params.command;
+            const resolvedCommand = s.shellCommandPrefix
+              ? `${s.shellCommandPrefix}\n${params.command}`
+              : params.command;
             const runCwd = ctx?.cwd || cwd;
             const baseEnv = buildShellEnv(ctx);
             try {
@@ -219,13 +223,19 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
           }
           if (taken.mode === "unsandboxed") {
             const operations = powershell && !shellPath ? psOps : undefined;
-            return createBashToolDefinition(cwd, { commandPrefix: s.shellCommandPrefix, shellPath, operations }).execute(id, params, signal, onUpdate, ctx);
+            return createBashToolDefinition(cwd, {
+              commandPrefix: s.shellCommandPrefix,
+              shellPath,
+              operations,
+            }).execute(id, params, signal, onUpdate, ctx);
           }
           // pi throws on abort, timeout and spawn errors, so the scratch dir and descendants are cleaned up in a finally.
           try {
-            return await createBashToolDefinition(cwd, { commandPrefix: s.shellCommandPrefix, shellPath: taken.shell, spawnHook: taken.hook }).execute(
-              id, params, signal, onUpdate, ctx,
-            );
+            return await createBashToolDefinition(cwd, {
+              commandPrefix: s.shellCommandPrefix,
+              shellPath: taken.shell,
+              spawnHook: taken.hook,
+            }).execute(id, params, signal, onUpdate, ctx);
           } finally {
             taken.finish();
           }
@@ -236,7 +246,9 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
         prepareArguments: (a) =>
           aliasArgs(read.prepareArguments ? read.prepareArguments(a) : a, "path", ["file", "file_path"]) as never,
         execute: (...args) =>
-          createReadToolDefinition(cwd, { autoResizeImages: pi.getSettings().images?.autoResize ?? true }).execute(...args),
+          createReadToolDefinition(cwd, { autoResizeImages: pi.getSettings().images?.autoResize ?? true }).execute(
+            ...args,
+          ),
       });
       pi.registerTool({
         ...write,
@@ -245,7 +257,9 @@ export function createToolAliasesExtension(opts: ToolAliasesOptions = {}): Inlin
       pi.registerTool({
         ...grep,
         execute: (id, params, signal, onUpdate, ctx) =>
-          fastGrepExecute(cwd, params as FastGrepParams, signal, ctx, () => grep.execute(id, params, signal, onUpdate, ctx)) as ReturnType<typeof grep.execute>,
+          fastGrepExecute(cwd, params as FastGrepParams, signal, ctx, () =>
+            grep.execute(id, params, signal, onUpdate, ctx),
+          ) as ReturnType<typeof grep.execute>,
       });
     },
   };

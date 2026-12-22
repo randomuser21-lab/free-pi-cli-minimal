@@ -22,4 +22,3 @@ export function getConfigPath(): string {
 export function getToolModePath(agentDir: string = getFreePiAgentDir()): string {
   return join(agentDir, "tools-mode");
 }
-

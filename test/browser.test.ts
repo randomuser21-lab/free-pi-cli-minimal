@@ -104,12 +104,12 @@ describe("openBrowser — best-effort, never throws", () => {
 });
 
 describe("safeBrowserUrl — the URL arrives from the server, so this is the gate", () => {
-  test.each([
-    ["https://github.com/login/device"],
-    ["http://localhost:8787/verify?code=abc&session=xyz"],
-  ])("%s -> allowed, returned normalized", (url) => {
-    expect(safeBrowserUrl(url)).toBe(new URL(url).href);
-  });
+  test.each([["https://github.com/login/device"], ["http://localhost:8787/verify?code=abc&session=xyz"]])(
+    "%s -> allowed, returned normalized",
+    (url) => {
+      expect(safeBrowserUrl(url)).toBe(new URL(url).href);
+    },
+  );
 
   test.each([
     ["file:///etc/passwd"],

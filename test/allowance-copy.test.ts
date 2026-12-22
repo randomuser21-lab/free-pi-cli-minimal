@@ -27,8 +27,10 @@ const FILES = [
 function resolveFile(f: string): string | null {
   if (IN_MONOREPO) return join(MONOREPO_ROOT, f);
   if (f.startsWith("packages/cli/src/")) return join(STANDALONE_ROOT, "src", f.slice("packages/cli/src/".length));
-  if (f.startsWith("packages/pi-ads/src/")) return join(STANDALONE_ROOT, "src/vendor/pi-ads", f.slice("packages/pi-ads/src/".length));
-  if (f.startsWith("packages/shared/src/")) return join(STANDALONE_ROOT, "src/vendor/shared", f.slice("packages/shared/src/".length));
+  if (f.startsWith("packages/pi-ads/src/"))
+    return join(STANDALONE_ROOT, "src/vendor/pi-ads", f.slice("packages/pi-ads/src/".length));
+  if (f.startsWith("packages/shared/src/"))
+    return join(STANDALONE_ROOT, "src/vendor/shared", f.slice("packages/shared/src/".length));
   return null;
 }
 
@@ -39,11 +41,13 @@ test("no user-facing string promises 15,000 credits a day or a comeback bonus", 
     if (!p) continue;
     // Standalone fork: files removed from the CLI (usage/bug-report/etc.) are skipped; monorepo keeps all.
     if (!IN_MONOREPO && !existsSync(p)) continue;
-    readFileSync(p, "utf8").split("\n").forEach((line, i) => {
-      if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
-      if (line.includes("(up to )?")) return; // http-error.ts matches the legacy stored server text to rewrite it
-      if (/15,000|comeback bonus/i.test(line)) bad.push(`${f}:${i + 1}`);
-    });
+    readFileSync(p, "utf8")
+      .split("\n")
+      .forEach((line, i) => {
+        if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
+        if (line.includes("(up to )?")) return; // http-error.ts matches the legacy stored server text to rewrite it
+        if (/15,000|comeback bonus/i.test(line)) bad.push(`${f}:${i + 1}`);
+      });
   }
   expect(bad).toEqual([]);
 });

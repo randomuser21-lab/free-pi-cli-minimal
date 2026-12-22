@@ -1,13 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { spawn } from "node:child_process";
+import type { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { clipboardAvailable, clipboardCommand, copyToClipboard } from "../src/clipboard";
 
 const dirs: string[] = [];
-afterEach(() => { while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true }); });
-const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); dirs.push(d); return d; };
+afterEach(() => {
+  while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+const tmp = (p: string) => {
+  const d = mkdtempSync(join(tmpdir(), p));
+  dirs.push(d);
+  return d;
+};
 
 describe("clipboardAvailable", () => {
   test("linux without DISPLAY or WAYLAND_DISPLAY is headless", () => {
@@ -123,7 +129,9 @@ describe("linux clipboard fallback chain", () => {
   const wayland = (path: string) => ({ DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-1", PATH: path });
 
   test("Wayland: wl-copy is preferred when all three are on PATH", () => {
-    const a = tmp("clip-a-"), b = tmp("clip-b-"), c = tmp("clip-c-");
+    const a = tmp("clip-a-"),
+      b = tmp("clip-b-"),
+      c = tmp("clip-c-");
     writeFileSync(join(a, "wl-copy"), "");
     writeFileSync(join(b, "xclip"), "");
     writeFileSync(join(c, "xsel"), "");
@@ -131,22 +139,34 @@ describe("linux clipboard fallback chain", () => {
   });
 
   test("X11 only (DISPLAY set, WAYLAND_DISPLAY unset): wl-copy is never picked — xclip, then xsel", () => {
-    const a = tmp("clip-a-"), b = tmp("clip-b-"), c = tmp("clip-c-");
+    const a = tmp("clip-a-"),
+      b = tmp("clip-b-"),
+      c = tmp("clip-c-");
     writeFileSync(join(a, "wl-copy"), "");
     writeFileSync(join(b, "xclip"), "");
     writeFileSync(join(c, "xsel"), "");
-    expect(clipboardCommand("linux", x11([a, b, c].join(delimiter)))).toEqual({ command: "xclip", args: ["-selection", "clipboard"] });
-    expect(clipboardCommand("linux", x11([a, c].join(delimiter)))).toEqual({ command: "xsel", args: ["--clipboard", "--input"] });
+    expect(clipboardCommand("linux", x11([a, b, c].join(delimiter)))).toEqual({
+      command: "xclip",
+      args: ["-selection", "clipboard"],
+    });
+    expect(clipboardCommand("linux", x11([a, c].join(delimiter)))).toEqual({
+      command: "xsel",
+      args: ["--clipboard", "--input"],
+    });
     // wl-copy alone on X11 is not a usable clipboard for us.
     expect(clipboardCommand("linux", x11(a))).toBeNull();
     expect(clipboardAvailable("linux", x11(a))).toBe(false);
   });
 
   test("Wayland without wl-copy falls back to xclip, then xsel", () => {
-    const b = tmp("clip-b-"), c = tmp("clip-c-");
+    const b = tmp("clip-b-"),
+      c = tmp("clip-c-");
     writeFileSync(join(b, "xclip"), "");
     writeFileSync(join(c, "xsel"), "");
-    expect(clipboardCommand("linux", wayland([c, b].join(delimiter)))).toEqual({ command: "xclip", args: ["-selection", "clipboard"] });
+    expect(clipboardCommand("linux", wayland([c, b].join(delimiter)))).toEqual({
+      command: "xclip",
+      args: ["-selection", "clipboard"],
+    });
     expect(clipboardCommand("linux", wayland(c))).toEqual({ command: "xsel", args: ["--clipboard", "--input"] });
   });
 

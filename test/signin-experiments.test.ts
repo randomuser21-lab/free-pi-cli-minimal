@@ -1,6 +1,7 @@
-import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import {
+  type DeviceLoginDeps,
   formatConnectPrompt,
   NUDGE_DEVICE_KEY_LINE,
   NUDGE_LINK_LINE,
@@ -8,10 +9,9 @@ import {
   NUDGE_SWITCH_LINE,
   nudgeStuckLine,
   runConnectLogin,
-  type DeviceLoginDeps,
 } from "../src/login-ux";
 
-const URL_OK = "https://freepi.ai/connect#t=" + "T".repeat(43);
+const URL_OK = `https://freepi.ai/connect#t=${"T".repeat(43)}`;
 const CODE = "K7QM-2XPD";
 const connect = { connect_url: URL_OK, confirm_code: CODE };
 
@@ -25,7 +25,14 @@ describe("signin_copy = steps", () => {
     expect(text).toContain(`      ${CODE}`);
     expect(text).toContain(URL_OK);
     expect(text).not.toContain("\x1b");
-    expect(new Set(text.split("\n").filter((l) => /^[+|]/.test(l)).map((l) => l.length)).size).toBe(1);
+    expect(
+      new Set(
+        text
+          .split("\n")
+          .filter((l) => /^[+|]/.test(l))
+          .map((l) => l.length),
+      ).size,
+    ).toBe(1);
     expect(formatConnectPrompt(connect, false, true, "control")).toBe(formatConnectPrompt(connect, false, true));
     expect(formatConnectPrompt(connect, false, true)).toContain("Confirmation code:  K7QM-2XPD");
   });
@@ -72,7 +79,8 @@ function harness(arms: Record<string, string> | undefined, pollBodies: Array<Rec
         events.push(((await req.json()) as { event: string }).event);
         return Response.json({ ok: true });
       }
-      if (url.pathname === "/auth/connect/poll") return Response.json(pollBodies[Math.min(polls++, pollBodies.length - 1)]);
+      if (url.pathname === "/auth/connect/poll")
+        return Response.json(pollBodies[Math.min(polls++, pollBodies.length - 1)]);
       return new Response("nf", { status: 404 });
     },
   });
@@ -130,7 +138,9 @@ afterEach(async () => {
 
 describe("signin_nudge = help", () => {
   test("page never opens: the 25 s nudge prints the link and the D key; D switches to the device code", async () => {
-    const h = (current = harness({ signin_copy: "control", signin_nudge: "help" }, [{ status: "pending", opened: false }]));
+    const h = (current = harness({ signin_copy: "control", signin_nudge: "help" }, [
+      { status: "pending", opened: false },
+    ]));
     const result = h.run();
     await nudgeTimer(h);
     h.timers.find((t) => t.ms === 25_000)!.fn();
@@ -147,7 +157,11 @@ describe("signin_nudge = help", () => {
   });
 
   test("page opened: no link nudge; the 90 s reminder names the code; token still returns", async () => {
-    const h = (current = harness({ signin_nudge: "help" }, [{ status: "pending", opened: true }, { status: "pending", opened: true }, { token: "jwt" }]));
+    const h = (current = harness({ signin_nudge: "help" }, [
+      { status: "pending", opened: true },
+      { status: "pending", opened: true },
+      { token: "jwt" },
+    ]));
     let polled = false;
     h.deps.sleep = () => {
       polled = true; // the poll answer (opened: true) has been handled before the next sleep
@@ -182,7 +196,15 @@ describe("D key and stdin", () => {
     for (const flowing of [true, false]) {
       const h = (current = harness({ signin_nudge: "help" }, [{ status: "pending", opened: false }]));
       let paused = false;
-      Object.assign(h.stdin, { readableFlowing: flowing, pause() { paused = true; }, resume() { paused = false; } });
+      Object.assign(h.stdin, {
+        readableFlowing: flowing,
+        pause() {
+          paused = true;
+        },
+        resume() {
+          paused = false;
+        },
+      });
       const result = h.run();
       await nudgeTimer(h);
       h.timers.find((t) => t.ms === 25_000)!.fn();
@@ -240,8 +262,19 @@ describe("measurement events", () => {
 
   test("connect/start advertises arm support with a header", async () => {
     let header = "" as string | null;
-    const server = Bun.serve({ port: 0, fetch(req) { header = req.headers.get("x-freepi-signin-exp"); return new Response("no", { status: 500 }); } });
-    await runConnectLogin({ baseUrl: `http://localhost:${server.port}`, openBrowser: () => undefined, sleep: async () => {}, log: () => {} }).catch(() => undefined);
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        header = req.headers.get("x-freepi-signin-exp");
+        return new Response("no", { status: 500 });
+      },
+    });
+    await runConnectLogin({
+      baseUrl: `http://localhost:${server.port}`,
+      openBrowser: () => undefined,
+      sleep: async () => {},
+      log: () => {},
+    }).catch(() => undefined);
     server.stop(true);
     expect(String(header)).toBe("1");
   });

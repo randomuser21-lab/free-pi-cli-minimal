@@ -7,15 +7,7 @@ import { getPowerShellConfig, getShellConfig } from "@earendil-works/pi-coding-a
 /** posix: not Windows. bash: Windows with a bash. powershell: Windows without bash. none: Windows with neither (pi's own error shows). */
 export type ShellKind = "posix" | "bash" | "powershell" | "none";
 
-export type ActiveShellVariant =
-  | "powershell-5.1"
-  | "pwsh-7"
-  | "git-bash"
-  | "wsl"
-  | "zsh"
-  | "bash"
-  | "posix"
-  | "none";
+export type ActiveShellVariant = "powershell-5.1" | "pwsh-7" | "git-bash" | "wsl" | "zsh" | "bash" | "posix" | "none";
 
 export interface ActiveShell {
   kind: ShellKind;
@@ -101,7 +93,7 @@ export function detectActiveShell(p: ActiveShellProbe = {}): ActiveShell {
         : p.bashPath
           ? p.bashPath()
           : hasBashOverride === true
-            ? defaultBashPath(p.shellPath) ?? "bash.exe"
+            ? (defaultBashPath(p.shellPath) ?? "bash.exe")
             : defaultBashPath(p.shellPath);
 
     if (bashExe) {
@@ -119,7 +111,7 @@ export function detectActiveShell(p: ActiveShellProbe = {}): ActiveShell {
         : p.powerShellPath
           ? p.powerShellPath()
           : hasPsOverride === true
-            ? defaultPowerShellPath() ?? "powershell.exe"
+            ? (defaultPowerShellPath() ?? "powershell.exe")
             : defaultPowerShellPath();
 
     if (psExe) {

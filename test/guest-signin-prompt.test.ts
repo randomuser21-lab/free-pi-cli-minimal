@@ -4,26 +4,33 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONSENT_VERSION } from "../src/consent";
 import { loadJwt, saveJwt } from "../src/credentials";
-import { run, SIGNIN_EXPIRED_LINE, type RunDeps } from "../src/run";
+import { type RunDeps, run, SIGNIN_EXPIRED_LINE } from "../src/run";
 
 // Returning guests (and expired guest / signed-in tokens) are offered GitHub
 // sign-in before the TUI starts, never in non-interactive runs.
 const GUEST_TOKEN = "guest-jwt-token";
 const ISSUED_TOKEN = "github-jwt-token";
 
-const jwtWith = (claims: Record<string, unknown>) =>
-  `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+const jwtWith = (claims: Record<string, unknown>) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
 const STALE_GUEST = jwtWith({ guest: true, exp: 1 });
 const STALE_GITHUB = jwtWith({ sub: "u1", exp: 1 });
 
 let stubs: Array<() => void> = [];
 let lastDir: string | undefined;
 afterEach(() => {
-  stubs.forEach((stop) => stop());
+  stubs.forEach((stop) => {
+    stop();
+  });
   stubs = [];
 });
 
-function startStub(deviceFails = false, firstMeFails = false, deviceExpiresNow = false, issuedConsent: string = CONSENT_VERSION, guestRefused = false) {
+function startStub(
+  deviceFails = false,
+  firstMeFails = false,
+  deviceExpiresNow = false,
+  issuedConsent: string = CONSENT_VERSION,
+  guestRefused = false,
+) {
   let meCalls = 0;
   const requests: string[] = [];
   const deviceAuth: Array<string | null> = [];
@@ -33,10 +40,17 @@ function startStub(deviceFails = false, firstMeFails = false, deviceExpiresNow =
       const url = new URL(req.url);
       requests.push(`${req.method} ${url.pathname}`);
       if (url.pathname === "/auth/guest" && guestRefused) return Response.json({ reason: "disabled" }, { status: 403 });
-      if (url.pathname === "/auth/guest") return Response.json({ token: GUEST_TOKEN, guest: true, allowance_usd: "0.03", remaining_usd: "0.03" });
+      if (url.pathname === "/auth/guest")
+        return Response.json({ token: GUEST_TOKEN, guest: true, allowance_usd: "0.03", remaining_usd: "0.03" });
       if (url.pathname === "/auth/github/device") {
         if (deviceFails) return new Response("no", { status: 500 });
-        return Response.json({ session_id: "s1", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 0, ...(deviceExpiresNow ? { expires_in: 0 } : {}) });
+        return Response.json({
+          session_id: "s1",
+          user_code: "ABCD-1234",
+          verification_uri: "https://github.com/login/device",
+          interval: 0,
+          ...(deviceExpiresNow ? { expires_in: 0 } : {}),
+        });
       }
       if (url.pathname === "/auth/consent") return Response.json({ ok: true });
       if (url.pathname === "/auth/token") {
@@ -47,8 +61,21 @@ function startStub(deviceFails = false, firstMeFails = false, deviceExpiresNow =
         // firstMeFails: the startup consent check hits a server error, so consent is not confirmed.
         if (firstMeFails && meCalls++ === 0) return new Response(null, { status: 503 });
         const auth = req.headers.get("authorization");
-        if (auth === `Bearer ${GUEST_TOKEN}`) return Response.json({ user_id: "g", handle: "guest", remaining_usd_today: 1, guest: true, consent_version: CONSENT_VERSION });
-        if (auth === `Bearer ${ISSUED_TOKEN}`) return Response.json({ user_id: "u1", handle: "octocat", remaining_usd_today: 5, consent_version: issuedConsent });
+        if (auth === `Bearer ${GUEST_TOKEN}`)
+          return Response.json({
+            user_id: "g",
+            handle: "guest",
+            remaining_usd_today: 1,
+            guest: true,
+            consent_version: CONSENT_VERSION,
+          });
+        if (auth === `Bearer ${ISSUED_TOKEN}`)
+          return Response.json({
+            user_id: "u1",
+            handle: "octocat",
+            remaining_usd_today: 5,
+            consent_version: issuedConsent,
+          });
         return new Response(null, { status: 401 });
       }
       return new Response("not found", { status: 404 });
@@ -81,7 +108,9 @@ async function startup(opts: {
   /** POST /auth/guest is refused (guest starts disabled). */
   guestRefused?: boolean;
 }) {
-  const stub = opts.stub ?? startStub(opts.deviceFails, opts.consentCheckFails, opts.deviceExpiresNow, opts.issuedConsent, opts.guestRefused);
+  const stub =
+    opts.stub ??
+    startStub(opts.deviceFails, opts.consentCheckFails, opts.deviceExpiresNow, opts.issuedConsent, opts.guestRefused);
   const requestsBefore = stub.requests.length;
   const logs: string[] = [];
   let versionCalls = 0;
@@ -89,7 +118,11 @@ async function startup(opts: {
   lastDir = dir;
   const credentialsPath = join(dir, "credentials.json");
   if (opts.storedToken && !opts.dir) await saveJwt(credentialsPath, opts.storedToken, { issuer: stub.url });
-  if (opts.receipt) writeFileSync(join(dir, "consent.json"), JSON.stringify({ version: opts.receipt, accepted_at: "2026-11-01T00:00:00Z" }));
+  if (opts.receipt)
+    writeFileSync(
+      join(dir, "consent.json"),
+      JSON.stringify({ version: opts.receipt, accepted_at: "2026-11-01T00:00:00Z" }),
+    );
   let prompts = 0;
   const consentTexts: Array<string | undefined> = [];
   let launched: { jwt: string; guest?: boolean } | undefined;
@@ -104,7 +137,8 @@ async function startup(opts: {
     openBrowser: () => {},
     sleep: async () => {},
     log: (m) => logs.push(m),
-    checkClientVersion: async () => (versionCalls++ > 0 && opts.versionAfterLogin ? opts.versionAfterLogin : { action: "ok" }),
+    checkClientVersion: async () =>
+      versionCalls++ > 0 && opts.versionAfterLogin ? opts.versionAfterLogin : { action: "ok" },
     stdinIsTTY: opts.tty ?? true,
     promptGuestSignin: async () => {
       prompts++;
@@ -115,7 +149,18 @@ async function startup(opts: {
     },
   };
   const code = await run(deps, ["node", "free-pi-cli", "--device-login", ...(opts.argv ?? [])]);
-  return { code, dir, stub, logs, prompts, consentTexts, launched, requests: stub.requests.slice(requestsBefore), deviceAuth: stub.deviceAuth, stored: await loadJwt(credentialsPath) };
+  return {
+    code,
+    dir,
+    stub,
+    logs,
+    prompts,
+    consentTexts,
+    launched,
+    requests: stub.requests.slice(requestsBefore),
+    deviceAuth: stub.deviceAuth,
+    stored: await loadJwt(credentialsPath),
+  };
 }
 
 describe("returning guest with a valid stored token", () => {
@@ -307,7 +352,9 @@ describe("Astra fixes: credentials kept until replaced, stale account consent up
   });
 
   test("expired guest who continues as a guest keeps the old credentials when the guest start and sign-in both fail", async () => {
-    const r = await startup({ storedToken: STALE_GUEST, choice: "guest", guestRefused: true, deviceFails: true }).catch(() => undefined);
+    const r = await startup({ storedToken: STALE_GUEST, choice: "guest", guestRefused: true, deviceFails: true }).catch(
+      () => undefined,
+    );
     const stored = await loadJwt(join(lastDir!, "credentials.json"));
     expect(r?.launched).toBeUndefined();
     expect(stored).toBe(STALE_GUEST);

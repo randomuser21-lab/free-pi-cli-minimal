@@ -11,14 +11,15 @@ import { isSubagentToolDetails } from "./subagent-card";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
-import { ToolExecutionComponent, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, ToolExecutionComponent } from "@earendil-works/pi-coding-agent";
+import { Box, type Component, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { installThinkingFold } from "./thinking-fold";
 import { toolCostLine } from "./web-tools";
-import { Box, Text, truncateToWidth, visibleWidth, type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 
 export type ToolMode = "compact" | "full" | "hidden";
 export const TOOL_MODES: readonly ToolMode[] = ["compact", "full", "hidden"];
-export const TOOLS_USAGE = "Usage: /tools compact|full|hidden  (compact: one line per tool call; full: every call in full; hidden: just a count)";
+export const TOOLS_USAGE =
+  "Usage: /tools compact|full|hidden  (compact: one line per tool call; full: every call in full; hidden: just a count)";
 
 export function readToolMode(path: string): ToolMode {
   try {
@@ -53,7 +54,10 @@ interface Line {
 const MAX_ARG = 70;
 
 function outputText(r: ResultLike | undefined): string {
-  return (r?.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n");
+  return (r?.content ?? [])
+    .filter((c) => c.type === "text")
+    .map((c) => c.text ?? "")
+    .join("\n");
 }
 
 function oneLine(text: string, max = MAX_ARG): string {
@@ -125,14 +129,27 @@ const lineCount = (text: string): number => {
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /** The note after a finished, successful call: output size, edit size, and (for a slow command) how long it took. */
-function doneNote(name: string, args: Record<string, unknown> | undefined, result: ResultLike | undefined, ms: number | undefined): string {
+function doneNote(
+  name: string,
+  args: Record<string, unknown> | undefined,
+  result: ResultLike | undefined,
+  ms: number | undefined,
+): string {
   const parts: string[] = [];
   if (name === "bash" && (result?.details as { background?: unknown } | undefined)?.background === true) {
     const jobId = (result?.details as { jobId?: unknown } | undefined)?.jobId;
     parts.push(typeof jobId === "string" && jobId ? `started ${jobId}` : "background");
     return parts.join(" · ");
   }
-  if (name === "bash" || name === "bg_output" || name === "bg_list" || name === "grep" || name === "find" || name === "ls" || name === "read") {
+  if (
+    name === "bash" ||
+    name === "bg_output" ||
+    name === "bg_list" ||
+    name === "grep" ||
+    name === "find" ||
+    name === "ls" ||
+    name === "read"
+  ) {
     let text = outputText(result);
     // A read's own notes ("[Showing lines 1-2 of 9. Use offset=3 to continue.]") and image reads are not file lines.
     if (name === "read") {
@@ -148,7 +165,6 @@ function doneNote(name: string, args: Record<string, unknown> | undefined, resul
     let start = 0;
     while (start <= diff.length) {
       const nl = diff.indexOf("\n", start);
-      const end = nl === -1 ? diff.length : nl;
       if (diff.charCodeAt(start) === 43 && !diff.startsWith("+++", start)) added++;
       else if (diff.charCodeAt(start) === 45 && !diff.startsWith("---", start)) removed++;
       if (nl === -1) break;
@@ -212,13 +228,24 @@ const SPONSORED_LINK_RE = /^https:\/\/(?:index\.trygravity\.com|api\.freepi\.ai\
 function sponsoredDetail(details: unknown): { title: string; url: string } | null {
   const sp = (details as { sponsored?: { title?: unknown; url?: unknown } } | undefined)?.sponsored;
   if (!sp || typeof sp.url !== "string" || !SPONSORED_LINK_RE.test(sp.url)) return null;
-  const title = typeof sp.title === "string" ? sp.title.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) : "";
+  const title =
+    typeof sp.title === "string"
+      ? sp.title
+          .replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 60)
+      : "";
   return { title: title || "Sponsored", url: sp.url };
 }
 
 /** The cost line for the metered web tools, else null. */
 const chargeLine = (name: string, details: unknown): string | null =>
-  name === "web_search" ? toolCostLine(details, "Searches") : name === "docs_lookup" ? toolCostLine(details, "Docs lookups") : null;
+  name === "web_search"
+    ? toolCostLine(details, "Searches")
+    : name === "docs_lookup"
+      ? toolCostLine(details, "Docs lookups")
+      : null;
 
 /** Rows for one call (the first is the call itself; a failure adds its first error line). */
 export function toolLines(i: ToolLineInput): ToolRow[] {
@@ -231,8 +258,14 @@ export function toolLines(i: ToolLineInput): ToolRow[] {
   if (i.isError) {
     const out = outputText(i.result);
     const code = /exited with code (\d+)/.exec(out)?.[1];
-    const first = out.split("\n").map((l) => l.trim()).find((l) => l !== "" && !/^Command exited/.test(l));
-    return [row("error", verb, what, code ? `exit ${code}` : "failed"), ...(first ? [{ text: `  ${oneLine(first, 100)}`, error: true }] : [])];
+    const first = out
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l !== "" && !/^Command exited/.test(l));
+    return [
+      row("error", verb, what, code ? `exit ${code}` : "failed"),
+      ...(first ? [{ text: `  ${oneLine(first, 100)}`, error: true }] : []),
+    ];
   }
   const done = [row("done", verb, what, doneNote(i.name, i.args, i.result, i.durationMs))];
   if (i.name === "web_search" || i.name === "docs_lookup") {
@@ -241,7 +274,12 @@ export function toolLines(i: ToolLineInput): ToolRow[] {
     const costRow = cost ? [{ text: `  ${cost}`, error: false, raw: true }] : [];
     if (i.name === "web_search") {
       const sp = sponsoredDetail(i.result.details);
-      if (sp) return [...done, { text: `  Sponsored · ${sp.title} — ${sp.url}`, error: false, raw: true, link: sp.url }, ...costRow];
+      if (sp)
+        return [
+          ...done,
+          { text: `  Sponsored · ${sp.title} — ${sp.url}`, error: false, raw: true, link: sp.url },
+          ...costRow,
+        ];
     }
     return [...done, ...costRow];
   }
@@ -253,7 +291,10 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** Cuts `text` into pieces no wider than `room` terminal columns. Counts columns (wide characters, emoji take two), not characters. */
 export function wrapByWidth(text: string, room: number): string[] {
   // Tabs and control characters have no fixed width and a bare ESC would start a sequence in the user's terminal.
-  const clean = text.replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "").replace(/\t/g, "  ").replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f]/g, "");
+  const clean = text
+    .replace(/\x1b\][\s\S]*?(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "")
+    .replace(/\t/g, "  ")
+    .replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f]/g, "");
   const pieces: string[] = [];
   let cur = "";
   let curW = 0;
@@ -351,7 +392,15 @@ export const toolCountText = (n: number): string => `· ${plural(n, "tool call")
 // The row-spacing wrapper below is installed once on pi's prototype; it reads the mode of the latest registerToolView.
 let activeMode: () => ToolMode = () => "compact";
 
-export function registerToolView(pi: ExtensionAPI, modePath: string): { getMode(): ToolMode; /** True when the compact view never folds this call away. */ isPinned(toolCallId: string): boolean; setMode(m: ToolMode): void; redraws: Map<string, () => void> } {
+export function registerToolView(
+  pi: ExtensionAPI,
+  modePath: string,
+): {
+  getMode(): ToolMode /** True when the compact view never folds this call away. */;
+  isPinned(toolCallId: string): boolean;
+  setMode(m: ToolMode): void;
+  redraws: Map<string, () => void>;
+} {
   let mode = readToolMode(modePath);
   activeMode = () => mode;
   let count = 0;
@@ -381,7 +430,13 @@ export function registerToolView(pi: ExtensionAPI, modePath: string): { getMode(
         redraws.set(ctx.toolCallId, ctx.invalidate);
         const a = args as Record<string, unknown>;
         if (mode === "full" || ctx.expanded) {
-          return frame(base?.renderCall ? (base.renderCall(args, theme, ctx) as unknown as Line) : (new Text(theme.fg("accent", `${toolName} ${callSummary(toolName, a)}`), 0, 0) as unknown as Line), theme, ctx);
+          return frame(
+            base?.renderCall
+              ? (base.renderCall(args, theme, ctx) as unknown as Line)
+              : (new Text(theme.fg("accent", `${toolName} ${callSummary(toolName, a)}`), 0, 0) as unknown as Line),
+            theme,
+            ctx,
+          );
         }
         if (!ctx.isPartial) return empty; // the result row carries the line
         if (toolName === "subagent") {
@@ -401,7 +456,10 @@ export function registerToolView(pi: ExtensionAPI, modePath: string): { getMode(
           const all = outputText(result as ResultLike).split("\n");
           const cap = options.expanded ? all.length : 12;
           const more = all.length - cap;
-          const text = [...all.slice(0, cap).map((l) => theme.fg("toolOutput", l)), ...(more > 0 ? [theme.fg("muted", `... (${more} more lines, ctrl+o to expand)`)] : [])].join("\n");
+          const text = [
+            ...all.slice(0, cap).map((l) => theme.fg("toolOutput", l)),
+            ...(more > 0 ? [theme.fg("muted", `... (${more} more lines, ctrl+o to expand)`)] : []),
+          ].join("\n");
           return frame(new Text(text, 0, 0) as unknown as Line, theme, ctx);
         }
         if (options.isPartial) {
@@ -410,7 +468,13 @@ export function registerToolView(pi: ExtensionAPI, modePath: string): { getMode(
         // A charged call stays too: folding it away would hide what the turn cost (#2042).
         if (ctx.isError || chargeLine(toolName, result.details)) pinned.add(ctx.toolCallId);
         if (mode === "hidden" && !ctx.isError) return empty;
-        const rows = toolLines({ name: toolName, args: ctx.args as Record<string, unknown>, result, isError: ctx.isError, durationMs: ctx.durationMs });
+        const rows = toolLines({
+          name: toolName,
+          args: ctx.args as Record<string, unknown>,
+          result,
+          isError: ctx.isError,
+          durationMs: ctx.durationMs,
+        });
         const compactComp = component(rows, theme, ctx.outputPad);
         return compactComp;
       },
@@ -481,7 +545,10 @@ export function registerToolView(pi: ExtensionAPI, modePath: string): { getMode(
     if (!activeUi) return;
     const ev = e as { toolName?: string; args?: Record<string, unknown> };
     const name = ev.toolName ?? "tool";
-    const cmd = name === "bash" && typeof ev.args?.command === "string" ? ev.args.command.trim().split("\n")[0]!.slice(0, 32) : "";
+    const cmd =
+      name === "bash" && typeof ev.args?.command === "string"
+        ? ev.args.command.trim().split("\n")[0]!.slice(0, 32)
+        : "";
     const label = cmd || name;
     const now = Date.now();
     phase = { kind: "tool", label, startedAt: now, lastOutputAt: now };

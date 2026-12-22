@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAttributionPath, saveAttribution } from "../src/attribution";
-import { run, type RunDeps } from "../src/run";
+import { type RunDeps, run } from "../src/run";
 
 // The stored first-touch ?src= / ?ref= must beat a later flag in everything sent to the server.
 interface Captured {
@@ -24,14 +24,20 @@ function startStub(guestStatus: number, captured: Captured) {
         return Response.json({ token: "guest-jwt", guest: true, allowance_usd: "0.030000", remaining_usd: "0.030000" });
       }
       if (req.method === "POST" && url.pathname === "/auth/github/device") {
-        return Response.json({ session_id: "s1", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", interval: 0 });
+        return Response.json({
+          session_id: "s1",
+          user_code: "ABCD-1234",
+          verification_uri: "https://github.com/login/device",
+          interval: 0,
+        });
       }
       if (req.method === "POST" && url.pathname === "/auth/consent") {
         captured.consent = (await req.json()) as Record<string, unknown>;
         return Response.json({ ok: true });
       }
       if (req.method === "POST" && url.pathname === "/auth/token") return Response.json({ token: "gh-jwt" });
-      if (req.method === "GET" && url.pathname === "/me") return Response.json({ user_id: "u1", handle: "x", remaining_usd_today: 1 });
+      if (req.method === "GET" && url.pathname === "/me")
+        return Response.json({ user_id: "u1", handle: "x", remaining_usd_today: 1 });
       return new Response("not found", { status: 404 });
     },
   });

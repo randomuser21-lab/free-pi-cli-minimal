@@ -209,7 +209,9 @@ export function fastGrepExecute(
       const details: Record<string, unknown> = {};
       const notices: string[] = [];
       if (matchLimitReached) {
-        notices.push(`${effectiveLimit} matches limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`);
+        notices.push(
+          `${effectiveLimit} matches limit reached. Use limit=${effectiveLimit * 2} for more, or refine pattern`,
+        );
         details.matchLimitReached = effectiveLimit;
       }
       if (truncation.truncated) {

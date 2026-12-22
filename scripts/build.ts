@@ -22,7 +22,7 @@ if (!result.success) {
 
 mkdirSync("dist/skill-helpers", { recursive: true });
 for (const name of SKILL_HELPERS) {
-  copyFileSync("src/skill-helpers/" + name, "dist/skill-helpers/" + name);
+  copyFileSync(`src/skill-helpers/${name}`, `dist/skill-helpers/${name}`);
 }
 
 if (process.platform !== "win32") chmodSync("dist/index.js", 0o755);

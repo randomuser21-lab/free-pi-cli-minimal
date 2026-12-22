@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { clearJwt, loadCredentials, loadJwt, saveJwt } from "../src/credentials";
-import { runLogout, type LogoutDeps } from "../src/logout";
+import { type LogoutDeps, runLogout } from "../src/logout";
 
 function tempCredentialsPath(): string {
   return join(mkdtempSync(join(tmpdir(), "free-pi-cli-logout-")), "credentials.json");
@@ -371,7 +371,7 @@ describe("runLogout — revoke request contract: redirect:error, bounded timeout
     const credentialsPath = tempCredentialsPath();
     await saveJwt(credentialsPath, SIGNED_IN_JWT, { issuer: "https://api.test" });
     const signals: Array<RequestInit["signal"]> = [];
-    const fetchImpl = ((url: URL | string, init?: RequestInit) => {
+    const fetchImpl = ((_url: URL | string, init?: RequestInit) => {
       signals.push(init?.signal ?? null);
       expect(init?.redirect).toBe("error");
       return Promise.resolve(new Response(null, { status: 204 }));
@@ -418,7 +418,11 @@ describe("runLogout — the token actually in use (interactive /logout)", () => 
     // Terminal B signed in after this TUI started: the file now holds a different token.
     await saveJwt(credentialsPath, OTHER_JWT, { issuer: PROD });
     const { fetchImpl, seen } = fakeFetch(credentialsPath, { status: 204 });
-    const deps = realDeps(credentialsPath, { baseUrl: PROD, fetchImpl, activeCredentials: { token: SIGNED_IN_JWT, issuer: PROD } });
+    const deps = realDeps(credentialsPath, {
+      baseUrl: PROD,
+      fetchImpl,
+      activeCredentials: { token: SIGNED_IN_JWT, issuer: PROD },
+    });
 
     const r = await runLogout(deps);
 
@@ -442,7 +446,11 @@ describe("runLogout — the token actually in use (interactive /logout)", () => 
     const credentialsPath = tempCredentialsPath();
     await saveJwt(credentialsPath, OTHER_JWT, { issuer: PROD });
     const { fetchImpl, seen } = fakeFetch(credentialsPath, { status: 204 });
-    const deps = realDeps(credentialsPath, { baseUrl: ALT, fetchImpl, activeCredentials: { token: SIGNED_IN_JWT, issuer: ALT } });
+    const deps = realDeps(credentialsPath, {
+      baseUrl: ALT,
+      fetchImpl,
+      activeCredentials: { token: SIGNED_IN_JWT, issuer: ALT },
+    });
 
     const r = await runLogout(deps);
 
@@ -458,7 +466,11 @@ describe("runLogout — the token actually in use (interactive /logout)", () => 
     const credentialsPath = tempCredentialsPath();
     await saveJwt(credentialsPath, SIGNED_IN_JWT, { issuer: PROD });
     const { fetchImpl, seen } = fakeFetch(credentialsPath, { status: 204 });
-    const deps = realDeps(credentialsPath, { baseUrl: PROD, fetchImpl, activeCredentials: { token: SIGNED_IN_JWT, issuer: PROD } });
+    const deps = realDeps(credentialsPath, {
+      baseUrl: PROD,
+      fetchImpl,
+      activeCredentials: { token: SIGNED_IN_JWT, issuer: PROD },
+    });
 
     const r = await runLogout(deps);
 
@@ -471,7 +483,11 @@ describe("runLogout — the token actually in use (interactive /logout)", () => 
   test("credentials file already gone: revokes this session's token anyway, reports cleaned", async () => {
     const credentialsPath = tempCredentialsPath();
     const { fetchImpl, seen } = fakeFetch(credentialsPath, { status: 204 });
-    const deps = realDeps(credentialsPath, { baseUrl: PROD, fetchImpl, activeCredentials: { token: SIGNED_IN_JWT, issuer: PROD } });
+    const deps = realDeps(credentialsPath, {
+      baseUrl: PROD,
+      fetchImpl,
+      activeCredentials: { token: SIGNED_IN_JWT, issuer: PROD },
+    });
 
     const r = await runLogout(deps);
 
@@ -484,7 +500,11 @@ describe("runLogout — the token actually in use (interactive /logout)", () => 
     const credentialsPath = tempCredentialsPath();
     await saveJwt(credentialsPath, OTHER_JWT, { issuer: PROD });
     const { fetchImpl } = fakeFetch(credentialsPath, { status: 500 });
-    const deps = realDeps(credentialsPath, { baseUrl: PROD, fetchImpl, activeCredentials: { token: SIGNED_IN_JWT, issuer: PROD } });
+    const deps = realDeps(credentialsPath, {
+      baseUrl: PROD,
+      fetchImpl,
+      activeCredentials: { token: SIGNED_IN_JWT, issuer: PROD },
+    });
 
     const r = await runLogout(deps);
 

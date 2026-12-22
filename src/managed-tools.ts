@@ -4,7 +4,18 @@
 // This helper links an already-installed system rg/fd into that bin directory
 // once, so every grep/find call hits existsSync(localPath) instead of spawning
 // `rg --version` / `fd --version` on PATH (spawnSync cost ~6 ms per call).
-import { accessSync, chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+} from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { getFreePiAgentDir } from "./paths";
 

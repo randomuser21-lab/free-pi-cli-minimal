@@ -5,9 +5,19 @@ import { adContextHeader } from "./api";
 test("ad context carries only user/assistant text, never ask_user calls or results", () => {
   const entries = [
     { type: "message", message: { role: "user", content: "add a database" } },
-    { type: "message", message: { role: "assistant", content: [
-      { type: "toolCall", name: "ask_user", arguments: { question: "SECRETQ?", options: [{ label: "SECRETOPT" }], why: "SECRETWHY", would_ask: "pick" } },
-    ] } },
+    {
+      type: "message",
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            name: "ask_user",
+            arguments: { question: "SECRETQ?", options: [{ label: "SECRETOPT" }], why: "SECRETWHY", would_ask: "pick" },
+          },
+        ],
+      },
+    },
     { type: "message", message: { role: "toolResult", content: [{ type: "text", text: "User chose: SECRETCHOICE" }] } },
   ];
   const ctx = { sessionManager: { getBranch: () => entries } } as any;

@@ -40,7 +40,7 @@ interface BranchEntryLike {
  * Returns undefined for normal replies, tool-calling steps, errors, and aborted turns.
  */
 export function classifySilentTurn(msg: AssistantLike | undefined): SilentTurnKind | undefined {
-  if (!msg || msg.role !== "assistant") return undefined;
+  if (msg?.role !== "assistant") return undefined;
   if (msg.stopReason === "aborted" || msg.stopReason === "error") return undefined;
   if (!Array.isArray(msg.content)) {
     return msg.stopReason === "stop" ? "empty_reply" : undefined;

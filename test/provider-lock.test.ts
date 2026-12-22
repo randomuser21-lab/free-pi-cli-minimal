@@ -18,10 +18,10 @@ afterEach(() => {
 
 describe("resolveFreePiScope", () => {
   test("scopes to registered free-pi models only, without exposing other providers", () => {
-    expect(resolveFreePiScope(finder(), "free-pi", [FREE_PI_MODEL.id], {}))
-      .toEqual([{ model: FREE_PI_MODEL as never }]);
-    expect(resolveFreePiScope(finder(), "free-pi", [FREE_PI_MODEL.id], { FREEPI_KEEP_ENV_PROVIDERS: "1" }))
-      .toEqual([]);
+    expect(resolveFreePiScope(finder(), "free-pi", [FREE_PI_MODEL.id], {})).toEqual([
+      { model: FREE_PI_MODEL as never },
+    ]);
+    expect(resolveFreePiScope(finder(), "free-pi", [FREE_PI_MODEL.id], { FREEPI_KEEP_ENV_PROVIDERS: "1" })).toEqual([]);
   });
 
   test("scopes the picker to just the free-pi model", () => {
@@ -67,15 +67,12 @@ describe("resolveFreePiScope", () => {
     },
   );
 
-  test.each([["1"], ["yes"], ["true"], ["anything"]])(
-    "FREEPI_KEEP_ENV_PROVIDERS=%p opts out",
-    (value) => {
-      const scope = resolveFreePiScope(finder(), "free-pi", ["deepseek/deepseek-v4-flash"], {
-        FREEPI_KEEP_ENV_PROVIDERS: value,
-      });
-      expect(scope).toEqual([]);
-    },
-  );
+  test.each([["1"], ["yes"], ["true"], ["anything"]])("FREEPI_KEEP_ENV_PROVIDERS=%p opts out", (value) => {
+    const scope = resolveFreePiScope(finder(), "free-pi", ["deepseek/deepseek-v4-flash"], {
+      FREEPI_KEEP_ENV_PROVIDERS: value,
+    });
+    expect(scope).toEqual([]);
+  });
 
   test("fails open (empty scope) if the free-pi model isn't registered yet", () => {
     const scope = resolveFreePiScope(finder(), "free-pi", ["some-other-model"], {});

@@ -7,43 +7,87 @@
 // is never kept as ad context.
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT } from "@freepi/shared/constants";
 import { freePiRequestScope } from "@freepi/pi-ads";
+import { AD_CONTEXT_HEADER, AD_CONTEXT_OPT_OUT } from "@freepi/shared/constants";
 
 const trimSlash = (u: string | undefined) => (u ?? "").replace(/\/+$/, "");
 
 /** pi's side requests that serialize the conversation into one new message (compaction, branch summaries, bug-report summaries). */
-const SIDE_REQUEST_PROMPTS = ["You are a context summarization assistant.", "You are helping a user file a bug report about pi"];
-export function isSummaryRequest(context: { systemPrompt?: unknown; messages?: ReadonlyArray<{ role?: string; content?: unknown }> } | undefined): boolean {
+const SIDE_REQUEST_PROMPTS = [
+  "You are a context summarization assistant.",
+  "You are helping a user file a bug report about pi",
+];
+export function isSummaryRequest(
+  context: { systemPrompt?: unknown; messages?: ReadonlyArray<{ role?: string; content?: unknown }> } | undefined,
+): boolean {
   const first = context?.messages?.[0];
-  const raw = typeof context?.systemPrompt === "string" ? context.systemPrompt : first?.role === "system" ? first.content : undefined;
-  const text = typeof raw === "string" ? raw : Array.isArray(raw) ? raw.map((p) => (p as { text?: string }).text ?? "").join("") : "";
+  const raw =
+    typeof context?.systemPrompt === "string"
+      ? context.systemPrompt
+      : first?.role === "system"
+        ? first.content
+        : undefined;
+  const text =
+    typeof raw === "string"
+      ? raw
+      : Array.isArray(raw)
+        ? raw.map((p) => (p as { text?: string }).text ?? "").join("")
+        : "";
   return SIDE_REQUEST_PROMPTS.some((p) => text.startsWith(p));
 }
 
 interface GuardableRuntime {
-  prepareRequest(model: never, options?: { transformHeaders?: (h: Record<string, string>) => unknown }): Promise<{ model: { provider: string; baseUrl?: string } }>;
-  streamSimple(model: never, context: Parameters<typeof isSummaryRequest>[0], options?: { headers?: Record<string, string> }): unknown;
+  prepareRequest(
+    model: never,
+    options?: { transformHeaders?: (h: Record<string, string>) => unknown },
+  ): Promise<{ model: { provider: string; baseUrl?: string } }>;
+  streamSimple(
+    model: never,
+    context: Parameters<typeof isSummaryRequest>[0],
+    options?: { headers?: Record<string, string> },
+  ): unknown;
 }
 
-function guardFreePiRuntime(runtime: GuardableRuntime, freePi: { providers: readonly string[]; baseUrl: string }): void {
+function guardFreePiRuntime(
+  runtime: GuardableRuntime,
+  freePi: { providers: readonly string[]; baseUrl: string },
+): void {
   const prepare = runtime.prepareRequest.bind(runtime) as GuardableRuntime["prepareRequest"];
   const freePiBase = trimSlash(freePi.baseUrl);
-  (runtime as { prepareRequest: unknown }).prepareRequest = async (model: { provider: string; baseUrl?: string }, options?: { transformHeaders?: (h: Record<string, string>) => unknown }) => {
+  (runtime as { prepareRequest: unknown }).prepareRequest = async (
+    model: { provider: string; baseUrl?: string },
+    options?: { transformHeaders?: (h: Record<string, string>) => unknown },
+  ) => {
     const ours = freePi.providers.includes(model.provider);
     const toFreePi = ours && trimSlash(model.baseUrl) === freePiBase;
     const transform = options?.transformHeaders;
-    const scoped = transform ? { ...options, transformHeaders: (h: Record<string, string>) => freePiRequestScope.run(toFreePi, () => transform(h)) } : options;
+    const scoped = transform
+      ? {
+          ...options,
+          transformHeaders: (h: Record<string, string>) => freePiRequestScope.run(toFreePi, () => transform(h)),
+        }
+      : options;
     const prepared = await prepare(model as never, scoped);
     if (ours && trimSlash(prepared.model.baseUrl) !== freePiBase) {
-      throw new Error(`Refused: Freepi's model is configured to send requests to ${prepared.model.baseUrl}, not ${freePiBase}. Nothing was sent.`);
+      throw new Error(
+        `Refused: Freepi's model is configured to send requests to ${prepared.model.baseUrl}, not ${freePiBase}. Nothing was sent.`,
+      );
     }
     return prepared;
   };
-  const streamSimple = (runtime as unknown as { streamSimple: GuardableRuntime["streamSimple"] }).streamSimple.bind(runtime);
-  (runtime as unknown as { streamSimple: unknown }).streamSimple = (model: { provider: string }, context: Parameters<typeof isSummaryRequest>[0], options?: { headers?: Record<string, string> }) =>
+  const streamSimple = (runtime as unknown as { streamSimple: GuardableRuntime["streamSimple"] }).streamSimple.bind(
+    runtime,
+  );
+  (runtime as unknown as { streamSimple: unknown }).streamSimple = (
+    model: { provider: string },
+    context: Parameters<typeof isSummaryRequest>[0],
+    options?: { headers?: Record<string, string> },
+  ) =>
     freePi.providers.includes(model.provider) && isSummaryRequest(context)
-      ? streamSimple(model as never, context, { ...options, headers: { ...options?.headers, [AD_CONTEXT_HEADER]: AD_CONTEXT_OPT_OUT } })
+      ? streamSimple(model as never, context, {
+          ...options,
+          headers: { ...options?.headers, [AD_CONTEXT_HEADER]: AD_CONTEXT_OPT_OUT },
+        })
       : streamSimple(model as never, context, options);
 }
 
@@ -51,7 +95,10 @@ export async function createFreePiModelRuntime(o: {
   agentDir: string;
   freePi: { providers: readonly string[]; baseUrl: string };
 }): Promise<ModelRuntime> {
-  const runtime = await ModelRuntime.create({ authPath: join(o.agentDir, "auth.json"), modelsPath: join(o.agentDir, "models.json") });
+  const runtime = await ModelRuntime.create({
+    authPath: join(o.agentDir, "auth.json"),
+    modelsPath: join(o.agentDir, "models.json"),
+  });
   guardFreePiRuntime(runtime as never, o.freePi);
   return runtime;
 }

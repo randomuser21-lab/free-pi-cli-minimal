@@ -1,18 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync, existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { run, type RunDeps } from "../src/run";
 import { saveJwt } from "../src/credentials";
+import { type RunDeps, run } from "../src/run";
 import {
   formatStarterMenu,
   getStarterMarkerPath,
   parseStarterKey,
-  starterChoices,
   STARTER_EMPTY,
   STARTER_GENERAL,
   STARTER_HEADER_GENERAL,
   STARTER_PROJECT,
+  starterChoices,
 } from "../src/starter";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "free-pi-starter-"));

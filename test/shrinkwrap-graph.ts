@@ -14,7 +14,7 @@
 // node_modules/@types/ws — i.e. each key is a chain of package names, and a
 // scoped name occupies two raw segments.
 
-import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface BunLockPackage {
@@ -124,11 +124,7 @@ export function resolveKey(lock: BunLock, name: string, at: string, workspacePre
  * ("" is the root). Walks node_modules levels up from the requiring package.
  * Returns the npm lock path, or null when no entry provides it.
  */
-export function resolveNpmPath(
-  packages: Record<string, unknown>,
-  name: string,
-  atPath: string,
-): string | null {
+export function resolveNpmPath(packages: Record<string, unknown>, name: string, atPath: string): string | null {
   const chain = npmPathChain(atPath);
   for (let depth = chain.length; depth >= 0; depth--) {
     const prefix = chain.slice(0, depth).join("/node_modules/");

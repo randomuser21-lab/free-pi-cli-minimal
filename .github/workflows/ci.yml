@@ -31,9 +31,11 @@ jobs:
       # never a silently-refreshed resolution.
       - run: bun install --frozen-lockfile
 
+      - run: bun run lint
+
       - run: bun run typecheck
 
-      - run: bun test
+      - run: bun run test
 
       # The build script's `chmod +x` is posix-only, and dist is built and
       # published from posix anyway — so the build gate runs everywhere but
