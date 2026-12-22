@@ -154,4 +154,6 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
   128 lines when scanning, while the sidecar path resumes without scanning), compaction
   releases old tool-row closures/pins, and live append offsets + memoized lazy getters avoid
   rescanning and re-reading transcript rows. The default AOT binary is also minified and
-  verified with a startup check before replacing an existing install. `CACHE_VERSION` is now 10.
+  verified with a startup check before replacing an existing install. Parallel tool calls start
+  as soon as each call's arguments finish streaming instead of waiting for the whole assistant
+  message. `CACHE_VERSION` is now 11.

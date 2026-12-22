@@ -155,6 +155,7 @@ export function patchSdk(srcDir: string): void {
   patchTransformMessages(modules);
   patchRunnerContextReadOnly(piDist);
   patchStreamingRead(piDist);
+  patchEarlyToolExecution(modules);
 
   // O2: pause child stdout/stderr while the temp-file stream needs drain, and keep the
   // post-exit stdio grace timer suspended while the pipes are paused so the tail is not lost.
@@ -973,6 +974,342 @@ async function freePiOpenSessionManagerAsync(path, sessionDir, cwdOverride, opti
         writeIfChanged(runtimePath, runtimeBefore, runtimeBefore.replace(target, replacement));
       }
     }
+  }
+}
+
+export function patchEarlyToolExecution(modules: string): void {
+  const marker = "freePiEarlyToolExecution";
+  const loopPath = requireFile(
+    join(modules, "@earendil-works", "pi-agent-core", "dist", "agent-loop.js"),
+    "agent-loop.js",
+  );
+  const loopBefore = read(loopPath);
+  if (!loopBefore.includes(marker)) {
+    const replacements: Array<[string, string]> = [
+      [
+        [
+          "            // Stream assistant response",
+          "            const message = await streamAssistantResponse(currentContext, config, signal, emit, streamFunction);",
+          "            newMessages.push(message);",
+          '            if (message.stopReason === "error" || message.stopReason === "aborted") {',
+        ].join("\n"),
+        [
+          "            // Stream assistant response",
+          "            // freePiEarlyToolExecution: start completed parallel tool calls while the model is still streaming the rest.",
+          '            const freePiEarlyToolCalls = { enabled: config.toolExecution !== "sequential", disabled: false, runs: new Map() };',
+          "            const message = await streamAssistantResponse(currentContext, config, signal, emit, streamFunction, freePiEarlyToolCalls);",
+          "            newMessages.push(message);",
+          '            if (message.stopReason === "error" || message.stopReason === "aborted") {',
+          "                if (freePiEarlyToolCalls.runs.size > 0) {",
+          "                    await Promise.allSettled(Array.from(freePiEarlyToolCalls.runs.values()));",
+          "                }",
+        ].join("\n"),
+      ],
+      [
+        [
+          '                const executedToolBatch = message.stopReason === "length"',
+          "                    ? await failToolCallsFromTruncatedMessage(toolCalls, emit)",
+          "                    : await executeToolCalls(currentContext, message, config, signal, emit);",
+        ].join("\n"),
+        [
+          '                const executedToolBatch = message.stopReason === "length"',
+          "                    ? await failToolCallsFromTruncatedMessage(toolCalls, emit, freePiEarlyToolCalls)",
+          "                    : await executeToolCalls(currentContext, message, config, signal, emit, freePiEarlyToolCalls);",
+        ].join("\n"),
+      ],
+      [
+        "async function streamAssistantResponse(context, config, signal, emit, streamFunction) {",
+        "async function streamAssistantResponse(context, config, signal, emit, streamFunction, earlyToolCalls) {",
+      ],
+      [
+        [
+          "    let partialMessage = null;",
+          "    let addedPartial = false;",
+          "    for await (const event of response) {",
+        ].join("\n"),
+        [
+          "    let partialMessage = null;",
+          "    let addedPartial = false;",
+          `    // ${marker}: run each completed parallel tool call while the assistant stream is still in flight.`,
+          "    const freePiStartEarlyTool = (toolCall, partial) => {",
+          "        if (!earlyToolCalls || !earlyToolCalls.enabled || earlyToolCalls.disabled)",
+          "            return;",
+          "        const tool = context.tools?.find((candidate) => candidate.name === toolCall.name);",
+          "        if (!tool)",
+          "            return;",
+          '        if (tool.executionMode === "sequential") {',
+          "            earlyToolCalls.disabled = true;",
+          "            return;",
+          "        }",
+          "        if (earlyToolCalls.runs.has(toolCall.id))",
+          "            return;",
+          "        const run = (async () => {",
+          "            await emit({",
+          '                type: "tool_execution_start",',
+          "                toolCallId: toolCall.id,",
+          "                toolName: toolCall.name,",
+          "                args: toolCall.arguments,",
+          "            });",
+          "            const preparation = await prepareToolCall(context, partial, toolCall, config, signal);",
+          '            if (preparation.kind === "immediate") {',
+          "                const finalized = {",
+          "                    toolCall,",
+          "                    result: preparation.result,",
+          "                    isError: preparation.isError,",
+          "                };",
+          "                await emitToolExecutionEnd(finalized, emit);",
+          "                return finalized;",
+          "            }",
+          "            const executed = await executePreparedToolCall(preparation, signal, emitToolExecutionUpdate(toolCall, emit));",
+          "            const finalized = await finalizeExecutedToolCall(context, partial, preparation, executed, config, signal);",
+          "            await emitToolExecutionEnd(finalized, emit);",
+          "            return finalized;",
+          "        })();",
+          "        earlyToolCalls.runs.set(toolCall.id, run);",
+          "    };",
+          "    for await (const event of response) {",
+        ].join("\n"),
+      ],
+      [
+        [
+          "                    await emit({",
+          '                        type: "message_update",',
+          "                        assistantMessageEvent: event,",
+          "                        message: { ...partialMessage },",
+          "                    });",
+          "                }",
+          "                break;",
+        ].join("\n"),
+        [
+          "                    await emit({",
+          '                        type: "message_update",',
+          "                        assistantMessageEvent: event,",
+          "                        message: { ...partialMessage },",
+          "                    });",
+          '                    if (event.type === "toolcall_end" && event.toolCall) {',
+          "                        freePiStartEarlyTool(event.toolCall, partialMessage);",
+          "                    }",
+          "                }",
+          "                break;",
+        ].join("\n"),
+      ],
+      [
+        "async function failToolCallsFromTruncatedMessage(toolCalls, emit) {",
+        "async function failToolCallsFromTruncatedMessage(toolCalls, emit, earlyToolCalls) {",
+      ],
+      [
+        [
+          "    const messages = [];",
+          "    for (const toolCall of toolCalls) {",
+          "        await emit({",
+          '            type: "tool_execution_start",',
+        ].join("\n"),
+        [
+          "    const messages = [];",
+          "    for (const toolCall of toolCalls) {",
+          "        const early = earlyToolCalls?.runs?.get(toolCall.id);",
+          "        if (early) {",
+          "            const finalized = await early;",
+          "            const toolResultMessage = createToolResultMessage(finalized);",
+          "            await emitToolResultMessage(toolResultMessage, emit);",
+          "            messages.push(toolResultMessage);",
+          "            continue;",
+          "        }",
+          "        await emit({",
+          '            type: "tool_execution_start",',
+        ].join("\n"),
+      ],
+      [
+        "async function executeToolCalls(currentContext, assistantMessage, config, signal, emit) {",
+        "async function executeToolCalls(currentContext, assistantMessage, config, signal, emit, earlyToolCalls) {",
+      ],
+      [
+        [
+          "        return executeToolCallsSequential(currentContext, assistantMessage, toolCalls, config, signal, emit);",
+          "    }",
+          "    return executeToolCallsParallel(currentContext, assistantMessage, toolCalls, config, signal, emit);",
+        ].join("\n"),
+        [
+          "        return executeToolCallsSequential(currentContext, assistantMessage, toolCalls, config, signal, emit, earlyToolCalls);",
+          "    }",
+          "    return executeToolCallsParallel(currentContext, assistantMessage, toolCalls, config, signal, emit, earlyToolCalls);",
+        ].join("\n"),
+      ],
+      [
+        "async function executeToolCallsSequential(currentContext, assistantMessage, toolCalls, config, signal, emit) {",
+        "async function executeToolCallsSequential(currentContext, assistantMessage, toolCalls, config, signal, emit, earlyToolCalls) {",
+      ],
+      [
+        [
+          "    const finalizedCalls = [];",
+          "    const messages = [];",
+          "    for (const toolCall of toolCalls) {",
+          "        await emit({",
+          '            type: "tool_execution_start",',
+        ].join("\n"),
+        [
+          "    const finalizedCalls = [];",
+          "    const messages = [];",
+          "    for (const toolCall of toolCalls) {",
+          "        const early = earlyToolCalls?.runs?.get(toolCall.id);",
+          "        if (early) {",
+          "            const finalized = await early;",
+          "            const toolResultMessage = createToolResultMessage(finalized);",
+          "            await emitToolResultMessage(toolResultMessage, emit);",
+          "            finalizedCalls.push(finalized);",
+          "            messages.push(toolResultMessage);",
+          "            if (signal?.aborted)",
+          "                break;",
+          "            continue;",
+          "        }",
+          "        await emit({",
+          '            type: "tool_execution_start",',
+        ].join("\n"),
+      ],
+      [
+        "async function executeToolCallsParallel(currentContext, assistantMessage, toolCalls, config, signal, emit) {",
+        "async function executeToolCallsParallel(currentContext, assistantMessage, toolCalls, config, signal, emit, earlyToolCalls) {",
+      ],
+      [
+        [
+          "    const finalizedCalls = [];",
+          "    for (const toolCall of toolCalls) {",
+          "        await emit({",
+          '            type: "tool_execution_start",',
+        ].join("\n"),
+        [
+          "    const finalizedCalls = [];",
+          "    for (const toolCall of toolCalls) {",
+          "        const early = earlyToolCalls?.runs?.get(toolCall.id);",
+          "        if (early) {",
+          "            finalizedCalls.push(early);",
+          "            continue;",
+          "        }",
+          "        await emit({",
+          '            type: "tool_execution_start",',
+        ].join("\n"),
+      ],
+    ];
+    let loopAfter = loopBefore;
+    for (const [needle, replacement] of replacements) {
+      if (!loopAfter.includes(needle))
+        throw new Error(`agent-loop.js early tool target not found: ${needle.slice(0, 60)}`);
+      loopAfter = loopAfter.replace(needle, replacement);
+    }
+    writeIfChanged(loopPath, loopBefore, loopAfter);
+  }
+
+  const completionsPath = requireFile(
+    join(modules, "@earendil-works", "pi-ai", "dist", "api", "openai-completions.js"),
+    "openai-completions.js",
+  );
+  const completionsBefore = read(completionsPath);
+  if (!completionsBefore.includes(marker)) {
+    let completionsAfter = completionsBefore;
+    const blocksNeedle = "            const blocks = output.content;";
+    if (!completionsAfter.includes(blocksNeedle)) throw new Error("openai-completions blocks target not found");
+    completionsAfter = completionsAfter.replace(
+      blocksNeedle,
+      `${blocksNeedle}\n            const freePiFinalizedToolCalls = new WeakSet(); // ${marker}`,
+    );
+    const finishNeedle = [
+      "            const finishBlock = (block) => {",
+      "                const contentIndex = getContentIndex(block);",
+      "                if (contentIndex === -1) {",
+      "                    return;",
+      "                }",
+    ].join("\n");
+    if (!completionsAfter.includes(finishNeedle)) throw new Error("openai-completions finishBlock target not found");
+    completionsAfter = completionsAfter.replace(
+      finishNeedle,
+      [
+        "            const finishBlock = (block) => {",
+        '                if (block.type === "toolCall" && freePiFinalizedToolCalls.has(block)) {',
+        "                    return;",
+        "                }",
+        "                const contentIndex = getContentIndex(block);",
+        "                if (contentIndex === -1) {",
+        "                    return;",
+        "                }",
+      ].join("\n"),
+    );
+    const endPushNeedle = [
+      "                    stream.push({",
+      '                        type: "toolcall_end",',
+      "                        contentIndex,",
+      "                        toolCall: block,",
+      "                        partial: output,",
+      "                    });",
+    ].join("\n");
+    if (!completionsAfter.includes(endPushNeedle))
+      throw new Error("openai-completions toolcall_end push target not found");
+    completionsAfter = completionsAfter.replace(
+      endPushNeedle,
+      `                    freePiFinalizedToolCalls.add(block);\n${endPushNeedle}`,
+    );
+    const ensureTextNeedle = "            const ensureTextBlock = () => {";
+    if (!completionsAfter.includes(ensureTextNeedle))
+      throw new Error("openai-completions ensureTextBlock target not found");
+    completionsAfter = completionsAfter.replace(
+      ensureTextNeedle,
+      [
+        "            const freePiFinalizeToolBlock = (block) => {",
+        '                if (!block || block.type !== "toolCall" || freePiFinalizedToolCalls.has(block))',
+        "                    return;",
+        '                if (block.customInput || typeof block.partialArgs !== "string")',
+        "                    return;",
+        "                try {",
+        "                    JSON.parse(block.partialArgs);",
+        "                }",
+        "                catch {",
+        "                    return;",
+        "                }",
+        "                finishBlock(block);",
+        "            };",
+        "            const freePiFinalizeOpenToolBlocks = () => {",
+        "                for (const block of blocks)",
+        "                    freePiFinalizeToolBlock(block);",
+        "            };",
+        ensureTextNeedle,
+      ].join("\n"),
+    );
+    const newToolNeedle = [
+      "                if (!block) {",
+      '                    // Note: the "input" fallback here should/must not be taken.',
+    ].join("\n");
+    if (!completionsAfter.includes(newToolNeedle))
+      throw new Error("openai-completions new tool block target not found");
+    completionsAfter = completionsAfter.replace(
+      newToolNeedle,
+      [
+        "                if (!block) {",
+        "                    freePiFinalizeOpenToolBlocks();",
+        '                    // Note: the "input" fallback here should/must not be taken.',
+      ].join("\n"),
+    );
+    const finishReasonNeedle = [
+      "                    if (Array.isArray(reasoningDetails)) {",
+      "                        for (const detail of reasoningDetails) {",
+      "                            if (!isOpenAIReasoningDetail(detail))",
+      "                                continue;",
+      '                            ensureThinkingBlock("");',
+      "                            streamedReasoningDetails ??= [];",
+      "                            // Keep provider replay data in the existing signature slot. OpenRouter streams",
+      "                            // reasoning_details as deltas: consecutive text/summary deltas are merged into",
+      "                            // logical entries, while encrypted entries remain opaque and discrete.",
+      "                            appendOpenAIReasoningDetail(streamedReasoningDetails, detail);",
+      "                        }",
+      "                    }",
+      "                }",
+      "            }",
+    ].join("\n");
+    if (!completionsAfter.includes(finishReasonNeedle))
+      throw new Error("openai-completions finish_reason target not found");
+    completionsAfter = completionsAfter.replace(
+      finishReasonNeedle,
+      `${finishReasonNeedle.slice(0, -14)}\n                if (choice.finish_reason)\n                    freePiFinalizeOpenToolBlocks();\n            }`,
+    );
+    writeIfChanged(completionsPath, completionsBefore, completionsAfter);
   }
 }
 

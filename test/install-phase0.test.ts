@@ -54,6 +54,10 @@ function copySdkFixture(root: string): void {
     const src = join(gravityDist, name);
     if (existsSync(src)) cpSync(src, join(gravityTarget, name));
   }
+  const piAgentDist = dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-agent-core")));
+  const piAgentTarget = join(root, "node_modules", "@earendil-works", "pi-agent-core", "dist", "agent-loop.js");
+  mkdirSync(dirname(piAgentTarget), { recursive: true });
+  cpSync(join(piAgentDist, "agent-loop.js"), piAgentTarget);
   const piAiEntry = fileURLToPath(import.meta.resolve("@earendil-works/pi-ai"));
   const piAiDist = dirname(piAiEntry);
   const piAiTarget = join(root, "node_modules", "@earendil-works", "pi-ai", "dist", "api", "openai-completions.js");
@@ -97,6 +101,10 @@ describe("SDK patch script", () => {
     expect(completions).toContain("parseStreamingJsonThrottle");
     expect(completions).toContain("delete block.parsedAt;");
     expect(completions).toContain("delete block.parsedLen;");
+    expect(completions).toContain("freePiFinalizeOpenToolBlocks");
+    expect(readFileSync(join(root, "node_modules/@earendil-works/pi-agent-core/dist/agent-loop.js"), "utf8")).toContain(
+      "freePiEarlyToolExecution",
+    );
     const edit = readFileSync(join(piDist, "core/tools/edit.js"), "utf8");
     const editDiff = readFileSync(join(piDist, "core/tools/edit-diff.js"), "utf8");
     const outputAcc = readFileSync(join(piDist, "core/tools/output-accumulator.js"), "utf8");
@@ -175,6 +183,7 @@ describe("SDK patch script", () => {
       "config.js",
       "utils/photon.js",
       "core/model-runtime.js",
+      "../../pi-agent-core/dist/agent-loop.js",
       "../../pi-ai/dist/utils/sanitize-unicode.js",
       "../../pi-ai/dist/api/transform-messages.js",
       "../../pi-ai/dist/models.js",
@@ -219,7 +228,7 @@ describe("SDK patch script", () => {
     expect(install).toContain("scripts/patch-sdk.ts");
     expect(install).toContain("scripts/build-runtime.ts");
     expect(install).toContain("rtk-oss-");
-    expect(install).toContain("CACHE_VERSION=10");
+    expect(install).toContain("CACHE_VERSION=11");
     expect(install).toContain("--compile --aot --minify");
     expect(install).toContain("failed its startup check");
   });
