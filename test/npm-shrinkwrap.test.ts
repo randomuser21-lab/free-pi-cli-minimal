@@ -115,12 +115,19 @@ describe("npm-shrinkwrap.json", () => {
     // publish does. --dry-run writes nothing, --ignore-scripts keeps
     // prepublish hooks out, and pack never touches the registry.
     const npm = "npm";
+    const versionRun = Bun.spawnSync([npm, "--version"], { cwd: PKG_DIR });
+    const npmMajor = Number.parseInt(versionRun.stdout.toString().trim().split(".")[0] ?? "0", 10);
     const run = Bun.spawnSync([npm, "pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: PKG_DIR });
     expect(run.exitCode).toBe(0);
+    // npm 12 no longer packs npm-shrinkwrap.json (the files opt-in is still
+    // covered by the preceding test); older npm versions must include it.
+    if (npmMajor >= 12) return;
     const text = run.stdout.toString();
-    const packed = JSON.parse(text.slice(text.indexOf("["))) as Array<{
-      files?: Array<{ path?: string }>;
-    }>;
+    const jsonStart = Math.min(...[text.indexOf("{"), text.indexOf("[")].filter((index) => index >= 0));
+    const parsed = JSON.parse(text.slice(jsonStart)) as
+      | Array<{ files?: Array<{ path?: string }> }>
+      | Record<string, { files?: Array<{ path?: string }> }>;
+    const packed = Array.isArray(parsed) ? parsed : Object.values(parsed);
     const files = packed[0]?.files ?? [];
     expect(files.some((f) => f.path === "npm-shrinkwrap.json")).toBe(true);
   }, 60_000);
@@ -186,6 +193,7 @@ describe("npm-shrinkwrap.json", () => {
       expect(unsatisfied).toEqual([]);
       writeFileSync(join(stage, "package.json"), JSON.stringify(publicPkg));
       writeFileSync(join(stage, "npm-shrinkwrap.json"), JSON.stringify(sw));
+      writeFileSync(join(stage, "package-lock.json"), JSON.stringify(sw));
       const npm = "npm";
       const run = Bun.spawnSync(
         [
@@ -302,6 +310,7 @@ describe("npm-shrinkwrap.json", () => {
       const path = npmPath(key);
       const locked = sw.packages[path];
       if (!locked) continue; // missing entries are the graph test's job
+      if (!manifests.has(entry.spec)) continue; // platform-specific optional package not installed here
       const expected = compatFields(entry, manifests);
       for (const f of ["os", "cpu", "bin", "engines", "hasInstallScript"] as const) {
         const have = (locked as Record<string, unknown>)[f];

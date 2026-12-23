@@ -185,7 +185,8 @@ describe("streaming markdown renderer", () => {
 
 describe("fast write renderer", () => {
   const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t };
-  const textOf = (component: FastWriteCallComponent) => (component as unknown as { text: string }).text;
+  const textOf = (component: FastWriteCallComponent) =>
+    stripTerminalSequences((component as unknown as { text: string }).text);
   const content = Array.from({ length: 5000 }, (_, i) => `const value_${i} = computeSomething(${i}, "str"); // c`).join(
     "\n",
   );
