@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-export type StackSkillName = "flutter-mobile" | "godot-game-ui" | "browser-extension";
+type StackSkillName = "flutter-mobile" | "godot-game-ui" | "browser-extension";
 
 const MAX_SNIFF_BYTES = 32 * 1024;
 

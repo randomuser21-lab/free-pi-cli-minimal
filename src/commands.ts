@@ -28,7 +28,7 @@ import {
 import { SECRET_SHIELD_REMOVED_COMMAND_MESSAGE } from "./secret-shield-notice";
 import { showUsage } from "./usage";
 
-export interface CreateCommandsOptions {
+interface CreateCommandsOptions {
   baseUrl: string;
   /** Reads the current JWT from the cli's credential store. May be async. */
   getToken: () => string | Promise<string>;
@@ -147,7 +147,7 @@ export async function checkBigTurnInput(
 }
 
 /** Minimal shape of the command context we use — just the notify surface. */
-export interface NotifyContext {
+interface NotifyContext {
   ui: { notify(message: string, type?: "info" | "warning" | "error"): void };
 }
 
@@ -282,7 +282,7 @@ async function runLoginUnguarded(
 }
 
 /** The slice of pi's InteractiveMode that /login touches. */
-export interface LoginMode {
+interface LoginMode {
   showStatus(message: string): void;
   showWarning(message: string): void;
   showError(message: string): void;
@@ -309,13 +309,13 @@ export function installLoginHandler(mode: object, opts: CreateCommandsOptions): 
 }
 
 export const LOGOUT_DONE_LINE = "Signed out of Freepi. Restart Freepi to sign in again.";
-export const LOGOUT_DONE_REPLACED_LINE =
+const LOGOUT_DONE_REPLACED_LINE =
   "Signed out of Freepi everywhere. The credentials file now belongs to a different sign-in — it was left in place. Restart Freepi to sign in again.";
 export const LOGOUT_LOCAL_ONLY_LINE =
   "Signed out on this computer. We could not reach Freepi to end other sessions; sign out of all terminals at freepi.ai/dashboard (Privacy, Sign out of all terminals) to be sure.";
-export const LOGOUT_LOCAL_REPLACED_LINE =
+const LOGOUT_LOCAL_REPLACED_LINE =
   "Signed out locally — but Freepi couldn't confirm remote sign-out, so other copies of your sign-in may still work. The credentials file belongs to a different sign-in now — it was left in place. Restart Freepi to sign in again.";
-export const LOGOUT_OTHER_SERVER_LINE =
+const LOGOUT_OTHER_SERVER_LINE =
   "Signed out locally — your sign-in was issued by a different Freepi server, so its token was never sent to this one. It may still work until it expires. Restart Freepi to sign in again.";
 export const LOGOUT_OTHER_SERVER_REPLACED_LINE =
   "Remote sign-out was skipped because this sign-in belongs to a different Freepi server, so its token was never sent here. The credentials file now belongs to a different sign-in — it was left in place. Restart Freepi to continue with that sign-in.";

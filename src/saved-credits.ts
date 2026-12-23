@@ -6,7 +6,7 @@
 import { type CatalogModel, DEFENSE_PROVIDER_NAME } from "./provider";
 import { ULTRAFAST_CATALOG_ID, ULTRAFAST_LEGACY_PICKER_ID, ULTRAFAST_PICKER_ID } from "./ultrafast";
 
-export type SpendMode = "ask" | "auto";
+type SpendMode = "ask" | "auto";
 
 export const USE_THEM = "Use them";
 export const NOT_NOW = "Not now";

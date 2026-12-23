@@ -26,7 +26,7 @@ export { BYO_PROVIDER_IDS, freePiRequestScope, isByoModel, isByoProvider, isFree
 export { createTurnHeaderExtension };
 
 /** Owner decision 2026-11-11: ads are requested only when a person sends a message (plus the launch ad). */
-export interface CreateAdsExtensionOptions {
+interface CreateAdsExtensionOptions {
   baseUrl: string;
   /** Reads the current JWT from the cli's credential store. May be async. */
   getToken: () => string | Promise<string>;

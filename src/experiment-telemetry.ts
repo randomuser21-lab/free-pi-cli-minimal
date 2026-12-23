@@ -2,7 +2,7 @@
 // Shared across main.ts, run.ts, and pi-launch.ts so headers, timeouts, and
 // redirect hardening stay in one place.
 
-export interface ReportExperimentOptions {
+interface ReportExperimentOptions {
   baseUrl: string;
   jwt: string;
   experiment: string;

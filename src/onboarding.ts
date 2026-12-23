@@ -14,7 +14,7 @@ import { join } from "node:path";
 
 import { styleIntro } from "./prelaunch-style";
 
-export const INTRO_ENV_SKIP = "FREEPI_NO_INTRO";
+const INTRO_ENV_SKIP = "FREEPI_NO_INTRO";
 
 export const INTRO_TEXT = "Tell Freepi what to build, fix, or explain. Resume later with: free-pi-cli --continue";
 
@@ -50,7 +50,7 @@ const PROJECT_MARKERS = [
   "composer.json",
 ];
 
-export type FolderKind = "project" | "empty" | "general";
+type FolderKind = "project" | "empty" | "general";
 
 function samePath(a: string, b: string): boolean {
   if (a === b) return true;

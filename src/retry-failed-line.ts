@@ -146,7 +146,7 @@ export function withCount(lines: string[], count: number, width: number, fits: (
 }
 
 /** Optional per-child cache key (chat-cache.ts): equal keys mean equal lines; undefined means draw it every frame. */
-export type CacheKey = { key(child: object): unknown[] | undefined; same(a: unknown[], b: unknown[]): boolean };
+type CacheKey = { key(child: object): unknown[] | undefined; same(a: unknown[], b: unknown[]): boolean };
 
 export interface RetryCollapseHandle {
   /** Marks the cached transcript snapshot dirty so the next render re-evaluates children (tail-only keeps the offscreen prefix). */
@@ -155,7 +155,7 @@ export interface RetryCollapseHandle {
   enableCleanTracking(): void;
 }
 
-export interface TranscriptWindowOptions {
+interface TranscriptWindowOptions {
   /** Keep rendered lines only around the viewport; offscreen rows keep their height and re-render on scroll. */
   window?: boolean;
   /** Extra rows kept above/below the viewport. */

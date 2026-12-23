@@ -211,7 +211,7 @@ export function pickerModelName(opts: LaunchOptions, id: string | undefined, pro
 }
 
 /** Header title for the active model: its picker name. */
-export function headerModelName(
+function headerModelName(
   opts: LaunchOptions,
   model: { provider?: string; id?: string } | undefined,
 ): string | undefined {
@@ -247,7 +247,7 @@ export function allowanceCatalogModels(
 }
 
 /** Models usable for compaction fallback: free_unlimited first, then any regular free-allowance main model when none is unlimited. */
-export function compactFreeModels(opts: LaunchOptions): Array<{ provider: string; id: string }> {
+function compactFreeModels(opts: LaunchOptions): Array<{ provider: string; id: string }> {
   const unlimited = freeCatalogModels(opts)
     .filter((m) => !m.unavailable)
     .map(({ provider, id }) => ({ provider, id }));
@@ -282,7 +282,7 @@ export const ALLOWED_TOOL_NAMES: readonly string[] = [
 ];
 
 /** Tools that use something free-pi serves: a turn on the user's own key that calls one of these shows ads (packages/pi-ads). */
-export const FREE_PI_SERVER_TOOLS: readonly string[] = [
+const FREE_PI_SERVER_TOOLS: readonly string[] = [
   WEB_SEARCH_TOOL_NAME,
   DOCS_LOOKUP_TOOL_NAME,
   SKILL_TOOL_NAME,
@@ -296,7 +296,7 @@ export const FREE_PI_SERVER_TOOLS: readonly string[] = [
  * have no tools declared. Servers on the default codemode exposure stay
  * undeclared either way. The guard still admits the same names (tool-guard.ts).
  */
-export const SDK_TOOLS: readonly string[] = [
+const SDK_TOOLS: readonly string[] = [
   ...ALLOWED_TOOL_NAMES,
   "mcp__*",
   "list_mcp_resources",
@@ -304,7 +304,7 @@ export const SDK_TOOLS: readonly string[] = [
   "read_mcp_resource",
 ];
 
-export interface RuntimeBuildOptions {
+interface RuntimeBuildOptions {
   settingsManager: SettingsManager;
   resourceLoaderOptions: {
     extensionFactories: InlineExtension[];
@@ -325,7 +325,7 @@ export interface RuntimeBuildOptions {
  */
 /** The display model name for the header — server catalog name, then
  * the active model id, then the built-in default. Exported as a test seam. */
-export function resolveModelName(opts: LaunchOptions): string {
+function resolveModelName(opts: LaunchOptions): string {
   return opts.models?.[0]?.name || opts.model || MODEL_ID;
 }
 
@@ -445,7 +445,7 @@ export function buildSettingsManager(
 }
 
 /** Lock the interactive TUI to the built-in dark theme (no preview, no switch, no terminal auto-sync). */
-export function forceDarkTheme(mode: object): void {
+function forceDarkTheme(mode: object): void {
   const m = mode as {
     themeController?: {
       activeThemeName?: string;
@@ -488,7 +488,7 @@ export function settingsForRuntime(
 }
 
 /** free-pi's own providers and the API base their requests must go to: the only requests that get the JWT. */
-export function freePiEndpoint(opts: Pick<LaunchOptions, "baseUrl">): { providers: string[]; baseUrl: string } {
+function freePiEndpoint(opts: Pick<LaunchOptions, "baseUrl">): { providers: string[]; baseUrl: string } {
   return { providers: [PROVIDER_NAME, DEFENSE_PROVIDER_NAME], baseUrl: completionsBaseUrl(opts.baseUrl) };
 }
 
@@ -827,7 +827,7 @@ export function getSessionDir(cwd: string, agentDir: string): string {
   return join(resolve(agentDir), "sessions", safePath);
 }
 
-export interface RecentSessionInfo {
+interface RecentSessionInfo {
   id: string;
   modified: Date;
   firstMessage: string;
@@ -988,7 +988,7 @@ export async function findLatestSession(
   return undefined;
 }
 
-export interface SessionManagerApi {
+interface SessionManagerApi {
   create: typeof SessionManager.create;
   open: typeof SessionManager.open;
   findById?: typeof SessionManager.findById;
@@ -1062,7 +1062,7 @@ patchResumeLine(process.stdout);
  * unscoped "all" list), so order here is the displayed order.
  */
 /** The catalog rows as the picker shows them, each with the provider name pi lists it under. */
-export function pickerRows(opts: LaunchOptions) {
+function pickerRows(opts: LaunchOptions) {
   const combined = [...(opts.models ?? [])];
 
   return combined.map((m) => ({
@@ -1119,7 +1119,7 @@ export function pickerScopeFor(modelRuntime: Parameters<typeof resolveFreePiScop
 }
 
 /** pi sends `initialMessage` as the first user prompt (a normal turn) once the TUI is up. */
-export function interactiveModeOptions(opts: LaunchOptions): {
+function interactiveModeOptions(opts: LaunchOptions): {
   initialImages: [];
   initialMessages: [];
   initialMessage?: string;
@@ -1131,7 +1131,7 @@ export function interactiveModeOptions(opts: LaunchOptions): {
   };
 }
 
-export interface InstallPiPatchesOptions {
+interface InstallPiPatchesOptions {
   opts: LaunchOptions;
   auth: SessionAuth;
   cwd: string;

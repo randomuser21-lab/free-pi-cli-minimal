@@ -117,7 +117,7 @@ function requestNeverProcessed(err: unknown): boolean {
 }
 
 /** Tells the server this CLI understands sign-in experiment arms. Older CLIs do not send it and are never enrolled. */
-export const SIGNIN_EXP_HEADER = "x-freepi-signin-exp";
+const SIGNIN_EXP_HEADER = "x-freepi-signin-exp";
 
 const REGION_UNAVAILABLE_LINE = "Freepi is not available in your region.";
 
@@ -244,7 +244,7 @@ export async function submitConsent(
  * Timezone and locale for the account, sent at guest start and with every token poll. Omits a
  * field when Intl cannot answer; never throws, so sign-in cannot fail because of it.
  */
-export function deviceReport(): { timezone?: string; locale?: string } {
+function deviceReport(): { timezone?: string; locale?: string } {
   try {
     const { timeZone, locale } = Intl.DateTimeFormat().resolvedOptions();
     return { ...(timeZone ? { timezone: timeZone } : {}), ...(locale ? { locale } : {}) };
@@ -261,7 +261,7 @@ export class GuestUnavailableError extends Error {
   }
 }
 
-export interface GuestSession {
+interface GuestSession {
   token: string;
   allowance_usd: string;
   remaining_usd: string;

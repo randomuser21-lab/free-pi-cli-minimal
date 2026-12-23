@@ -1,10 +1,10 @@
-export function userArgv(argv: readonly string[]): readonly string[] {
+function userArgv(argv: readonly string[]): readonly string[] {
   // process.argv[0] is the runtime binary: node/bun (optionally with an extension).
   if (/(^|\/)(node|bun)(?:\.[A-Za-z0-9]+)?$/i.test(argv[0] ?? "")) return argv.slice(2);
   return argv;
 }
 
-export interface ResumeFlags {
+interface ResumeFlags {
   session?: string;
   sessionError?: string;
   continueLast: boolean;

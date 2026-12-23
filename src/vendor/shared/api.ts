@@ -16,19 +16,19 @@ export const GithubDeviceResponseSchema = z.object({
 });
 export type GithubDeviceResponse = z.infer<typeof GithubDeviceResponseSchema>;
 
-export const AuthTokenPendingSchema = z.object({
+const AuthTokenPendingSchema = z.object({
   status: z.literal("pending"),
   /** Seconds to wait before the next poll. Present only when GitHub said slow_down. */
   retry_after: z.number().optional(),
   /** Web connect only, and only while sign-in experiments are on: the /connect page has loaded in a browser. */
   opened: z.boolean().optional(),
 });
-export const AuthTokenIssuedSchema = z.object({
+const AuthTokenIssuedSchema = z.object({
   token: z.string(),
   /** Present only when this sign-in paid the one-time guest GitHub bonus. */
   guest_bonus_credits_granted: z.number().int().optional(),
 });
-export const AuthTokenConsentRequiredSchema = z.object({
+const AuthTokenConsentRequiredSchema = z.object({
   code: z.literal("consent_required"),
   message: z.string(),
 });
@@ -43,7 +43,7 @@ export type AuthTokenResponse = z.infer<typeof AuthTokenResponseSchema>;
 // ---- POST /auth/connect/start (web "Connect this terminal" sign-in) ----
 
 /** Sign-in experiment arms. Absent (old server, experiments off) means control for the CLI. */
-export const SigninExperimentsSchema = z.object({
+const SigninExperimentsSchema = z.object({
   signin_copy: z.enum(["control", "steps"]).optional(),
   signin_nudge: z.enum(["control", "help"]).optional(),
 });
@@ -66,10 +66,10 @@ export type ConnectStartResponse = z.infer<typeof ConnectStartResponseSchema>;
 
 // ---- POST /auth/guest ----
 
-export const ExperimentVariantSchema = z.enum(["control", "treatment"]);
+const ExperimentVariantSchema = z.enum(["control", "treatment"]);
 export type ExperimentVariant = z.infer<typeof ExperimentVariantSchema>;
 
-export const ExperimentAssignmentSchema = z.object({
+const ExperimentAssignmentSchema = z.object({
   guest_handoff: ExperimentVariantSchema.optional(),
   // retain.first_task: only present when the owner has switched the experiment on.
   first_task: ExperimentVariantSchema.optional(),
@@ -86,7 +86,7 @@ export const GuestStartResponseSchema = z.object({
   github_bonus_credits: z.number().int().optional(),
 });
 
-export const FunnelEventNameSchema = z.enum([
+const FunnelEventNameSchema = z.enum([
   "device_code_shown",
   "browser_opened",
   "device_code_reminted",
@@ -102,13 +102,13 @@ export type FunnelEventName = z.infer<typeof FunnelEventNameSchema>;
 
 // ---- GET /me, GET /me/stats ----
 
-export const AccountTierSchema = z.enum(["new", "young", "established"]);
+const AccountTierSchema = z.enum(["new", "young", "established"]);
 
-export const UsageLaneSchema = z.enum(["standard", "fallback", "wait"]);
+const UsageLaneSchema = z.enum(["standard", "fallback", "wait"]);
 export type UsageLane = z.infer<typeof UsageLaneSchema>;
 
 /** An active earn reward (see the Earn reward docs). remaining_micros is an integer string; tokens_about is display-only. */
-export const EarnRewardSurfaceSchema = z.object({
+const EarnRewardSurfaceSchema = z.object({
   label: z.string(),
   model_id: z.string(),
   model_name: z.string(),
@@ -173,10 +173,10 @@ export type MeResponse = z.infer<typeof MeResponseSchema>;
 
 // ---- Ads ----
 
-export const AdSlotSchema = z.enum(["banner", "inline"]);
+const AdSlotSchema = z.enum(["banner", "inline"]);
 export type AdSlot = z.infer<typeof AdSlotSchema>;
 
-export const AdCreativeSchema = z.object({
+const AdCreativeSchema = z.object({
   headline: z.string(),
   body: z.string(),
   cta: z.string(),
@@ -186,7 +186,7 @@ export type AdCreative = z.infer<typeof AdCreativeSchema>;
 
 // /ads/next response creative only. Stored (own/admin) creatives stay text-only; the image
 // urls are Gravity's and are sent to desktop/web clients only.
-export const AdNextCreativeSchema = AdCreativeSchema.extend({
+const AdNextCreativeSchema = AdCreativeSchema.extend({
   icon_url: z.string().optional(),
   image_url: z.string().optional(),
   brand_name: z.string().optional(),

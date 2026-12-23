@@ -26,7 +26,7 @@ const NAME_COLUMN = 22; // longest name (20) + 2 spaces gap
 /** The server puts this label on the free models' picker names (only while it serves them); the active model's label decides the header line. */
 export const FREE_LABEL = "Free Unlimited: limited time";
 
-export const STARTUP_NOTES_WIDGET = "freepi-startup-notes";
+const STARTUP_NOTES_WIDGET = "freepi-startup-notes";
 
 export const COMPACTION_NOTE =
   "◇ Long conversation: earlier steps were summarized to keep replies fast. Some models summarize sooner than others.";
@@ -196,7 +196,7 @@ export function placeLine(cwd: string, branch: string | undefined, home: string 
   return branch ? `${folder} (${branch})` : folder;
 }
 
-export interface CreateHeaderExtensionOptions {
+interface CreateHeaderExtensionOptions {
   modelName: string;
   /** Where /tools remembers its choice. Absent: tool rendering is left to pi. */
   toolModePath?: string;

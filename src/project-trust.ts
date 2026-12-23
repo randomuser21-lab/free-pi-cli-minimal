@@ -24,7 +24,7 @@ import { styleYesNo } from "./prelaunch-style";
 export const PROJECT_TRUST_PROMPT =
   "This folder has project settings for Freepi (.pi/ or .agents/skills), which can run code such as MCP servers and extensions. Trust this folder? [y/N] ";
 
-export interface ProjectTrustDeps {
+interface ProjectTrustDeps {
   hasTrustRequiringResources?: (cwd: string) => boolean;
   stdinIsTTY: boolean;
   log: (message: string) => void;

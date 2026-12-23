@@ -15,9 +15,9 @@ import { Box, type Component, Text, truncateToWidth, visibleWidth } from "@earen
 import { installThinkingFold } from "./thinking-fold";
 import { toolCostLine } from "./web-tools";
 
-export type ToolMode = "compact" | "full" | "hidden";
-export const TOOL_MODES: readonly ToolMode[] = ["compact", "full", "hidden"];
-export const TOOLS_USAGE =
+type ToolMode = "compact" | "full" | "hidden";
+const TOOL_MODES: readonly ToolMode[] = ["compact", "full", "hidden"];
+const TOOLS_USAGE =
   "Usage: /tools compact|full|hidden  (compact: one line per tool call; full: every call in full; hidden: just a count)";
 
 export function readToolMode(path: string): ToolMode {
@@ -29,7 +29,7 @@ export function readToolMode(path: string): ToolMode {
   }
 }
 
-export function writeToolMode(path: string, mode: ToolMode): void {
+function writeToolMode(path: string, mode: ToolMode): void {
   try {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, mode);
@@ -167,7 +167,7 @@ function doneNote(
 }
 
 /** The past-tense verb a finished row starts with ("Ran", "Read", "Listed"); other tools keep their name. */
-export function toolVerb(name: string): string {
+function toolVerb(name: string): string {
   const verbs: Record<string, string> = {
     bash: "Ran",
     read: "Read",
@@ -184,7 +184,7 @@ export function toolVerb(name: string): string {
   return verbs[name] ?? name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-export interface ToolLineInput {
+interface ToolLineInput {
   name: string;
   args: Record<string, unknown> | undefined;
   /** Undefined while the call is still running. */
@@ -339,7 +339,7 @@ export function component(rows: ToolRow[], theme: ThemeLike, pad: number): Line 
 }
 const empty: Line = new ToolRows([], { fg: (_c: string, t: string) => t } as ThemeLike, 0);
 
-export type TurnPhase =
+type TurnPhase =
   | { kind: "working"; startedAt: number }
   | { kind: "waiting_model"; startedAt: number }
   | { kind: "streaming"; startedAt: number }

@@ -2,7 +2,7 @@
 import { renameSync } from "node:fs";
 import { rename } from "node:fs/promises";
 
-export interface AtomicRenameOptions {
+interface AtomicRenameOptions {
   /** Override async rename implementation for testing. */
   renameImpl?: (from: string, to: string) => Promise<void>;
   /** Override sync rename implementation for testing. */

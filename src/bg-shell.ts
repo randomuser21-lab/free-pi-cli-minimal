@@ -17,18 +17,18 @@ export const BG_STOP_TOOL_NAME = "bg_stop";
 export const BG_LIST_TOOL_NAME = "bg_list";
 export const BG_TOOL_NAMES = [BG_OUTPUT_TOOL_NAME, BG_STOP_TOOL_NAME, BG_LIST_TOOL_NAME] as const;
 
-export const DEFAULT_BG_MAX_BUFFER_BYTES = 512 * 1024;
-export const DEFAULT_BG_MAX_OUTPUT_RETURN_BYTES = 32 * 1024;
-export const DEFAULT_BG_MAX_CONCURRENT_JOBS = 16;
-export const DEFAULT_BG_MAX_TOTAL_JOBS = 32;
-export const DEFAULT_BG_STOP_GRACE_MS = 500;
+const DEFAULT_BG_MAX_BUFFER_BYTES = 512 * 1024;
+const DEFAULT_BG_MAX_OUTPUT_RETURN_BYTES = 32 * 1024;
+const DEFAULT_BG_MAX_CONCURRENT_JOBS = 16;
+const DEFAULT_BG_MAX_TOTAL_JOBS = 32;
+const DEFAULT_BG_STOP_GRACE_MS = 500;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const MAX_TIMEOUT_SECONDS = MAX_TIMEOUT_MS / 1000;
 const BG_STATUS_KEY = "bg-jobs";
 
-export type BgJobStatus = "running" | "exited" | "stopped";
+type BgJobStatus = "running" | "exited" | "stopped";
 
-export interface RingReadResult {
+interface RingReadResult {
   text: string;
   startOffset: number;
   nextOffset: number;
@@ -39,7 +39,7 @@ export interface RingReadResult {
   bufferedBytes: number;
 }
 
-export interface RingTailResult {
+interface RingTailResult {
   text: string;
   totalBytes: number;
   droppedBytes: number;
@@ -258,7 +258,7 @@ export class OutputRingBuffer {
   }
 }
 
-export function killProcessGroup(pid: number, signal: NodeJS.Signals = "SIGKILL"): void {
+function killProcessGroup(pid: number, signal: NodeJS.Signals = "SIGKILL"): void {
   if (!Number.isInteger(pid) || pid <= 0) return;
   try {
     process.kill(-pid, signal);
@@ -271,7 +271,7 @@ export function killProcessGroup(pid: number, signal: NodeJS.Signals = "SIGKILL"
   }
 }
 
-export type BgJobSnapshot = {
+type BgJobSnapshot = {
   id: string;
   command: string;
   cwd: string;
@@ -288,7 +288,7 @@ export type BgJobSnapshot = {
   error?: string;
 };
 
-export interface StartBgJobSpec {
+interface StartBgJobSpec {
   /** Human-readable command shown in listings and summaries. */
   displayCommand: string;
   /** Executable to spawn (shell binary). */
@@ -357,13 +357,13 @@ function toSnapshot(job: InternalJob): BgJobSnapshot {
   };
 }
 
-export function formatBytes(bytes: number): string {
+function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function formatDuration(ms: number): string {
+function formatDuration(ms: number): string {
   const secs = Math.max(0, ms) / 1000;
   if (secs < 60) return `${secs < 10 ? secs.toFixed(1) : Math.floor(secs)}s`;
   const m = Math.floor(secs / 60);
@@ -371,7 +371,7 @@ export function formatDuration(ms: number): string {
   return `${m}m ${s}s`;
 }
 
-export function formatJobStatus(job: Pick<BgJobSnapshot, "status" | "exitCode" | "signal" | "shellExited">): string {
+function formatJobStatus(job: Pick<BgJobSnapshot, "status" | "exitCode" | "signal" | "shellExited">): string {
   if (job.status === "running") {
     if (job.shellExited) {
       const detail = job.exitCode !== null ? `code ${job.exitCode}` : job.signal ? String(job.signal) : "unknown";
@@ -385,7 +385,7 @@ export function formatJobStatus(job: Pick<BgJobSnapshot, "status" | "exitCode" |
   return "exited";
 }
 
-export function resolveTimeoutMs(timeoutSeconds: number | undefined): number | undefined {
+function resolveTimeoutMs(timeoutSeconds: number | undefined): number | undefined {
   if (timeoutSeconds === undefined) return undefined;
   if (!Number.isFinite(timeoutSeconds) || timeoutSeconds <= 0) {
     throw new Error("Invalid timeout: must be a finite number of seconds");
@@ -722,7 +722,7 @@ export class BgShellManager {
   }
 }
 
-export function formatJobsList(jobs: readonly BgJobSnapshot[], now = Date.now()): string {
+function formatJobsList(jobs: readonly BgJobSnapshot[], now = Date.now()): string {
   if (jobs.length === 0) return "No background jobs in this session.";
   return jobs
     .map((j) => {
@@ -758,7 +758,7 @@ const BG_STOP_PARAMS = Type.Object({
 
 const BG_LIST_PARAMS = Type.Object({});
 
-export function updateBgStatus(ctx: Pick<ExtensionContext, "ui"> | undefined, runningCount: number): void {
+function updateBgStatus(ctx: Pick<ExtensionContext, "ui"> | undefined, runningCount: number): void {
   try {
     ctx?.ui?.setStatus?.(BG_STATUS_KEY, runningCount > 0 ? `bg: ${runningCount} running (/jobs)` : undefined);
   } catch {

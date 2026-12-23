@@ -12,7 +12,7 @@ import { HELP_TEXT, versionLine } from "./cli-text";
 
 export { HELP_TEXT, versionLine };
 
-export type CliCommand =
+type CliCommand =
   | { kind: "run" }
   | { kind: "help" }
   | { kind: "version" }

@@ -9,8 +9,8 @@ import { isFreePiRequest } from "@freepi/pi-ads";
 const MAX_IDS = 50;
 // Per-tool telemetry rides a second header, "v1:id~ms~exit~trunc,..." (exit "-" = not a shell tool or unknown).
 // It must stay far below the 16 KB total-header limit (Bun answers 431), so oldest entries are dropped past the budget.
-export const TOOL_META_HEADER = "x-freepi-tool-meta";
-export const COMPACTED_HEADER = "x-freepi-compacted";
+const TOOL_META_HEADER = "x-freepi-tool-meta";
+const COMPACTED_HEADER = "x-freepi-compacted";
 const META_BUDGET = 1500;
 
 export function createToolOutcomesExtension(): InlineExtension {

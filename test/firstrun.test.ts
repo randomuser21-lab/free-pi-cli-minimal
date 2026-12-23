@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pollForToken, startDeviceFlow } from "../src/auth-flow";
@@ -145,27 +145,6 @@ function baseDeps(overrides: Partial<RunDeps> & Pick<RunDeps, "baseUrl" | "agent
     checkClientVersion: async () => ({ action: "ok" }),
     ...overrides,
   });
-}
-
-async function _runWithStub(overrides: Partial<RunDeps> = {}): Promise<number> {
-  const stub = startStub();
-  const dir = tempDir();
-  try {
-    return await run(
-      baseDeps({
-        baseUrl: stub.url,
-        agentDir: dir,
-        credentialsPath: join(dir, "credentials.json"),
-        stdinIsTTY: overrides.stdinIsTTY ?? true,
-        launchPi: async () => {},
-        ...overrides,
-      }),
-      ["node", "free-pi-cli"],
-    );
-  } finally {
-    stub.stop();
-    rmSync(dir, { recursive: true, force: true });
-  }
 }
 
 describe("first-run consent", () => {

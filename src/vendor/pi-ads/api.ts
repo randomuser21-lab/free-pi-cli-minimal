@@ -150,7 +150,7 @@ export const BYO_INPUT_ENTRY = "free-pi-byo-input";
  * message is delivered expanded by pi (agent-session.js _expandSkillCommand: `<skill name="NAME" ...>...</skill>` then the args), so
  * it is also bound by the skill name and the hash of its args.
  */
-export type ByoInputData = { hash?: string; skill?: string; args?: string; template?: boolean };
+type ByoInputData = { hash?: string; skill?: string; args?: string; template?: boolean };
 export function byoInputData(text: string): ByoInputData {
   const t = text.trim();
   const m = t.match(/^\/skill:(\S+)(?:\s+([\s\S]*))?$/);

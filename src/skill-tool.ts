@@ -22,7 +22,7 @@ const RELEASE = /^[a-f0-9]{64}$/;
 const SLUG = /^(?=.{1,64}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const PROFILE = /^[a-f0-9]{24}$/;
 
-export interface CreateSkillToolOptions {
+interface CreateSkillToolOptions {
   baseUrl: string;
   getToken: () => string | Promise<string>;
   fetchImpl?: typeof fetch;

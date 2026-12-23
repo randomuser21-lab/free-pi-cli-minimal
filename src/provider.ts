@@ -70,7 +70,7 @@ export const MODEL_ID = "deepseek/deepseek-v4-flash";
  * 250k tokens for large-context models, and at most half of smaller contexts. This
  * trims request size/cost while leaving enough room to preserve recent work.
  */
-export const COMPACTION_TARGET_TOKENS = 250_000;
+const COMPACTION_TARGET_TOKENS = 250_000;
 export function compactionTargetTokens(contextWindow: number): number {
   return Math.max(32_768, Math.min(COMPACTION_TARGET_TOKENS, Math.floor(contextWindow * 0.5)));
 }

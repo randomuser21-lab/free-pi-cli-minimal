@@ -14,7 +14,7 @@ import { noteRenderedAd } from "./turn";
 
 export const INLINE_WIDGET_ID = "freepi-ad-inline";
 
-export interface InlineRenderer {
+interface InlineRenderer {
   onTurnEnd(deps: AdsDeps, ctx: ExtensionContext, config: Config): Promise<void>;
   /** Reset turn count / visibility — called on session_start so a /new or /resume starts cadence fresh. */
   reset(ctx: ExtensionContext): void;

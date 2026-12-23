@@ -18,9 +18,9 @@ import { friendlyError } from "./error-notice";
 import { friendlyThrown } from "./friendly-error";
 
 export const BTW_DESCRIPTION = "Ask a quick side question about this conversation (not added to history).";
-export const BTW_USAGE = "Usage: /btw <question>";
+const BTW_USAGE = "Usage: /btw <question>";
 export const BTW_USAGE_HINT = `${BTW_USAGE} — ask a quick side question about this conversation without adding it to history.`;
-export const BTW_NO_MODEL = "No model selected. Pick one with /model.";
+const BTW_NO_MODEL = "No model selected. Pick one with /model.";
 export const BTW_HISTORY_LIMIT = 20;
 export const BTW_ANSWER_CHAR_LIMIT = 32_000;
 export const BTW_HISTORY_CHAR_LIMIT = 256_000;
@@ -34,10 +34,11 @@ export const BTW_INSTRUCTIONS = [
   "If the conversation does not already contain the answer, say so in one sentence.",
 ].join(" ");
 
-export type BtwHistoryEntry = BtwExchange;
+type BtwHistoryEntry = BtwExchange;
+
 export type { BtwViewEntry };
 
-export interface BtwState {
+interface BtwState {
   history: BtwHistoryEntry[];
   /** Identities currently deduplicated in history (source entries and their capped copies). */
   seen?: WeakSet<BtwHistoryEntry>;
@@ -184,7 +185,7 @@ export function buildBtwContext(ctx: BtwContextSource, question: string, now = D
   return { systemPrompt, messages };
 }
 
-export interface BtwStreamOptions {
+interface BtwStreamOptions {
   ctx: Pick<ExtensionContext, "model" | "modelRegistry" | "sessionManager" | "getSystemPrompt">;
   question: string;
   signal: AbortSignal;
@@ -195,7 +196,7 @@ export interface BtwStreamOptions {
   now?: () => number;
 }
 
-export interface BtwStreamResult {
+interface BtwStreamResult {
   text: string;
   error?: string;
   aborted?: boolean;
@@ -410,7 +411,7 @@ async function showBtwOverlay(
   );
 }
 
-export interface BtwCommandIo {
+interface BtwCommandIo {
   /** Injected in tests; defaults to streamBtwAnswer. */
   streamAnswer?: typeof streamBtwAnswer;
   /** Returns a fresh JWT for free-pi providers. */

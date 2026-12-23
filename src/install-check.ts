@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brokenInstallMessage } from "./update-message";
 
-export interface InstallCheckDeps {
+interface InstallCheckDeps {
   entryDir?: string;
   exists?: (path: string) => boolean;
   readFile?: (path: string) => string;

@@ -10,7 +10,7 @@ import { stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil
 /** pi prints this label for each hidden thinking run; the wrapper finds it by text and swaps it. */
 export const THINKING_LABEL = "Thinking…";
 
-export interface Turn {
+interface Turn {
   start: number;
   end?: number;
   thinking: object[];
@@ -50,7 +50,7 @@ export function recordTurnTool(t: Turn, toolName: string): void {
   }
 }
 
-export function elapsed(ms: number): string {
+function elapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
@@ -123,7 +123,7 @@ export function toolRowVisible(t: Turn, self: object, pinned: boolean): boolean 
   return pinned || t.tools[t.tools.length - 1] === self || t.thinking.length === 0;
 }
 
-export interface FoldHost {
+interface FoldHost {
   mode(): string;
   /** True when this tool row must never be folded away (failed, or carries a link). */
   pinned(toolCallId: string): boolean;
@@ -167,7 +167,7 @@ export function foldKey(c: object, kind: "assistant" | "tool"): string | undefin
 }
 
 /** Fits the summary to the pane; a narrow pane drops the key hint, then truncates. */
-export function fitSummary(t: Turn, width: number, now = Date.now()): string {
+function fitSummary(t: Turn, width: number, now = Date.now()): string {
   const full = summaryText(t, now, { colorFailures: true });
   const room = Math.max(1, width - 2);
   const short = full.replace(" · ctrl+t to expand", "");

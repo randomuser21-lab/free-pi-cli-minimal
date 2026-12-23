@@ -18,7 +18,7 @@ import { stripDetailsTruncationContent } from "./truncation-details";
 
 export { type DestructiveOsCommandMatch, destructiveOsCommandReason };
 
-export interface CreateToolGuardOptions {
+interface CreateToolGuardOptions {
   baseUrl: string;
   /** Reads the current JWT from the cli's credential store. May be async. */
   getToken: () => string | Promise<string>;
@@ -30,7 +30,7 @@ export interface CreateToolGuardOptions {
 }
 
 /** Where and how a tool call's paths are resolved. */
-export interface GuardPlace {
+interface GuardPlace {
   cwd: string;
   home: string;
   platform?: NodeJS.Platform;
@@ -38,7 +38,7 @@ export interface GuardPlace {
 const hereNow = (cwd: string = process.cwd()): GuardPlace => ({ cwd, home: homedir(), platform: process.platform });
 
 /** The files that hold free-pi credentials, including legacy files left behind by older versions. */
-export function credentialFiles(agentDir: string): string[] {
+function credentialFiles(agentDir: string): string[] {
   const dir = posix.resolve(agentDir);
   const files = [
     posix.join(dir, "credentials.json"),
@@ -72,7 +72,7 @@ export function resolveLikePi(input: string, cwd: string, home: string = homedir
 }
 
 /** A network path (//host/share). Credential files are always local, so the guard never touches one. */
-export function isNetworkPath(p: string): boolean {
+function isNetworkPath(p: string): boolean {
   return p.startsWith("//");
 }
 
@@ -411,7 +411,7 @@ function secretValues(agentDir: string): string[] {
  * "agent/credentials.json", in any absolute or relative form) and replace any secret value from
  * those files with "[redacted]". This is what keeps a search of $HOME, / or ~/.free-pi from showing credentials.
  */
-export function credentialOutputFilter(agentDir: string): (text: string, values?: readonly string[]) => string {
+function credentialOutputFilter(agentDir: string): (text: string, values?: readonly string[]) => string {
   const tails = credentialFiles(agentDir).map((f) => {
     const parts = f.split("/").filter(Boolean);
     return parts.slice(-2).join("/");

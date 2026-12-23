@@ -6,7 +6,7 @@ import type { UsageLane } from "@freepi/shared/api";
 import { formatTieredModelStatus } from "@freepi/shared/credit-tiers";
 import { formatRefillLocal, formatVisibleAllowanceLine, SLOW_LANE_METER_LINE } from "@freepi/shared/credits";
 
-export interface AllowanceSnapshot {
+interface AllowanceSnapshot {
   remaining: number;
   allowance: number;
   refillAt?: Date;

@@ -18,7 +18,7 @@ export function gravityPixelDisabled(env: Readonly<Record<string, string | undef
 type GravitySdk = typeof import("@gravity-ai/api");
 
 /** `sub` of the session JWT = our user id. Unverified decode; used only to derive the same sha256 id the server sends Gravity. */
-export function userIdFromJwt(jwt: string): string | undefined {
+function userIdFromJwt(jwt: string): string | undefined {
   try {
     const payload = JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString("utf8")) as { sub?: unknown };
     return typeof payload.sub === "string" ? payload.sub : undefined;
@@ -55,7 +55,7 @@ export interface GravityContextGetter {
   whenReady?: () => Promise<void>;
 }
 
-export interface StartGravityPixelOptions {
+interface StartGravityPixelOptions {
   /** Wait for the first context request (ads /ads/next) instead of loading at CLI startup. */
   defer?: boolean;
 }

@@ -3,7 +3,7 @@
 // the same values the list picker returns, so the tool's outcome mapping is shared.
 import { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
-export interface ColumnSide {
+interface ColumnSide {
   label: string;
   pros?: string[];
   cons?: string[];
@@ -16,7 +16,7 @@ export interface ColumnStyle {
   dim(s: string): string;
   bold(s: string): string;
 }
-export const STACK_BELOW = 72;
+const STACK_BELOW = 72;
 export const COLUMN_FOOTER = "left/right compare  enter select  o something else  d let the agent decide  esc cancel";
 
 const pad = (s: string, w: number) => s + " ".repeat(Math.max(0, w - visibleWidth(s)));

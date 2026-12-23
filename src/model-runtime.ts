@@ -51,7 +51,7 @@ export function isSummaryRequest(
   return false;
 }
 
-export interface GuardableRuntime {
+interface GuardableRuntime {
   prepareRequest(
     model: never,
     options?: { transformHeaders?: (h: Record<string, string>) => unknown },

@@ -22,7 +22,7 @@ export interface BtwViewEntry {
 
 export type BtwExchange = BtwViewEntry;
 
-export interface BtwOverlayView {
+interface BtwOverlayView {
   entries: readonly BtwViewEntry[];
   index: number;
   scroll: number;
@@ -39,16 +39,16 @@ export interface BtwOverlayStyle {
   bold(s: string): string;
 }
 
-export interface BtwOverlayRenderResult {
+interface BtwOverlayRenderResult {
   lines: string[];
   maxScroll: number;
   viewport: number;
   scroll: number;
 }
 
-export const BTW_FOOTER_PARTS = ["Space/Enter/Esc close", "↑↓/j/k scroll", "PgUp/PgDn page", "Home/End"];
+const BTW_FOOTER_PARTS = ["Space/Enter/Esc close", "↑↓/j/k scroll", "PgUp/PgDn page", "Home/End"];
 
-export type BtwAnswerRenderer = (answer: string, width: number, key?: object) => string[];
+type BtwAnswerRenderer = (answer: string, width: number, key?: object) => string[];
 
 export function renderBtwOverlay(
   view: BtwOverlayView,
@@ -155,7 +155,7 @@ function createMarkdownAnswerRenderer(): BtwAnswerRenderer {
   };
 }
 
-export interface BtwOverlayComponent {
+interface BtwOverlayComponent {
   render(width: number): string[];
   invalidate(): void;
   dispose(): void;
@@ -166,7 +166,7 @@ export interface BtwOverlayComponent {
   currentIndex(): number;
 }
 
-export interface BtwOverlayComponentOptions {
+interface BtwOverlayComponentOptions {
   entries: readonly BtwViewEntry[];
   index: number;
   theme: Theme;

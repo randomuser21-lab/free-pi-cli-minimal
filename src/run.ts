@@ -201,7 +201,7 @@ function loginEndLine(err: unknown): string {
   return err instanceof LoginDeniedError ? LOGIN_DENIED_LINE : LOGIN_TIMEOUT_LINE;
 }
 export const SIGNIN_EXPIRED_LINE = `Your Freepi sign-in has expired. ${LOGIN_REWARD_LINE}`;
-export const DECLINED_CALM_LINE = "OK, Freepi won't start. Run it again if you change your mind.";
+const DECLINED_CALM_LINE = "OK, Freepi won't start. Run it again if you change your mind.";
 
 async function validateSessionId(value: string): Promise<string | undefined> {
   try {

@@ -17,7 +17,7 @@ const CONTEXT_SHOWN_AT = 50; // percent; below this the context meter is noise
 const LEADING_SGR = /^(?:\x1b\[[0-9;]*m)+/;
 const dim = (s: string) => `\x1b[2m${s}\x1b[22m`;
 
-export interface FooterInfo {
+interface FooterInfo {
   /** The active model's short display name ("DeepSeek V4 Flash"). */
   model?: string;
   /** The active model is free: the name gets the fire and a "free" tag. */

@@ -3,14 +3,14 @@
 import { formatRefillEt, SLOW_LANE_NOTICE, usdToCredits } from "@freepi/shared/credits";
 import { friendlyStatus, friendlyThrown } from "./friendly-error";
 
-export interface UsageFetchOptions {
+interface UsageFetchOptions {
   baseUrl: string;
   /** Reads the current JWT from the CLI's credential store. May be async. */
   getToken: () => string | Promise<string>;
   fetchImpl?: typeof fetch;
 }
 
-export interface UsageContext {
+interface UsageContext {
   ui: { notify(message: string, type?: "info" | "warning" | "error"): void };
 }
 

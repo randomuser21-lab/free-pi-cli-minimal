@@ -42,14 +42,14 @@ export interface LogoutDeps {
  * never sent because the issuer could not be established, "skipped" = never
  * attempted (no token, a guest token, or no baseUrl).
  */
-export type LogoutRemote = "revoked" | "failed" | "issuer-mismatch" | "issuer-unknown" | "skipped";
+type LogoutRemote = "revoked" | "failed" | "issuer-mismatch" | "issuer-unknown" | "skipped";
 
 /**
  * What happened to credentials.json: "cleared" = removed or already gone,
  * "replaced" = left in place because it now holds a different sign-in,
  * "failed" = could not be removed.
  */
-export type LogoutLocal = "cleared" | "replaced" | "failed";
+type LogoutLocal = "cleared" | "replaced" | "failed";
 
 export interface LogoutResult {
   code: number;

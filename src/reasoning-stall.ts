@@ -18,7 +18,7 @@ export const REASONING_STALL_NOTICE =
 export const EMPTY_REPLY_NOTICE =
   "The model returned an empty reply. Send a message to continue, or switch models with /model.";
 
-export type SilentTurnKind = "reasoning_only" | "empty_reply";
+type SilentTurnKind = "reasoning_only" | "empty_reply";
 
 interface AssistantLike {
   role?: string;
@@ -118,7 +118,7 @@ export function hasRetriedStallInTurn(branch: readonly BranchEntryLike[]): boole
   return false;
 }
 
-export interface ReasoningStallOptions {
+interface ReasoningStallOptions {
   /** Whether to emit a UI warning notice when the bounded retry also stalls. */
   notify?: boolean;
 }

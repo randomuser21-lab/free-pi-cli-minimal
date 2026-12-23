@@ -22,7 +22,7 @@ import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
 import { INSTALL_COMMAND } from "./update-message";
 import { sanitizeText } from "./vendor/pi-ads/style";
 
-export interface FreeModelCandidate {
+interface FreeModelCandidate {
   provider: string;
   id: string;
   name?: string;
@@ -30,7 +30,7 @@ export interface FreeModelCandidate {
   healthy?: boolean;
 }
 
-export interface CreateErrorNoticeOptions {
+interface CreateErrorNoticeOptions {
   /** Injected clock for the dedupe window; defaults to Date.now. */
   now?: () => number;
   /** Timezone for long-wait "back at" clocks. Unset = the process local zone. */
@@ -122,7 +122,7 @@ export const SIGNIN_EXPIRED_NOTICE = "Your Freepi sign-in has expired. Run /logi
 export const CONNECTION_NOTICE = "Can't reach Freepi right now (connection error). Check your internet connection.";
 /** Shown for an empty-body 499 (the openai SDK text "499 status code (no body)"). No automatic resend: the server may already have reached the model, and output or tool calls may have happened. */
 export const INTERRUPTED_NOTICE = "The request was interrupted before it finished. You can send your message again.";
-export const CONTENT_FILTER_NOTICE = "The model's reply was blocked by a content filter. Try rephrasing your request.";
+const CONTENT_FILTER_NOTICE = "The model's reply was blocked by a content filter. Try rephrasing your request.";
 
 /** Copy for the one-time offer after a limit refusal. */
 export const FREE_OFFER_TITLE = "Switch to the free model and resend this prompt?";
@@ -145,7 +145,7 @@ export function nonInteractiveFreeHint(modelId: string, modelName?: string): str
 /** pi retries a 429 up to 3 times within seconds; one notice per code per window is enough. */
 export const NOTICE_DEDUPE_MS = 15_000;
 
-export interface ParsedEnvelope {
+interface ParsedEnvelope {
   status: number;
   code: string;
   message: string;
@@ -165,7 +165,7 @@ export interface ParsedEnvelope {
 }
 
 export const NO_SERVING_RECOVERY = "no_serving_recovery";
-export type NoServingReason = "route_unavailable" | "credits_required";
+type NoServingReason = "route_unavailable" | "credits_required";
 
 function asNoServingReason(value: unknown): NoServingReason | undefined {
   return value === "route_unavailable" || value === "credits_required" ? value : undefined;
@@ -354,7 +354,7 @@ export const NON_RETRYABLE_LIMIT_CODES = new Set([
   "cap_hit",
   "concurrent_session",
 ]);
-export const NON_RETRYABLE_UNAVAILABLE_CODES = new Set(["image_screen_unavailable", "attribution_unavailable"]);
+const NON_RETRYABLE_UNAVAILABLE_CODES = new Set(["image_screen_unavailable", "attribution_unavailable"]);
 
 /** Fixed non-retryable line for a NON_RETRYABLE_LIMIT_CODES wall whose server wording itself ever looks transient to pi's matcher. */
 export const HOURLY_LIMIT_FALLBACK = "This account hit its hourly limit; try again after it resets.";
@@ -392,7 +392,7 @@ export const FREE_OFFER_CODES = new Set([
 ]);
 
 /** Codes that refuse a paid-model / credit-only turn when a free model can take over. */
-export const PAID_MODEL_REFUSAL_CODES = new Set([
+const PAID_MODEL_REFUSAL_CODES = new Set([
   "model_requires_credits",
   "premium_allowance",
   "insufficient_credits",
@@ -457,7 +457,7 @@ export function isDailyExhaustionRefusal(env: ParsedEnvelope): boolean {
   );
 }
 
-export interface SelectedFreeFallback {
+interface SelectedFreeFallback {
   target: FreeModelCandidate;
   isUnlimited: boolean;
 }
@@ -520,7 +520,7 @@ function lastUserEntryId(ctx: ExtensionContext): string {
 }
 
 /** Field on a rewritten error message holding the original `"<status>: {json}"` text. pi copies the final message_end replacement onto its own message object (and persists it), so an enumerable field survives where object identity does not. pi-ai's provider serializers build requests from role/content only, so it is never sent to the API. */
-export const RAW_ERROR_FIELD = "freePiRawError";
+const RAW_ERROR_FIELD = "freePiRawError";
 
 /** The error text as pi recorded it, before the inline rewrite. Readers that parse the envelope use this. */
 export function rawErrorMessage(msg: object | undefined): string | undefined {
@@ -549,7 +549,7 @@ const friendlyText = (env: ParsedEnvelope, timeZone?: string): string => {
 };
 
 /** True for the providers that talk to the free-pi server; another provider's errors (FREEPI_KEEP_ENV_PROVIDERS) stay raw. */
-export const isFreePiProvider = (provider: unknown): boolean =>
+const isFreePiProvider = (provider: unknown): boolean =>
   provider === PROVIDER_NAME || provider === DEFENSE_PROVIDER_NAME;
 
 /** Friendly text for the known non-envelope shapes (openai SDK transport errors, bare or HTML 5xx, pi-ai finish reasons). Unknown text returns undefined. */
@@ -581,7 +581,7 @@ export function friendlyError(raw: string | undefined, timeZone?: string): strin
  * left as pi recorded it.
  * Context window 0 = the text check only.
  */
-export function nonRetryableErrorText(
+function nonRetryableErrorText(
   msg: { errorMessage?: unknown },
   friendly: string,
   code = "hourly_ceiling",
@@ -619,7 +619,7 @@ function terminalErrorText(
  * NON_RETRYABLE_UNAVAILABLE_CODES).
  * Returns the replacement message (carrying RAW_ERROR_FIELD) or undefined if untouched.
  */
-export function rewriteNonRetryableLimitMessage<
+function rewriteNonRetryableLimitMessage<
   T extends { role?: string; provider?: unknown; stopReason?: string; errorMessage?: unknown },
 >(msg: T, timeZone?: string): (T & { errorMessage: string; [RAW_ERROR_FIELD]: string }) | undefined {
   if (msg.role !== "assistant" || msg.stopReason !== "error" || typeof msg.errorMessage !== "string") return undefined;

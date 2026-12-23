@@ -34,11 +34,11 @@ export interface FastFindParams {
   limit?: number;
 }
 
-export interface FastFindContext {
+interface FastFindContext {
   cwd?: string;
 }
 
-export interface FastFindResult {
+interface FastFindResult {
   content: Array<{ type: "text"; text: string }>;
   details?: Record<string, unknown>;
 }
@@ -110,7 +110,7 @@ async function loadModule(): Promise<FffModule | null> {
 }
 
 /** Whether fff's file selection can be trusted for this search root. */
-export function fffRootSupported(basePath: string): boolean {
+function fffRootSupported(basePath: string): boolean {
   const root = resolve(basePath);
   if (!existsSync(join(root, ".git"))) return false;
   let dir = root;

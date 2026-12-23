@@ -12,12 +12,12 @@ import { getCapabilities, hyperlink, Text } from "@earendil-works/pi-tui";
 
 const COLLAPSED_LINES = 10;
 
-export interface WriteThemeLike {
+interface WriteThemeLike {
   fg(color: string, text: string): string;
   bold(text: string): string;
 }
 
-export interface WriteRenderContext {
+interface WriteRenderContext {
   lastComponent?: unknown;
   expanded?: boolean;
   isPartial?: boolean;

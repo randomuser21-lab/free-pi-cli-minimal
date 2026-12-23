@@ -65,7 +65,7 @@ const BASH_BG_PARAMS = Type.Object({
   ),
 });
 
-export interface ToolAliasesOptions {
+interface ToolAliasesOptions {
   /** Enable background shell support (bash `background: true`, bg_output/bg_stop/bg_list, /jobs). Default: true. */
   background?: boolean;
   /** Optional configuration/test overrides for BgShellManager. */

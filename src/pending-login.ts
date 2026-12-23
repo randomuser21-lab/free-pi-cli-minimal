@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 
 export const FINISH_SIGNIN_LINE = "one step to finish signing in";
 
-export interface PendingLogin {
+interface PendingLogin {
   session_id: string;
   user_code: string;
   verification_uri: string;

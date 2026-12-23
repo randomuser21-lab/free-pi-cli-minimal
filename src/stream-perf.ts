@@ -10,8 +10,8 @@ import { AssistantMessageComponent } from "@earendil-works/pi-coding-agent";
 import type { DefaultTextStyle, MarkdownOptions, MarkdownTheme } from "@earendil-works/pi-tui";
 import { Markdown, MouseRegion, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
-export const STREAM_RENDER_INTERVAL_MS = 80;
-export const FAST_TAIL_CHARS = 4000;
+const STREAM_RENDER_INTERVAL_MS = 80;
+const FAST_TAIL_CHARS = 4000;
 
 const STREAM_PATCH = Symbol.for("free-pi.stream-render-perf");
 const MERMAID_GUARD = Symbol.for("free-pi.mermaid-markdown-guard");
@@ -70,14 +70,14 @@ interface TimerHandle {
   unref?: () => void;
 }
 
-export interface StreamThrottleOptions {
+interface StreamThrottleOptions {
   intervalMs?: number;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => TimerHandle;
   clearTimer?: (timer: TimerHandle) => void;
 }
 
-export interface MarkdownLike {
+interface MarkdownLike {
   text: string;
   paddingX: number;
   paddingY: number;
@@ -88,7 +88,7 @@ export interface MarkdownLike {
   invalidate?(): void;
 }
 
-export interface BlockCache {
+interface BlockCache {
   lines: Map<string, string[]>;
   fenceLines: Map<string, string[]>;
   last?: { text: string; width: number; style: string; lines: string[] };

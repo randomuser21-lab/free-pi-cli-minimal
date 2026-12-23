@@ -6,8 +6,8 @@ import { ModelSelectorComponent } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { cachedModelHealth } from "./model-health-cache";
 
-export type Access = "free_unlimited" | "free" | "premium_only";
-export type PickerGroup = "free_unlimited" | "free" | "credit_only" | "other";
+type Access = "free_unlimited" | "free" | "premium_only";
+type PickerGroup = "free_unlimited" | "free" | "credit_only" | "other";
 export interface PickerEntry {
   /** Catalog id. */
   id: string;

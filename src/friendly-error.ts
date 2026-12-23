@@ -1,5 +1,5 @@
 /** Plain-sentence text for failed free-pi requests; never includes String(err) or response bodies. */
-export type Audience = "user" | "model";
+type Audience = "user" | "model";
 
 /** A thrown fetch error: timeout, or any network failure (fetch failed, ECONNREFUSED, ...). */
 export function friendlyThrown(e: unknown): string {

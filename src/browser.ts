@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 
-export interface OpenCommand {
+interface OpenCommand {
   command: string;
   args: string[];
 }

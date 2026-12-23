@@ -11,7 +11,7 @@ export const BIG_TURN_MIN_CREDITS = 2_500;
 /** Minimum context size before offering "Compact with free model first". */
 export const COMPACT_OFFER_MIN_TOKENS = 20_000;
 /** Below this context size a model switch is never mentioned — the resend is small. */
-export const SWITCH_MIN_TOKENS = 20_000;
+const SWITCH_MIN_TOKENS = 20_000;
 /** Prompt context thresholds where a once-per-threshold warning explains why long sessions use more credits per turn. */
 export const LONG_SESSION_THRESHOLDS = [150_000, 300_000, 500_000] as const;
 /** Output is small next to a long context; counted as this many tokens. */

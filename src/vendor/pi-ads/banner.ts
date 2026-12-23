@@ -12,7 +12,7 @@ import { noteRenderedAd } from "./turn";
 
 export const BANNER_WIDGET_ID = "freepi-ad";
 
-export interface BannerRendererOptions {
+interface BannerRendererOptions {
   /** Mirrors the currently-shown banner's click URL to the caller.
    * Called with the ad's click_url after a successful fetch, and with
    * `undefined` when no ad is shown (204 or fetch failure). */
@@ -23,7 +23,7 @@ export interface BannerRendererOptions {
   screen?: AdScreen;
 }
 
-export interface BannerRenderer {
+interface BannerRenderer {
   /** Fetch + show the banner slot. The widget lays itself out at the width pi renders it at. */
   render(
     deps: AdsDeps,

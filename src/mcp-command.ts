@@ -17,7 +17,7 @@ type RunMcpCommand = (
   options: { cwd: string; agentDir: string; log: (line: string) => void; error: (line: string) => void },
 ) => Promise<number>;
 
-export interface McpCommandDeps {
+interface McpCommandDeps {
   cwd: string;
   agentDir: string;
   log: (line: string) => void;

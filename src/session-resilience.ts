@@ -104,7 +104,7 @@ function offsetsMapFromFile(file: string, entries: unknown[]): Map<string, Entry
 
 type NoticeSink = (message: string) => void;
 
-export interface SessionResilienceState {
+interface SessionResilienceState {
   setNoticeSink(sink: NoticeSink | undefined): void;
   notifyOnce(key: string, message: string): void;
   reset(): void;
@@ -170,7 +170,7 @@ export function isCloneOrMemoryError(err: unknown): boolean {
   );
 }
 
-export interface SessionManagerLike {
+interface SessionManagerLike {
   persist?: boolean;
   sessionFile?: string;
   sessionId?: string;
@@ -781,7 +781,7 @@ export function patchSessionManagerPrototype(
   };
 }
 
-export interface ExtensionRunnerLike {
+interface ExtensionRunnerLike {
   hasHandlers?: (eventType: string) => boolean;
   emitContext(messages: unknown[]): Promise<unknown[]>;
 }
@@ -1195,7 +1195,7 @@ function releaseCompactedHistory(sm: {
   }
 }
 
-export function patchSessionManagerMemoryRelease(proto: object): void {
+function patchSessionManagerMemoryRelease(proto: object): void {
   const p = proto as Record<symbol, boolean> & {
     _loadEntries?: (...args: unknown[]) => unknown;
     appendCompaction?: (...args: unknown[]) => unknown;

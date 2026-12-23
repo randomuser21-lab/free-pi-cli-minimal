@@ -23,7 +23,7 @@ export const slowServerHint = (seconds: number): string =>
   `Still waiting for Freepi's first response (${seconds}s). Nothing has failed yet; your request is still running.`;
 export const SLOW_HEADERS_MS = 16000;
 /** pi retries a failed request up to 3 times; show each message at most once per window. */
-export const UPGRADE_NOTICE_DEDUPE_MS = 60_000;
+const UPGRADE_NOTICE_DEDUPE_MS = 60_000;
 
 /** The header is untrusted text: strip control characters, cap length, add the retry sentence if the server omitted it. */
 export function switchNoticeText(raw: string): string {

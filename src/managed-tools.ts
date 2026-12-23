@@ -19,14 +19,14 @@ import {
 import { delimiter, isAbsolute, join, resolve, sep } from "node:path";
 import { getFreePiAgentDir } from "./paths";
 
-export const MANAGED_TOOLS = [
+const MANAGED_TOOLS = [
   { name: "fd", candidates: ["fd", "fdfind"] },
   { name: "rg", candidates: ["rg"] },
   { name: "rtk", candidates: ["rtk"] },
 ] as const;
-export type ManagedToolName = (typeof MANAGED_TOOLS)[number]["name"];
+type ManagedToolName = (typeof MANAGED_TOOLS)[number]["name"];
 
-export interface ManagedToolsOptions {
+interface ManagedToolsOptions {
   envPath?: string;
 }
 

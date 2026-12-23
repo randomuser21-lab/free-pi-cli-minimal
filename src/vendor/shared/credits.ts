@@ -5,7 +5,7 @@
 // comparisons — the ledger (users.credit_usd) and every burn stay in USD.
 // Lives here in @freepi/shared so the server and clients share one definition.
 
-export const CREDITS_PER_USD = 10_000;
+const CREDITS_PER_USD = 10_000;
 /** Exact integer micros per 1 credit ($0.0001). Single source of truth for ledger math. */
 export const MICROS_PER_CREDIT = 100n;
 
@@ -111,7 +111,7 @@ export const SLOW_LANE_NOTICE =
 export const SLOW_LANE_METER_LINE = "running on spare capacity";
 
 /** User-facing labels for quota/rate limit codes. Plain wording only. */
-export const LIMIT_NOTICE_LABELS: Record<string, string> = {
+const LIMIT_NOTICE_LABELS: Record<string, string> = {
   hourly_ceiling: "hourly limit",
   daily_cap: "daily limit",
   rolling_cap: "rolling limit",
@@ -122,7 +122,7 @@ export const LIMIT_NOTICE_LABELS: Record<string, string> = {
   guest_allowance: "guest trial",
 };
 
-export interface LimitNoticeFields {
+interface LimitNoticeFields {
   limit: string;
   retry_after_seconds?: number;
   clears_at?: string;
@@ -135,7 +135,7 @@ export interface LimitNoticeFields {
 }
 
 /** Waits at or above this many seconds are shown as a clock time, not minutes. */
-export const LIMIT_NOTICE_LOCAL_TIME_AFTER_SECONDS = 90 * 60;
+const LIMIT_NOTICE_LOCAL_TIME_AFTER_SECONDS = 90 * 60;
 
 /** Limits that clear at a calendar refill (UTC midnight → "resets 8:00 PM ET"). */
 const REFILL_CLOCK_LIMITS = new Set(["daily_cap", "global_cap", "queue_wait"]);

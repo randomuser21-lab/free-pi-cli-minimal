@@ -13,7 +13,7 @@ interface Feed {
 
 const utc = (iso: string): string => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 
-export function formatStatus(feed: Feed): string {
+function formatStatus(feed: Feed): string {
   // Services this version does not know are left out: it has no name for them.
   const services = feed.services.filter((s) => NAMES[s.id]);
   const down = services.filter((s) => s.state === "down");

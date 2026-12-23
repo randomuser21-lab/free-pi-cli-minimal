@@ -7,9 +7,9 @@
 // 4. Lower multi-line paste collapse threshold (>=4 lines or >400 chars) using pi-tui's exact [paste #N ...]
 //    marker format.
 
-export const PASTE_WATCHDOG_MS = 1500;
-export const COLLAPSE_MIN_LINES = 4;
-export const COLLAPSE_MIN_CHARS = 400;
+const PASTE_WATCHDOG_MS = 1500;
+const COLLAPSE_MIN_LINES = 4;
+const COLLAPSE_MIN_CHARS = 400;
 
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
@@ -108,7 +108,7 @@ interface ModeLike {
   };
 }
 
-export interface PastePolishOptions {
+interface PastePolishOptions {
   watchdogMs?: number;
 }
 

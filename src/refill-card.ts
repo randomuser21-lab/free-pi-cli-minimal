@@ -7,10 +7,10 @@ import { formatRefillLocal, nextUtcMidnight } from "@freepi/shared/credits";
 export { formatRefillLocal };
 
 /** 20% remaining (integer): remaining * 5 <= allowance. */
-export const LOW_ALLOWANCE_NUMERATOR = 1;
-export const LOW_ALLOWANCE_DENOMINATOR = 5;
+const LOW_ALLOWANCE_NUMERATOR = 1;
+const LOW_ALLOWANCE_DENOMINATOR = 5;
 
-export interface RefillCardStats {
+interface RefillCardStats {
   remainingCreditsToday: number;
   allowanceCredits: number;
   refillAt?: string;
@@ -29,7 +29,7 @@ export function allowanceIsLow(remaining: number, allowance: number): boolean {
   return remaining * LOW_ALLOWANCE_DENOMINATOR <= allowance * LOW_ALLOWANCE_NUMERATOR;
 }
 
-export function refillAtFromIso(iso?: string, now: Date = new Date()): Date {
+function refillAtFromIso(iso?: string, now: Date = new Date()): Date {
   if (iso) {
     const parsed = new Date(iso);
     if (!Number.isNaN(parsed.getTime())) return parsed;

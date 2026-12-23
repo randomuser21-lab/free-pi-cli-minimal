@@ -11,7 +11,7 @@ import { getFreePiAgentDir } from "./paths";
 
 export const STARTER_EXPERIMENT = "first_session_starter";
 
-export interface StarterChoice {
+interface StarterChoice {
   label: string;
   prompt: string;
 }
@@ -63,9 +63,9 @@ export const STARTER_GENERAL: StarterChoice[] = [
   },
 ];
 
-export const STARTER_HEADER_PROJECT =
+const STARTER_HEADER_PROJECT =
   "Not sure where to start? Press 1, 2 or 3 to send one of these, or any other key to skip:";
-export const STARTER_HEADER_EMPTY =
+const STARTER_HEADER_EMPTY =
   "This folder is empty. Press 1, 2 or 3 to start with one of these, or any other key to skip:";
 export const STARTER_HEADER_GENERAL =
   "Not sure where to start? Press 1, 2 or 3 to start with one of these, or any other key to skip:";

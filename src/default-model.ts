@@ -10,12 +10,10 @@ import { atomicRenameSync } from "./atomic-rename";
 import { PROVIDER_NAME } from "./provider";
 import { ULTRAFAST_CATALOG_ID, ULTRAFAST_LEGACY_PICKER_ID, ULTRAFAST_PICKER_ID } from "./ultrafast";
 
-const GLM_RESET_MODEL = "glm-5.3-flash";
-
-export const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const isThinkingLevel = (v: unknown): v is string => typeof v === "string" && THINKING_LEVELS.has(v);
 
-export interface SavedDefaultModel {
+interface SavedDefaultModel {
   provider?: string;
   model?: string;
   thinkingLevel?: string;

@@ -171,7 +171,7 @@ export async function saveJwt(
 
 export type ClearJwtOutcome = "cleared" | "replaced";
 
-export interface ClearJwtOptions {
+interface ClearJwtOptions {
   /** Test seam for deterministic replacement races; production leaves it unset. */
   afterQuarantine?: (quarantinePath: string) => Promise<void>;
   /** Test seam for deterministic quarantine names. */

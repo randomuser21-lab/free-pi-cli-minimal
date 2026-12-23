@@ -27,8 +27,8 @@ export { LOGIN_VALUE_LINE };
 export const GUEST_REFUSAL_LINE = LOGIN_REWARD_LINE;
 export const LOGIN_WAITING_LINE = "Waiting for GitHub…";
 export const LOGIN_TIMEOUT_LINE = "Sign-in timed out. Run free-pi-cli to try again.";
-export const LINK_VALID_LINE = "This link works for 30 minutes.";
-export const HEADLESS_DEVICE_HINT = "Or run with --device-login (GitHub only).";
+const LINK_VALID_LINE = "This link works for 30 minutes.";
+const HEADLESS_DEVICE_HINT = "Or run with --device-login (GitHub only).";
 export function formatHeadlessPrompt(connect: { connect_url: string; confirm_code: string }): string {
   const url = safeUrl(connect.connect_url);
   const code = clean(connect.confirm_code);
@@ -46,11 +46,11 @@ export function signedInLine(handle?: string | null): string {
   const who = handle ? ` as @${clean(handle).replace(/^@/, "")}` : "";
   return `Signed in${who}. Type /usage to see your allowance and credits.`;
 }
-export const BROWSER_FAILED_LINE = "Couldn't open a browser here. Open the URL above yourself and enter the code.";
+const BROWSER_FAILED_LINE = "Couldn't open a browser here. Open the URL above yourself and enter the code.";
 export const LOGIN_CODE_EXPIRED_LINE = "That code expired. Enter this new one before it times out.";
-export const LOGIN_CODE_EXPIRY_HINT = "Enter the code on GitHub before it expires.";
+const LOGIN_CODE_EXPIRY_HINT = "Enter the code on GitHub before it expires.";
 /** Original code plus this many automatic remints (3 codes total). */
-export const MAX_DEVICE_CODE_REMINTS = 2;
+const MAX_DEVICE_CODE_REMINTS = 2;
 
 export function formatRemaining(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -246,10 +246,10 @@ async function runDeviceLoginOnce(
 
 // ---- "Connect this terminal" sign-in --------------------------------------
 
-export const CONNECT_BROWSER_FAILED_LINE = "Couldn't open a browser here, so using the GitHub device code instead.";
-export const CONNECT_FALLBACK_LINE = "Couldn't start the browser sign-in, so using the GitHub device code instead.";
+const CONNECT_BROWSER_FAILED_LINE = "Couldn't open a browser here, so using the GitHub device code instead.";
+const CONNECT_FALLBACK_LINE = "Couldn't start the browser sign-in, so using the GitHub device code instead.";
 export const LOGIN_DENIED_LINE = "Sign-in was cancelled in the browser. Run free-pi-cli to try again.";
-export const DEVICE_LOGIN_HINT = "Prefer a GitHub device code? Run: free-pi-cli --device-login";
+const DEVICE_LOGIN_HINT = "Prefer a GitHub device code? Run: free-pi-cli --device-login";
 
 /**
  * False in places where opening a browser cannot work: an SSH session, or
@@ -283,7 +283,7 @@ function clean(text: string): string {
 }
 
 /** The cleaned URL when it is an https URL, else undefined (never print or open it). */
-export function safeUrl(url: string): string | undefined {
+function safeUrl(url: string): string | undefined {
   const cleaned = clean(url);
   return /^https:\/\/\S+$/.test(cleaned) ? cleaned : undefined;
 }
@@ -342,10 +342,10 @@ function urlBelow(label: string, url: string | undefined, color: boolean): strin
   return url && prefix.length + url.length > MAX_BOX_ROW ? ["", `  ${link(url, color)}`] : [];
 }
 
-export const STEPS_1_LINE = "1. Your browser opens to freepi.ai";
-export const STEPS_2_LINE = "2. Sign in (GitHub recommended; Google or email work too)";
-export const STEPS_3_LINE = "3. Check that the page shows this code, then click Connect:";
-export const STEPS_LINK_LINE = "Browser didn't open? Copy this link:";
+const STEPS_1_LINE = "1. Your browser opens to freepi.ai";
+const STEPS_2_LINE = "2. Sign in (GitHub recommended; Google or email work too)";
+const STEPS_3_LINE = "3. Check that the page shows this code, then click Connect:";
+const STEPS_LINK_LINE = "Browser didn't open? Copy this link:";
 
 export function formatConnectPrompt(
   connect: { connect_url: string; confirm_code: string },
@@ -441,7 +441,7 @@ export function formatConnectPrompt(
 
 // ---- Sign-in experiments: nudge when the page does not open, device-code key, exit report ----
 
-export const NUDGE_NOT_OPENED_MS = 25_000;
+const NUDGE_NOT_OPENED_MS = 25_000;
 export const NUDGE_STUCK_MS = 90_000;
 export const NUDGE_LINK_LINE = "Still waiting. Copy this link into any browser:";
 export const NUDGE_DEVICE_KEY_LINE = "Or press D to use a GitHub device code instead.";
@@ -645,7 +645,7 @@ export async function runConnectLogin(
   }
 }
 
-export interface AutoLoginOptions {
+interface AutoLoginOptions {
   /** --device-login: skip the browser sign-in. */
   forceDevice?: boolean;
   env?: Record<string, string | undefined>;

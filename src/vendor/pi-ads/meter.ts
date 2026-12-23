@@ -61,7 +61,7 @@ const GOLD = "\x1b[1;38;5;220m"; // bold 256-colour gold
 const GOLD_OFF = "\x1b[22;39m";
 
 /** Footer line for an active earn reward, or undefined when there is nothing to show. Minutes are computed from ends_at at render time. */
-export function formatRewardStatus(
+function formatRewardStatus(
   r: EarnRewardSurface | null | undefined,
   now: number,
   columns: number,
@@ -82,7 +82,7 @@ export function formatRewardStatus(
   return process.env.NO_COLOR ? text : `${GOLD}${text}${GOLD_OFF}`;
 }
 
-export interface RenderMeterOptions {
+interface RenderMeterOptions {
   now?: number;
   columns?: number;
   /** An already-fetched /me body; skips the request and forwards it to onMe. */

@@ -1,7 +1,7 @@
 // Clean `› prompt` user message formatting (replaces full-width tinted bars).
 import { getCapabilities, stripTerminalSequences } from "@earendil-works/pi-tui";
 
-export interface ChromeColorOptions {
+interface ChromeColorOptions {
   trueColor?: boolean;
   noColor?: boolean;
 }

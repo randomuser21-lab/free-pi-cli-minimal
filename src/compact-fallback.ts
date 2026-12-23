@@ -33,7 +33,7 @@ import { type ActiveLimitTracker, friendlyError, friendlyRawText, parseErrorEnve
 import { friendlyStatus } from "./friendly-error";
 
 /** pi's wording for a "length" stop (getSummarizationFailure in pi-coding-agent's compaction). */
-export const TOKEN_CAP_ERROR = /token cap/i;
+const TOKEN_CAP_ERROR = /token cap/i;
 
 const RECOVERABLE_SUMMARY_ERROR =
   /token cap|incomplete|attempted to call a tool|empty summary|context.*overflow|too many tokens|maximum context length|prompt is too long|exceeds.*context/i;
@@ -50,7 +50,7 @@ const MIN_USABLE_PARTIAL_CHARS = 8;
 const COMPACTION_RECOVERY_PATCHED = Symbol.for("free-pi.agent-session-compaction-recovery");
 
 /** Server refusal codes where the current model cannot compact, so falling back to a free model unblocks the session. */
-export const COMPACT_LIMIT_CODES = new Set([
+const COMPACT_LIMIT_CODES = new Set([
   "model_at_capacity",
   "model_requires_credits",
   "premium_allowance",
@@ -110,7 +110,7 @@ const DATA_IMAGE_TEXT_URI_RE = /data:image\\*\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*,[
 const BARE_MEDIA_BASE64_RE = /(?:iVBORw0KGgo|\/9j\/|R0lGOD[0-9a-zA-Z]|UklGR|JVBERi0)[A-Za-z0-9+/=_-]{24,}/g;
 
 /** Replaces inline base64 media data URIs in text with a concise compaction placeholder. */
-export function stripImageDataUris(text: string, aggressive = false): string {
+function stripImageDataUris(text: string, aggressive = false): string {
   if (!text) return text;
   let next = /data:/i.test(text) ? text.replace(DATA_MEDIA_URI_RE, COMPACTION_IMAGE_PLACEHOLDER) : text;
   if (aggressive) {
@@ -254,7 +254,7 @@ export function stripImagesFromContext<T>(context: T, aggressive = false): T {
 }
 
 /** True when a compaction error represents a server image-input refusal (e.g. 403 image_input_not_allowed). */
-export function isImageInputRefusalError(message: string): boolean {
+function isImageInputRefusalError(message: string): boolean {
   const env = parseCompactionEnvelope(message);
   if (env) {
     if (IMAGE_REFUSAL_CODES.has(env.code)) return true;
@@ -340,14 +340,14 @@ export const BRIEF_INSTRUCTIONS =
   "Write the shortest summary that still lets the work continue: a few sentences per section at most. " +
   "Drop minor details, long quotes, and file contents.";
 
-export const NEXT_STEP =
+const NEXT_STEP =
   "Start a fresh session with /new, or run /compact with a short focus, for example: /compact keep only the open task and the files changed.";
 
 function isUserCancelError(aborted: boolean | undefined, message: string): boolean {
   return aborted === true || /\b(?:compaction|retry) cancel(?:l)?ed\b/i.test(message);
 }
 
-export interface CompactFallbackOptions {
+interface CompactFallbackOptions {
   /** Free models from the catalog, best first. Used to compact when the current model is blocked by a limit. */
   freeModels?: () => Array<{ provider: string; id: string }>;
   /** Shared active-limit tracker so compaction fallback does not resend into an active account/free-model limit. */
@@ -363,20 +363,20 @@ type PiModel = NonNullable<Parameters<typeof compact>[1]>;
 type RetrySettings = Parameters<typeof compact>[9];
 type RetryCallbacks = Parameters<typeof compact>[10];
 
-export function isRecoverableCompactionFailure(message: string): boolean {
+function isRecoverableCompactionFailure(message: string): boolean {
   return RECOVERABLE_SUMMARY_ERROR.test(message);
 }
 
-export function cleanPartialSummary(text: string): string {
+function cleanPartialSummary(text: string): string {
   // Strip any incomplete trailing tag (e.g. "<read-fi") left by mid-token truncation.
   return text.replace(/<[^>]*$/, "").trim();
 }
 
-export function isUsablePartialSummary(text: string): boolean {
+function isUsablePartialSummary(text: string): boolean {
   return cleanPartialSummary(text).length >= MIN_USABLE_PARTIAL_CHARS;
 }
 
-export function fileLists(fileOps: Preparation["fileOps"]): { readFiles: string[]; modifiedFiles: string[] } {
+function fileLists(fileOps: Preparation["fileOps"]): { readFiles: string[]; modifiedFiles: string[] } {
   const modified = new Set([...fileOps.edited, ...fileOps.written]);
   return {
     readFiles: [...fileOps.read].filter((f) => !modified.has(f)).sort(),
@@ -384,7 +384,7 @@ export function fileLists(fileOps: Preparation["fileOps"]): { readFiles: string[
   };
 }
 
-export function formatFileOperations(readFiles: string[], modifiedFiles: string[]): string {
+function formatFileOperations(readFiles: string[], modifiedFiles: string[]): string {
   const sections: string[] = [];
   if (readFiles.length > 0) sections.push(`<read-files>\n${readFiles.join("\n")}\n</read-files>`);
   if (modifiedFiles.length > 0) sections.push(`<modified-files>\n${modifiedFiles.join("\n")}\n</modified-files>`);
@@ -546,7 +546,7 @@ interface AgentSessionCompactionInternal {
  * (and formats any emitted compaction error events so raw JSON is never shown).
  * Safe and idempotent across repeated calls and test setups.
  */
-export function installCompactionRecovery(proto: object = AgentSession.prototype): void {
+function installCompactionRecovery(proto: object = AgentSession.prototype): void {
   const p = proto as Record<symbol, boolean> & AgentSessionCompactionInternal;
   if (p[COMPACTION_RECOVERY_PATCHED]) return;
   if (typeof p._runDefaultCompaction !== "function") return;

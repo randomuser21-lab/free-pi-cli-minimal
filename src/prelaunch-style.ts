@@ -1,14 +1,14 @@
 // Color for the plain pre-TUI prompts (terms, intro, folder trust).
 // Same rule as login-ux.ts: color only on a TTY with NO_COLOR unset. The text itself never
 // changes; these helpers only wrap it in ANSI codes.
-export function colorOn(): boolean {
+function colorOn(): boolean {
   return !process.env.NO_COLOR && process.stdout.isTTY === true;
 }
 
 const ACCENT = "96";
 const sgr = (code: string, s: string, on: boolean) => (on ? `\x1b[${code}m${s}\x1b[0m` : s);
 
-export function styleHeader(on = colorOn()): string {
+function styleHeader(on = colorOn()): string {
   return sgr(`1;${ACCENT}`, "›π Freepi", on);
 }
 

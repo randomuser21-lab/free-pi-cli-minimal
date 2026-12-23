@@ -1,4 +1,4 @@
-export const ERROR_CODES = [
+const ERROR_CODES = [
   "daily_cap",
   // The request was refused for now: wait until Retry-After, then retry.
   "queue_wait",

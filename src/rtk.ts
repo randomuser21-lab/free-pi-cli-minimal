@@ -11,7 +11,7 @@ const MAX_REWRITE_OUTPUT = 128 * 1024;
 const MAX_CACHE_ENTRIES = 200;
 const rewriteCache = new Map<string, string | null>();
 
-export interface RtkRewriteOptions {
+interface RtkRewriteOptions {
   rtkPath: string;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -116,7 +116,7 @@ export function rewriteBashCommand(command: string, opts: RtkRewriteOptions): Pr
   });
 }
 
-export interface RtkExtensionOptions {
+interface RtkExtensionOptions {
   /** Test seam: explicit rtk binary path instead of resolving from the managed bin/PATH. */
   rtkPath?: string;
   /** Test seam: disable resolution entirely. */

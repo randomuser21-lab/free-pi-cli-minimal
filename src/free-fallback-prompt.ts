@@ -12,14 +12,14 @@ import {
 
 export type FreeFallbackChoice = "accept" | "decline" | "picker";
 
-export interface FreeFallbackPromptStyle {
+interface FreeFallbackPromptStyle {
   accent(s: string): string;
   dim(s: string): string;
   bold(s: string): string;
   text(s: string): string;
 }
 
-export interface FreeFallbackPromptOptions {
+interface FreeFallbackPromptOptions {
   targetLabel?: string;
   isUnlimited: boolean;
   signal?: AbortSignal;

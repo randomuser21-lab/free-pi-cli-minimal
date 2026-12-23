@@ -2,8 +2,8 @@
 import { readFileSync } from "node:fs";
 import { getShellConfig } from "@earendil-works/pi-coding-agent";
 
-export type ShellKind = "posix";
-export type ActiveShellVariant = "zsh" | "bash" | "posix" | "wsl";
+type ShellKind = "posix";
+type ActiveShellVariant = "zsh" | "bash" | "posix" | "wsl";
 
 export interface ActiveShell {
   kind: ShellKind;
@@ -12,7 +12,7 @@ export interface ActiveShell {
   userShell?: string;
 }
 
-export interface ActiveShellProbe {
+interface ActiveShellProbe {
   platform?: NodeJS.Platform;
   env?: Record<string, string | undefined>;
   shellPath?: string;

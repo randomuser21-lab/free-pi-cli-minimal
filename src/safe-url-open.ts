@@ -14,7 +14,7 @@ export function openLink(
   void openBrowser(url, platform, spawnImpl);
 }
 
-export function safeOpenUrl(url: string, open: (url: string) => unknown = openLink): void {
+function safeOpenUrl(url: string, open: (url: string) => unknown = openLink): void {
   const safe = safeBrowserUrl(url);
   if (safe) open(safe);
 }

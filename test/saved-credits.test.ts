@@ -154,7 +154,6 @@ describe("saved-credits guard", () => {
     expect(wallAgain.titles).toEqual([]);
   });
   test("a model without display_name falls back to its name in the premium title", async () => {
-    const _m = mk({ balances: BALANCES });
     const models = [{ id: "astra2", name: "Astra II", access: "premium_only" as const }];
     const guard = createSavedCreditsGuard({
       providerName: "free-pi",

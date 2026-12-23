@@ -19,7 +19,7 @@ export const DOCS_LOOKUP_TOOL_NAME = "docs_lookup";
 export const WEB_TOOL_MAX_BYTES = DEFAULT_TOOL_OUTPUT_BYTES;
 const WEB_TOOL_MAX_KB = Math.floor(WEB_TOOL_MAX_BYTES / 1024);
 
-export interface CreateWebToolsOptions {
+interface CreateWebToolsOptions {
   baseUrl: string;
   getToken: () => string | Promise<string>;
   fetchImpl?: typeof fetch;
