@@ -116,6 +116,7 @@ function makeDeps(baseUrl: string, overrides: Partial<RunDeps> = {}) {
     log: (m) => logs.push(m),
     checkClientVersion: (u, v, j) => checkClientVersion(u, v, fetch, j),
     stdinIsTTY: true,
+    stdoutIsTTY: true,
     env: {},
     ...overrides,
   };

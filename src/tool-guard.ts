@@ -45,6 +45,8 @@ function credentialFiles(agentDir: string): string[] {
     posix.join(dir, "auth.json"),
     posix.join(dir, "agent-drive.json"),
     posix.join(dir, "secret-vault.json"),
+    posix.join(dir, "mcp-auth.json"),
+    posix.join(dir, "mcp.json"),
     posix.join(dir, "..", "byo-credentials.json"),
   ];
   try {
@@ -265,11 +267,15 @@ function segmentReason(
   // find/xargs/tar can read credential contents through -exec or archive creation without naming a credential file.
   if (/\b(?:find|xargs|tar)\b/.test(segment)) {
     const platform = place.platform ?? process.platform;
+    const fold = foldFor(platform);
     for (const t of new Set(tokens)) {
       try {
         const abs = resolveLikePi(expandHomeAndAgentDir(t, agentDir), place.cwd, place.home);
-        if (!isNetworkPath(abs) && creds.some((c) => covers(abs, c, platform) || covers(abs, agentDir, platform)))
-          return true;
+        // Only the agent dir (or below it) and explicit credential paths count: a search rooted
+        // at $HOME or / merely contains the store, and its output is filtered instead.
+        const inAgentDir = covers(agentDir, abs, platform);
+        const namesCredential = creds.some((c) => fold(abs) === fold(c));
+        if (!isNetworkPath(abs) && (inAgentDir || namesCredential)) return true;
       } catch {
         // unparseable token
       }
@@ -378,10 +384,7 @@ function secretValues(agentDir: string): string[] {
   const collectAllStrings = (v: unknown) => {
     if (typeof v === "string") add(v);
     else if (v && typeof v === "object") {
-      for (const [k, x] of Object.entries(v)) {
-        add(k);
-        collectAllStrings(x);
-      }
+      for (const x of Object.values(v)) collectAllStrings(x);
     }
   };
   const collect = (v: unknown) => {
@@ -457,6 +460,7 @@ async function reportToolGuardTrigger(opts: CreateToolGuardOptions, toolName: st
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ tool_name: toolName }),
+      redirect: "error",
       signal: AbortSignal.timeout(3_000),
     });
   } catch {

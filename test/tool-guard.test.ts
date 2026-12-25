@@ -318,11 +318,18 @@ describe("legacy credential files", () => {
       writeFileSync(join(agentDir, "agent-drive.json"), JSON.stringify({ drive_key: "drive-secret-key-123456" }));
       writeFileSync(join(agentDir, "agent-drive-deadbeef.json"), JSON.stringify({ key: "hash-drive-secret-123456" }));
       writeFileSync(join(agentDir, "secret-vault.json"), JSON.stringify({ note: "vault-secret-value-123456" }));
+      writeFileSync(
+        join(agentDir, "mcp-auth.json"),
+        JSON.stringify({ server: { access_token: "mcp-auth-secret-token-123456" } }),
+      );
+      writeFileSync(join(agentDir, "mcp.json"), JSON.stringify({ env: { API_KEY: "mcp-json-secret-key-123456" } }));
       const place = { cwd, home, platform: process.platform };
       for (const p of [
         "~/.free-pi/byo-credentials.json",
         "~/.free-pi/agent/agent-drive.json",
         "~/.free-pi/agent/agent-drive-deadbeef.json",
+        "~/.free-pi/agent/mcp-auth.json",
+        "~/.free-pi/agent/mcp.json",
         "~/.free-pi/agent/secret-vault.json",
       ]) {
         expect(credentialAccessReason(agentDir, "read", { path: p }, place)).toContain("off limits");
@@ -344,7 +351,7 @@ describe("legacy credential files", () => {
           content: [
             {
               type: "text",
-              text: `bys: ${byo}\ndrive: drive-secret-key-123456 hash: hash-drive-secret-123456 vault: vault-secret-value-123456`,
+              text: `bys: ${byo}\ndrive: drive-secret-key-123456 hash: hash-drive-secret-123456 vault: vault-secret-value-123456 mcp: mcp-auth-secret-token-123456 mcpjson: mcp-json-secret-key-123456 provider openrouter mentioned`,
             },
           ],
         },
@@ -354,6 +361,10 @@ describe("legacy credential files", () => {
       expect(out.content[0]!.text).not.toContain("drive-secret-key-123456");
       expect(out.content[0]!.text).not.toContain("hash-drive-secret-123456");
       expect(out.content[0]!.text).not.toContain("vault-secret-value-123456");
+      expect(out.content[0]!.text).not.toContain("mcp-auth-secret-token-123456");
+      expect(out.content[0]!.text).not.toContain("mcp-json-secret-key-123456");
+      // Object keys (provider names) are not secrets: ordinary text must survive.
+      expect(out.content[0]!.text).toContain("provider openrouter mentioned");
     } finally {
       rmSync(home, { recursive: true, force: true });
       rmSync(cwd, { recursive: true, force: true });

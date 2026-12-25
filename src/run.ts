@@ -740,8 +740,10 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
     }
   }
 
-  // Same gate as the pixel: only after the current consent version was accepted, and not when the pixel is switched off.
-  const adContext = consentCurrent && !gravityOff ? { redact: (text: string) => redactSecrets(text) } : undefined;
+  // Same gate as the pixel: only after the current consent version was accepted, in an interactive
+  // TTY, and not when the pixel is switched off or the run is piped/CI.
+  const adEnabled = consentCurrent && ttyForPixel && !gravityOff && !runtimeEnv.CI;
+  const adContext = adEnabled ? { redact: (text: string) => redactSecrets(text) } : undefined;
 
   if (me) updateAllowanceCache(me);
   guestHandoffVariant = me?.experiments?.guest_handoff ?? guestHandoffVariant;

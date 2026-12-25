@@ -34,6 +34,9 @@ describe("crypto key and recovery-phrase detection", () => {
       "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LnF5kejMRNNU3TGtRBeJgk33yuGBxrMPHi";
     expect(scanCryptoSpans(`key ${xprv}`).some((s) => s.type.includes("xprv") || s.type.includes("bip32"))).toBe(true);
     const phrase = `seed phrase:\n${"abandon ".repeat(11)}about`;
+    const redacted = redactSecrets(`${phrase} -- TRAILING PROSE 123 stays here.`);
+    expect(redacted).toContain("[REDACTED:seed_phrase]");
+    expect(redacted).toContain("-- TRAILING PROSE 123 stays here.");
     expect(scanCryptoSpans(phrase).some((s) => s.type.includes("seed_phrase") || s.type.includes("mnemonic"))).toBe(
       true,
     );

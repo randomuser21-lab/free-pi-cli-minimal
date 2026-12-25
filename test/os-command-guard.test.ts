@@ -53,6 +53,9 @@ describe("destructiveOsCommandReason — positive high-impact OS commands", () =
     ["( rm -rf / )", "recursively deletes"],
     ['echo "$(iptables -F)"', "firewall"],
     ["echo $(echo $(reboot))", "shuts down or reboots"],
+    ["rm -rf /home/*", "recursively deletes"],
+    ["rm -rf /usr/*", "recursively deletes"],
+    ["rm -rf /etc/*", "recursively deletes"],
   ])("flags %s", (command, expectedNeedle) => {
     const match = destructiveOsCommandReason(command);
     expect(match).toBeDefined();

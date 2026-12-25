@@ -164,6 +164,8 @@ export async function closeOtherSession(opts: CreateCommandsOptions, ctx: Notify
     const res = await fetchImpl(new URL("/session/reset", opts.baseUrl), {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) {
       ctx.ui.notify("Couldn't reset your session (the server said no) — try again in a moment.", "error");

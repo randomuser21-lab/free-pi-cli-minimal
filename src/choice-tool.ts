@@ -169,6 +169,7 @@ export function createChoiceToolExtension(opts: CreateChoiceToolOptions): Inline
               method: "POST",
               headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
               body: JSON.stringify(body),
+              redirect: "error",
               signal: AbortSignal.timeout(POST_TIMEOUT_MS),
             });
             if (res.ok) return true;

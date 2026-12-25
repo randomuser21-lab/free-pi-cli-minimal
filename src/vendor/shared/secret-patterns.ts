@@ -73,9 +73,19 @@ export function registerCryptoSpanScanner(scanner: (text: string) => SecretSpan[
 export function redactSecrets(text: string): string {
   let out = text;
   if (cryptoSpanScanner) {
-    const spans = cryptoSpanScanner(out);
-    for (let i = spans.length - 1; i >= 0; i--) {
-      const s = spans[i]!;
+    const spans = cryptoSpanScanner(out)
+      .filter((s) => s.end > s.start)
+      .sort((a, b) => a.start - b.start || b.end - a.end);
+    // Mnemonic window scans emit overlapping spans; merge them before splicing so one span's
+    // index shift cannot cut away the text that follows the secret.
+    const merged: SecretSpan[] = [];
+    for (const s of spans) {
+      const last = merged[merged.length - 1];
+      if (last && s.start <= last.end) last.end = Math.max(last.end, s.end);
+      else merged.push({ ...s });
+    }
+    for (let i = merged.length - 1; i >= 0; i--) {
+      const s = merged[i]!;
       out = `${out.slice(0, s.start)}[REDACTED:${s.type}]${out.slice(s.end)}`;
     }
   }

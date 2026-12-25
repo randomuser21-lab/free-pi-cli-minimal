@@ -1431,6 +1431,8 @@ describe("ad context consent gate", () => {
           baseUrl: stub.url,
           agentDir: dir,
           credentialsPath: join(dir, "credentials.json"),
+          stdinIsTTY: true,
+          stdoutIsTTY: true,
           launchPi: async (o) => {
             seen = o;
           },
@@ -1455,6 +1457,35 @@ describe("ad context consent gate", () => {
     const { adOptOutHeaders } = await import("../src/provider");
     expect(adOptOutHeaders((await launchOpts("1"))!.adContext)).toEqual({ "x-ad-context": "none" });
     expect(adOptOutHeaders((await launchOpts(undefined))!.adContext)).toEqual({});
+  });
+
+  test("non-TTY or CI runs get no adContext even after consent", async () => {
+    const stub = startStub();
+    try {
+      for (const overrides of [
+        { stdinIsTTY: false, stdoutIsTTY: true, env: {} },
+        { stdinIsTTY: true, stdoutIsTTY: true, env: { CI: "1" } },
+      ]) {
+        const dir = tempDir();
+        let seen: Parameters<RunDeps["launchPi"]>[0] | undefined;
+        await run(
+          baseDeps({
+            baseUrl: stub.url,
+            agentDir: dir,
+            credentialsPath: join(dir, "credentials.json"),
+            promptConsent: async () => true,
+            checkClientVersion: async () => ({ action: "ok" }),
+            launchPi: async (o) => {
+              seen = o;
+            },
+            ...overrides,
+          }),
+        );
+        expect(seen!.adContext).toBeUndefined();
+      }
+    } finally {
+      stub.stop();
+    }
   });
 
   test("declining consent never launches pi, so no ad context can be sent", async () => {
