@@ -108,7 +108,7 @@ esac
 # The default build uses Bun --aot (faster startup, lower CPU/RAM); set FREEPI_FAST=1
 # (or FREEPI_AOT=0) to force the fast --minify --splitting fallback build.
 # Bump CACHE_VERSION when the SDK patches or the cached runtime layout change.
-CACHE_VERSION=21
+CACHE_VERSION=22
 commit="$(git -C "$SRC_DIR" rev-parse --short=12 HEAD)"
 build_kind="aot"
 if [ "${FREEPI_FAST:-0}" = "1" ] || [ "${FREEPI_AOT:-1}" = "0" ]; then
@@ -450,9 +450,30 @@ else
     # --aot compiles to machine code at build time and --minify keeps the final
     # artifact compact; build time is secondary to runtime efficiency. Fall back
     # to the --minify --splitting build only if AOT itself fails.
-    if ! (cd "$SRC_DIR" && bun build src/index.ts --compile --aot --minify $autoload_flags --outfile "$build_dir/free-pi-cli" >/dev/null); then
+    # --aot-allow-code-from-disk lets runtime-optional dynamic imports (user
+    # extensions via jiti, the codemode worker, fff's native binding) load from
+    # disk instead of throwing, which is what the TS1000xx diagnostics warn about.
+    aot_flags="$autoload_flags"
+    case "$build_help" in
+      *--aot-allow-code-from-disk*) aot_flags="$aot_flags --aot-allow-code-from-disk" ;;
+    esac
+    aot_log="$build_dir/aot-build.log"
+    if ! (cd "$SRC_DIR" && bun build src/index.ts --compile --aot --minify $aot_flags --outfile "$build_dir/free-pi-cli" >/dev/null 2>"$aot_log"); then
+      cat "$aot_log" >&2
       echo "install.sh: AOT build failed; falling back to the fast build." >&2
       build_fast_binary "$build_dir/free-pi-cli" || die "build failed"
+    else
+      # Third-party packages emit TS10xxxx diagnostics for dynamic imports and
+      # optional per-platform native bindings; none affect this build. Summarize
+      # them and still print any other warning verbatim.
+      aot_warns="$(grep '^warn:' "$aot_log" 2>/dev/null || true)"
+      aot_other="$(printf '%s\n' "$aot_warns" | grep -vE '^warn: TS10[0-9]+:' || true)"
+      aot_count="$(printf '%s\n' "$aot_warns" | grep -cE '^warn: TS10[0-9]+:' || true)"
+      if [ -n "$aot_other" ]; then printf '%s\n' "$aot_other" >&2; fi
+      if [ "$aot_count" -gt 0 ]; then
+        echo "install.sh: ignored $aot_count benign bun AOT warning(s) from third-party packages"
+      fi
+      rm -f "$aot_log"
     fi
   else
     build_fast_binary "$build_dir/free-pi-cli" || die "build failed"

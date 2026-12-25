@@ -414,37 +414,51 @@ function secretValues(agentDir: string): string[] {
  * "agent/credentials.json", in any absolute or relative form) and replace any secret value from
  * those files with "[redacted]". This is what keeps a search of $HOME, / or ~/.free-pi from showing credentials.
  */
+const TAIL_LEFT = /[\s/"']/;
+const TAIL_RIGHT = /[\s:"',]/;
+
+/** True when `line` names one of the credential path tails, bounded like the old alternation regex. */
+function lineHasCredentialTail(line: string, tails: readonly string[]): boolean {
+  if (!tails.length) return false;
+  const lower = line.toLowerCase();
+  for (const tail of tails) {
+    let idx = lower.indexOf(tail);
+    while (idx !== -1) {
+      const left = idx === 0 || TAIL_LEFT.test(line[idx - 1]!);
+      const right = idx + tail.length === line.length || TAIL_RIGHT.test(line[idx + tail.length]!);
+      if (left && right) return true;
+      idx = lower.indexOf(tail, idx + 1);
+    }
+  }
+  return false;
+}
+
 function credentialOutputFilter(agentDir: string): (text: string, values?: readonly string[]) => string {
-  let tailRe: RegExp | undefined;
+  let tails: string[] = [];
   let tailsAt = 0;
   const encodedCache = new Map<string, string[]>();
   return (text: string, values: readonly string[] = secretValues(agentDir)) => {
     let out = text;
     const now = Date.now();
-    if (!tailRe || now - tailsAt > 1_000) {
-      const tails = [
+    if (!tails.length || now - tailsAt > 1_000) {
+      tails = [
         ...new Set(
           credentialFiles(agentDir)
             .flatMap((f) => {
               const parts = f.split("/").filter(Boolean);
               return [parts.slice(-2).join("/"), parts.at(-1) ?? ""];
             })
-            .filter(Boolean),
+            .filter(Boolean)
+            .map((t) => t.toLowerCase()),
         ),
       ];
-      tailRe = tails.length
-        ? new RegExp(
-            `(?:^|[\\s/"'])(?:${tails.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?=$|[\\s:"',])`,
-            "i",
-          )
-        : undefined;
       tailsAt = now;
     }
     // Preserve the original line-drop behavior, but avoid split/join allocations when no credential path appears.
-    if (tailRe?.test(out)) {
+    if (lineHasCredentialTail(out, tails)) {
       out = out
         .split("\n")
-        .filter((line) => !tailRe!.test(line))
+        .filter((line) => !lineHasCredentialTail(line, tails))
         .join("\n");
     }
     for (const v of values) {

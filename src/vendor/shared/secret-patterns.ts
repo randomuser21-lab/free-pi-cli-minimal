@@ -98,15 +98,12 @@ export function redactSecrets(text: string): string {
   });
 }
 
-// Detection without building the redacted copy: non-global copies compiled from the same
-// sources (the shared `g` regexes are stateful under .test()), stopping at the first hit.
-// `i` is preserved — dropping it (a bare `new RegExp(re.source)` did) made detection disagree
-// with redaction on the case-insensitive patterns.
-const SECRET_TESTS = SECRET_PATTERNS.map(([, re, lit]) => ({
-  re: new RegExp(re.source, re.ignoreCase ? "i" : ""),
-  lit,
-}));
-const ASSIGNMENT_TEST = new RegExp(ASSIGNMENT.source, "i");
+// Detection without building the redacted copy: reuse the pattern regexes with lastIndex reset
+// (the shared `g` regexes are stateful under .test()), stopping at the first hit. Reusing the
+// literals preserves their `i` flag — dropping it (a bare `new RegExp(re.source)` did) made
+// detection disagree with redaction on the case-insensitive patterns — and keeps the patterns
+// constant so they are compiled at build time.
+const SECRET_TESTS = SECRET_PATTERNS.map(([, re, lit]) => ({ re, lit }));
 
 /**
  * True when the text contains a credential (a known token format or a secret-like assignment).
@@ -115,8 +112,17 @@ const ASSIGNMENT_TEST = new RegExp(ASSIGNMENT.source, "i");
  */
 export function hasCredential(text: string): boolean {
   if (cryptoSpanScanner && cryptoSpanScanner(text).length > 0) return true;
-  for (const { re, lit } of SECRET_TESTS) if ((!lit || text.includes(lit)) && re.test(text)) return true;
-  return ASSIGNMENT_TEST.test(text);
+  for (const { re, lit } of SECRET_TESTS) {
+    if (lit && !text.includes(lit)) continue;
+    re.lastIndex = 0;
+    const hit = re.test(text);
+    re.lastIndex = 0;
+    if (hit) return true;
+  }
+  ASSIGNMENT.lastIndex = 0;
+  const assignmentHit = ASSIGNMENT.test(text);
+  ASSIGNMENT.lastIndex = 0;
+  return assignmentHit;
 }
 
 /** A matched secret value span inside a string (half-open `[start, end)`). */
