@@ -135,6 +135,27 @@ describe("fast read/ls SDK patches", () => {
     );
   });
 
+  test("read offset windows reuse cached checkpoints and refresh after the file changes", async () => {
+    const { readMod } = await loadPatchedTools();
+    const read = readMod.createReadToolDefinition("/tmp");
+    const dir = tempDir("freepi-read-cache-");
+    const file = join(dir, "big.txt");
+    const lines = Array.from({ length: 9000 }, (_, i) => `row-${i}-${"w".repeat(1000)}`);
+    writeFileSync(file, `${lines.join("\n")}\n`);
+
+    const first = await callTool(read, { path: file, offset: 8001, limit: 3 }, dir);
+    const second = await callTool(read, { path: file, offset: 8001, limit: 3 }, dir);
+    expect(second.content[0].text).toBe(first.content[0].text);
+    expect(first.content[0].text).toContain(lines[8000]!);
+    expect(first.content[0].text).toContain(lines[8002]!);
+
+    const changed = lines.map((line, i) => (i === 8000 ? `${line}-changed-longer` : line));
+    writeFileSync(file, `${changed.join("\n")}\n`);
+    const after = await callTool(read, { path: file, offset: 8001, limit: 3 }, dir);
+    expect(after.content[0].text).toContain(`${lines[8000]!}-changed-longer`);
+    expect(after.content[0].text).not.toBe(first.content[0].text);
+  });
+
   test("read bounds memory and reports exact size for a huge single line", async () => {
     const { readMod } = await loadPatchedTools();
     const read = readMod.createReadToolDefinition("/tmp");

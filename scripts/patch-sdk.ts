@@ -23,7 +23,7 @@ export interface PatchSdkOptions {
   skipBaselineVerification?: boolean;
 }
 
-export const PATCH_REVISION = 18;
+export const PATCH_REVISION = 19;
 export const PATCH_STATE_FILE = ".free-pi-patch-state.json";
 export const PATCHED_PROVIDER_HELPER = "@earendil-works/pi-ai/dist/providers/free-pi-models.js";
 export const EXTRA_PATCHED_FILES = [
@@ -2036,99 +2036,150 @@ export function patchStreamingRead(piDist: string): void {
   const opsMarker = "const defaultReadOperations = {";
   const opsIdx = after.indexOf(opsMarker);
   if (opsIdx === -1) throw new Error("read.js defaultReadOperations target not found");
-  const helper = [
-    '// freePiStreamRead: streaming line-window reader matching text.split("\\n") indices; stops once the window/byte cap is full.',
-    "function freePiReadWindow(filePath, startLine, maxLines) {",
-    '    const fd = openSync(filePath, "r");',
-    "    const lines = [];",
-    "    let totalLines = 0;",
-    "    let collected = 0;",
-    "    let collectedBytes = 0;",
-    "    let firstLineBytes = null;",
-    "    const cap = Math.max(1, maxLines);",
-    "    const maxStoredLineBytes = DEFAULT_MAX_BYTES + 64;",
-    "    let stopped = false;",
-    "    const chunkSize = 1 << 20;",
-    "    const buffer = Buffer.allocUnsafe(chunkSize);",
-    "    let parts = [];",
-    "    let storedBytes = 0;",
-    "    let lineBytes = 0;",
-    "    let overflowed = false;",
-    "    const resetLine = () => {",
-    "        parts = [];",
-    "        storedBytes = 0;",
-    "        lineBytes = 0;",
-    "        overflowed = false;",
-    "    };",
-    "    const appendSegment = (view, start, end) => {",
-    "        if (totalLines < startLine || collected >= cap) return;",
-    "        const len = end - start;",
-    "        if (len <= 0) return;",
-    "        lineBytes += len;",
-    "        if (overflowed) return;",
-    "        const room = maxStoredLineBytes - storedBytes;",
-    "        if (len <= room) {",
-    "            parts.push(Buffer.from(view.subarray(start, end)));",
-    "            storedBytes += len;",
-    "        }",
-    "        else {",
-    "            if (room > 0) {",
-    "                parts.push(Buffer.from(view.subarray(start, start + room)));",
-    "                storedBytes += room;",
-    "            }",
-    "            overflowed = true;",
-    "        }",
-    "    };",
-    "    const emitLine = () => {",
-    "        if (totalLines >= startLine && collected < cap) {",
-    "            let line;",
-    '            if (lineBytes === 0) line = "";',
-    '            else if (parts.length === 1) line = parts[0].toString("utf-8");',
-    '            else line = Buffer.concat(parts, storedBytes).toString("utf-8");',
-    "            lines[totalLines] = line;",
-    "            if (totalLines === startLine) firstLineBytes = lineBytes;",
-    "            collected++;",
-    "            collectedBytes += lineBytes;",
-    "        }",
-    "        totalLines++;",
-    "        resetLine();",
-    "    };",
-    "    try {",
-    "        let position = 0;",
-    "        while (!stopped) {",
-    "            const bytesRead = readSync(fd, buffer, 0, chunkSize, position);",
-    "            if (bytesRead === 0) break;",
-    "            position += bytesRead;",
-    "            const view = buffer.subarray(0, bytesRead);",
-    "            let start = 0;",
-    "            for (;;) {",
-    "                const nl = view.indexOf(10, start);",
-    "                if (nl === -1) {",
-    "                    appendSegment(view, start, bytesRead);",
-    "                    break;",
-    "                }",
-    "                appendSegment(view, start, nl);",
-    "                emitLine();",
-    "                start = nl + 1;",
-    "                if (collected >= cap || (collected > 0 && collectedBytes > DEFAULT_MAX_BYTES)) {",
-    "                    stopped = true;",
-    "                    break;",
-    "                }",
-    "            }",
-    "        }",
-    "        if (!stopped) emitLine();",
-    "    }",
-    "    finally {",
-    "        closeSync(fd);",
-    "    }",
-    "    if (stopped) {",
-    "        lines.length = startLine + collected;",
-    "        return { lines, totalLines: null, hasMore: true, firstLineBytes };",
-    "    }",
-    "    lines.length = totalLines;",
-    "    return { lines, totalLines, hasMore: false, firstLineBytes };",
-    "}",
-  ].join("\n");
+  const helper = `// freePiStreamRead: streaming line-window reader matching text.split("\\n") indices; stops once the window/byte cap is full.
+const freePiCheckpointStride = 4096;
+const freePiCheckpointCache = new Map();
+function freePiCheckpointsFor(filePath, stat) {
+    let entry = freePiCheckpointCache.get(filePath);
+    if (!entry || entry.mtimeMs !== stat.mtimeMs || entry.size !== stat.size) {
+        entry = { mtimeMs: stat.mtimeMs, size: stat.size, offsets: [], complete: false, totalLines: null };
+        freePiCheckpointCache.set(filePath, entry);
+        if (freePiCheckpointCache.size > 8) {
+            const oldest = freePiCheckpointCache.keys().next().value;
+            freePiCheckpointCache.delete(oldest);
+        }
+    }
+    return entry;
+}
+function freePiReadWindow(filePath, startLine, maxLines) {
+    let cache = null;
+    try {
+        cache = freePiCheckpointsFor(filePath, statSync(filePath));
+    }
+    catch {
+        cache = null;
+    }
+    if (cache && cache.complete && startLine >= cache.totalLines) {
+        const empty = [];
+        empty.length = 0;
+        return { lines: empty, totalLines: cache.totalLines, hasMore: false, firstLineBytes: null };
+    }
+    const fd = openSync(filePath, "r");
+    const lines = [];
+    let totalLines = 0;
+    let collected = 0;
+    let collectedBytes = 0;
+    let firstLineBytes = null;
+    const cap = Math.max(1, maxLines);
+    const maxStoredLineBytes = DEFAULT_MAX_BYTES + 64;
+    let stopped = false;
+    const chunkSize = 1 << 20;
+    const buffer = Buffer.allocUnsafe(chunkSize);
+    let parts = [];
+    let storedBytes = 0;
+    let lineBytes = 0;
+    let overflowed = false;
+    const resetLine = () => {
+        parts = [];
+        storedBytes = 0;
+        lineBytes = 0;
+        overflowed = false;
+    };
+    const appendSegment = (view, start, end) => {
+        if (totalLines < startLine || collected >= cap) return;
+        const len = end - start;
+        if (len <= 0) return;
+        lineBytes += len;
+        if (overflowed) return;
+        const room = maxStoredLineBytes - storedBytes;
+        if (len <= room) {
+            parts.push(Buffer.from(view.subarray(start, end)));
+            storedBytes += len;
+        }
+        else {
+            if (room > 0) {
+                parts.push(Buffer.from(view.subarray(start, start + room)));
+                storedBytes += room;
+            }
+            overflowed = true;
+        }
+    };
+    const emitLine = () => {
+        if (totalLines >= startLine && collected < cap) {
+            let line;
+            if (lineBytes === 0) line = "";
+            else if (parts.length === 1) line = parts[0].toString("utf-8");
+            else line = Buffer.concat(parts, storedBytes).toString("utf-8");
+            lines[totalLines] = line;
+            if (totalLines === startLine) firstLineBytes = lineBytes;
+            collected++;
+            collectedBytes += lineBytes;
+        }
+        totalLines++;
+        resetLine();
+    };
+    try {
+        let position = 0;
+        let lineStartByte = 0;
+        if (cache) {
+            const target = Math.floor(startLine / freePiCheckpointStride);
+            let checkpoint = Math.min(target, cache.offsets.length - 1);
+            while (checkpoint >= 0 && cache.offsets[checkpoint] === undefined) checkpoint--;
+            if (checkpoint >= 0) {
+                totalLines = checkpoint * freePiCheckpointStride;
+                position = cache.offsets[checkpoint];
+                lineStartByte = position;
+            }
+        }
+        while (!stopped) {
+            const chunkStart = position;
+            const bytesRead = readSync(fd, buffer, 0, chunkSize, position);
+            if (bytesRead === 0) break;
+            position += bytesRead;
+            const view = buffer.subarray(0, bytesRead);
+            let start = 0;
+            for (;;) {
+                const nl = view.indexOf(10, start);
+                if (nl === -1) {
+                    appendSegment(view, start, bytesRead);
+                    break;
+                }
+                if (cache && totalLines % freePiCheckpointStride === 0) {
+                    const slot = totalLines / freePiCheckpointStride;
+                    if (cache.offsets[slot] === undefined) cache.offsets[slot] = lineStartByte;
+                }
+                appendSegment(view, start, nl);
+                emitLine();
+                lineStartByte = chunkStart + nl + 1;
+                start = nl + 1;
+                if (collected >= cap || (collected > 0 && collectedBytes > DEFAULT_MAX_BYTES)) {
+                    stopped = true;
+                    break;
+                }
+            }
+        }
+        if (!stopped) {
+            if (cache && totalLines % freePiCheckpointStride === 0) {
+                const slot = totalLines / freePiCheckpointStride;
+                if (cache.offsets[slot] === undefined) cache.offsets[slot] = lineStartByte;
+            }
+            emitLine();
+        }
+    }
+    finally {
+        closeSync(fd);
+    }
+    if (stopped) {
+        lines.length = startLine + collected;
+        return { lines, totalLines: null, hasMore: true, firstLineBytes };
+    }
+    if (cache) {
+        cache.complete = true;
+        cache.totalLines = totalLines;
+    }
+    lines.length = totalLines;
+    return { lines, totalLines, hasMore: false, firstLineBytes };
+}`;
   const helperStart = after.indexOf("// freePiStreamRead:");
   if (helperStart !== -1 && helperStart < opsIdx) {
     after = `${after.slice(0, helperStart) + helper}\n\n${after.slice(opsIdx)}`;

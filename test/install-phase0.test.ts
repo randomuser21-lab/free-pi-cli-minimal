@@ -304,7 +304,7 @@ describe("SDK patch script", () => {
     expect(install).toContain("scripts/patch-sdk.ts");
     expect(install).toContain("scripts/build-runtime.ts");
     expect(install).toContain("rtk-oss-");
-    expect(install).toContain("CACHE_VERSION=18");
+    expect(install).toContain("CACHE_VERSION=19");
     expect(install).toContain("CARGO_PROFILE_RELEASE_LTO=fat");
     expect(install).toContain("CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1");
     expect(install).toContain("-C target-cpu=native");
