@@ -53,6 +53,8 @@ export interface GravityContextGetter {
   (): string | undefined;
   /** Load the SDK/pixel if it has not started yet; resolves once the pixel session is available (start() keeps running in the background). */
   whenReady?: () => Promise<void>;
+  /** Update the user id carried in the Gravity context after an in-session account switch. */
+  updateToken?: (jwt: string) => void;
 }
 
 interface StartGravityPixelOptions {
@@ -83,7 +85,7 @@ export function startGravityPixel(
   }
   const userId = userIdFromJwt(jwt);
   if (!userId) return undefined;
-  const userHash = createHash("sha256").update(userId).digest("hex");
+  let userHash = createHash("sha256").update(userId).digest("hex");
 
   let sdk: GravitySdk | undefined;
   let pixel: ReturnType<GravitySdk["gravityPixel"]> | undefined;
@@ -169,5 +171,9 @@ export function startGravityPixel(
     }
   }) as GravityContextGetter;
   getter.whenReady = begin;
+  getter.updateToken = (nextJwt: string) => {
+    const nextUser = userIdFromJwt(nextJwt);
+    if (nextUser) userHash = createHash("sha256").update(nextUser).digest("hex");
+  };
   return getter;
 }

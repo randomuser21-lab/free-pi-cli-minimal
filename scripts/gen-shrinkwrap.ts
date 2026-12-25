@@ -65,6 +65,9 @@ const resolvedOptional = (key: string) => {
 for (const key of full.keys()) resolvedOptional(key);
 
 const manifests = installedManifestIndex(REPO_ROOT, WORKSPACE_KEY);
+if (manifests.size === 0) {
+  throw new Error("node_modules is not installed: cannot read package manifests for compat metadata");
+}
 const packages: Record<string, Record<string, unknown>> = {
   "": {
     name: pkg.name,

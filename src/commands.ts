@@ -4,7 +4,7 @@
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { BYO_SUMMARY_ENTRY, privateMessageIndexes } from "@freepi/pi-ads";
 import type { ExperimentVariant } from "@freepi/shared";
-import { notifyAllowance, updateAllowanceCache } from "./allowance-counter";
+import { notifyAllowance, resetAllowanceCache, updateAllowanceCache } from "./allowance-counter";
 import { fetchMe, LoginDeniedError, LoginTimeoutError } from "./auth-flow";
 import { type BigTurnGuard, COMPACT_OFFER_MIN_TOKENS, roughTokens } from "./big-turn";
 import { openBrowser } from "./browser";
@@ -26,6 +26,7 @@ import {
   type SavedCreditsGuard,
 } from "./saved-credits";
 import { SECRET_SHIELD_REMOVED_COMMAND_MESSAGE } from "./secret-shield-notice";
+import { fetchStatusText } from "./status";
 import { showUsage } from "./usage";
 
 interface CreateCommandsOptions {
@@ -257,6 +258,7 @@ async function runLoginUnguarded(
     );
     // A stale attempt must not overwrite the token of a newer sign-in that replaced its guard.
     if (!isCurrent()) return false;
+    resetAllowanceCache();
     if (opts.credentialsPath) {
       await saveJwt(opts.credentialsPath, token, { issuer: opts.baseUrl });
       // The "one step to finish signing in" marker retires on any successful sign-in — best-effort,
@@ -727,6 +729,13 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
       pi.registerCommand("usage", {
         description: "Show your allowance and credits.",
         handler: (_args, ctx) => showUsage(opts, ctx),
+      });
+      pi.registerCommand("status", {
+        description: "Show Freepi service status.",
+        handler: async (_args, ctx) => {
+          const status = await fetchStatusText(opts.baseUrl, opts.fetchImpl);
+          ctx.ui.notify(status.text, status.ok ? "info" : "error");
+        },
       });
       if (opts.spendMode) {
         const spendMode = opts.spendMode;

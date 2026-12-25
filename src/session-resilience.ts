@@ -305,7 +305,7 @@ function writeSidecarFromEntries(file: string, entries: unknown[]): void {
 function attachSidecarLazyField(
   target: Record<string, unknown>,
   key: string,
-  fd: number,
+  file: string,
   offset: number,
   length: number,
   expectedId?: string,
@@ -317,7 +317,9 @@ function attachSidecarLazyField(
     configurable: true,
     get() {
       if (!loaded) {
+        let fd: number | undefined;
         try {
+          fd = openSync(file, "r");
           const buffer = readExactSync(fd, length, offset);
           if (buffer) {
             const parsed = JSON.parse(buffer.toString("utf8")) as { id?: unknown; message?: Record<string, unknown> };
@@ -328,6 +330,12 @@ function attachSidecarLazyField(
           }
         } catch {
           // keep fallback undefined on read failure
+        } finally {
+          if (fd !== undefined) {
+            try {
+              closeSync(fd);
+            } catch {}
+          }
         }
       }
       return value;
@@ -341,7 +349,6 @@ function attachSidecarLazyField(
 
 function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
   let fd: number | undefined;
-  let keepFd = false;
   try {
     const file = resolve(sessionFile);
     const idxFile = sidecarPathFor(file);
@@ -414,7 +421,6 @@ function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
       }
     }
     if (lastCompactionIndex < 0) return undefined;
-    const needsReadFd = records.slice(0, lastCompactionIndex).some((record) => record.flags !== 0);
     fd = openSync(file, "r");
     const entries: unknown[] = [];
     const offsets = new Map<string, EntryOffset>();
@@ -435,8 +441,10 @@ function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
       ) {
         const message = entry.message as Record<string, unknown>;
         const expectedId = typeof entry.id === "string" ? entry.id : undefined;
-        if (record.flags & 1) attachSidecarLazyField(message, "content", fd, record.offset, record.length, expectedId);
-        if (record.flags & 2) attachSidecarLazyField(message, "details", fd, record.offset, record.length, expectedId);
+        if (record.flags & 1)
+          attachSidecarLazyField(message, "content", file, record.offset, record.length, expectedId);
+        if (record.flags & 2)
+          attachSidecarLazyField(message, "details", file, record.offset, record.length, expectedId);
         LAZY_ENTRIES.add(entry);
       }
       if (typeof entry.id === "string") offsets.set(entry.id, { offset: record.offset, length: record.length });
@@ -468,16 +476,13 @@ function loadEntriesFromSidecar(sessionFile: string): unknown[] | undefined {
     if (entries.length !== records.length) return undefined;
     Object.defineProperty(entries, LAZY_LOAD_STATE, { value: { offsets }, enumerable: false, configurable: true });
     Object.defineProperty(entries, SIDECAR_LOADED, { value: true, enumerable: false, configurable: true });
-    if (!needsReadFd) {
-      closeSync(fd);
-      fd = undefined;
-    }
-    keepFd = fd !== undefined;
+    closeSync(fd);
+    fd = undefined;
     return entries;
   } catch {
     return undefined;
   } finally {
-    if (fd !== undefined && !keepFd) closeSync(fd);
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -1226,6 +1231,10 @@ function patchSessionManagerMemoryRelease(proto: object): void {
       return result;
     };
   }
+}
+
+export function setSessionResilienceNoticeSink(sink: NoticeSink): void {
+  defaultNotifier.setNoticeSink(sink);
 }
 
 export function installSessionResilience(opts?: { onNotice?: NoticeSink }): void {

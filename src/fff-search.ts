@@ -488,7 +488,9 @@ export async function fffGlob(
     return undefined;
   }
   const relativized = items.map((item) => item.relativePath.replace(/\\/g, "/"));
-  const resultLimitReached = relativized.length >= effectiveLimit;
+  const totalMatched = (result.value as { totalMatched?: number }).totalMatched;
+  const resultLimitReached =
+    typeof totalMatched === "number" ? totalMatched > effectiveLimit : relativized.length >= effectiveLimit;
   const rawOutput = relativized.join("\n");
   const truncation = truncateHead(rawOutput, { maxLines: Number.MAX_SAFE_INTEGER });
   let output = truncation.content;

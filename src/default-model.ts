@@ -152,21 +152,14 @@ function readProjectSettingsText(cwd: string): string | undefined {
     if (!existsSync(path)) return undefined;
     const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-    // Project settings may tune model/thinking and resources, but fork-pinned security/UI settings stay global-only.
-    const out: Record<string, unknown> = { ...parsed };
-    for (const key of [
-      "packages",
-      "defaultTools",
-      "quietStartup",
-      "tuiMode",
-      "fullscreenExitOutput",
-      "enableInstallTelemetry",
-      "httpIdleTimeoutMs",
-      "compaction",
-      "theme",
-    ])
-      delete out[key];
-    return JSON.stringify(out);
+    // Project settings may only tune the default model and thinking levels; everything else
+    // (proxy, extensions, skills, shell, theme, telemetry...) stays global-only.
+    const allowed = new Set(["defaultProvider", "defaultModel", "defaultThinkingLevel", "modelThinkingLevels"]);
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (allowed.has(key)) out[key] = value;
+    }
+    return Object.keys(out).length > 0 ? JSON.stringify(out) : undefined;
   } catch {
     return undefined;
   }

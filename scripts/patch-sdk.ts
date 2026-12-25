@@ -23,7 +23,7 @@ export interface PatchSdkOptions {
   skipBaselineVerification?: boolean;
 }
 
-export const PATCH_REVISION = 19;
+export const PATCH_REVISION = 20;
 export const PATCH_STATE_FILE = ".free-pi-patch-state.json";
 export const PATCHED_PROVIDER_HELPER = "@earendil-works/pi-ai/dist/providers/free-pi-models.js";
 export const EXTRA_PATCHED_FILES = [
@@ -1090,16 +1090,15 @@ function patchLazySessionLoading(piDist: string): void {
     "    const entries = [];",
     "    const state = {",
     "        filePath: resolvedFilePath,",
-    "        fd: undefined,",
     "        offsets: new Map(),",
     "        read(offset, length) {",
+    "            let fd;",
     "            try {",
-    "                if (this.fd === undefined)",
-    '                    this.fd = openSync(this.filePath, "r");',
+    '                fd = openSync(this.filePath, "r");',
     "                const buffer = Buffer.allocUnsafe(length);",
     "                let read = 0;",
     "                while (read < length) {",
-    "                    const n = readSync(this.fd, buffer, read, length - read, offset + read);",
+    "                    const n = readSync(fd, buffer, read, length - read, offset + read);",
     "                    if (n <= 0)",
     "                        return null;",
     "                    read += n;",
@@ -1108,6 +1107,11 @@ function patchLazySessionLoading(piDist: string): void {
     "            }",
     "            catch {",
     "                return null;",
+    "            }",
+    "            finally {",
+    "                if (fd !== undefined) {",
+    "                    try { closeSync(fd); } catch { }",
+    "                }",
     "            }",
     "        },",
     "    };",
@@ -1154,14 +1158,6 @@ function patchLazySessionLoading(piDist: string): void {
     "        return [];",
     "    if (unterminatedTail)",
     '        appendFileSync(resolvedFilePath, "\\n");',
-    "    if (hasLazyStubs) {",
-    "        try {",
-    "            if (state.fd === undefined)",
-    '                state.fd = openSync(resolvedFilePath, "r");',
-    "        }",
-    "        catch {",
-    "        }",
-    "    }",
     "    Object.defineProperty(entries, FREE_PI_LAZY_LOAD_STATE, { value: state, enumerable: false, configurable: true });",
     "    return entries;",
     "}",
@@ -1243,16 +1239,15 @@ async function freePiFindLastCompactionStartAsync(filePath, yieldEvery) {
 function freePiCreateLoaderState(resolvedFilePath) {
     return {
         filePath: resolvedFilePath,
-        fd: undefined,
         offsets: new Map(),
         read(offset, length) {
+            let fd;
             try {
-                if (this.fd === undefined)
-                    this.fd = openSync(this.filePath, "r");
+                fd = openSync(this.filePath, "r");
                 const buffer = Buffer.allocUnsafe(length);
                 let read = 0;
                 while (read < length) {
-                    const n = readSync(this.fd, buffer, read, length - read, offset + read);
+                    const n = readSync(fd, buffer, read, length - read, offset + read);
                     if (n <= 0)
                         return null;
                     read += n;
@@ -1261,6 +1256,11 @@ function freePiCreateLoaderState(resolvedFilePath) {
             }
             catch {
                 return null;
+            }
+            finally {
+                if (fd !== undefined) {
+                    try { closeSync(fd); } catch { }
+                }
             }
         },
     };
@@ -1316,14 +1316,6 @@ async function freePiLoadEntriesFromFileAsync(filePath, options = {}) {
         return [];
     if (unterminatedTail)
         appendFileSync(resolvedFilePath, "\\n");
-    if (hasLazyStubs) {
-        try {
-            if (state.fd === undefined)
-                state.fd = openSync(resolvedFilePath, "r");
-        }
-        catch {
-        }
-    }
     Object.defineProperty(entries, FREE_PI_LAZY_LOAD_STATE, { value: state, enumerable: false, configurable: true });
     return entries;
 }

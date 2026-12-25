@@ -241,6 +241,10 @@ describe("fff hybrid search", () => {
     expect(limited!.content[0].text.split("\n").filter((line) => line.endsWith(".TS"))).toHaveLength(1);
     expect(limited!.details?.resultLimitReached).toBe(1);
 
+    const exact = await fffGlob(dir, { pattern: "src/*.TS", limit: 1 }, undefined, ctx(dir));
+    expect(exact!.content[0].text).toBe("src/Upper.TS");
+    expect(exact!.details).toBeUndefined();
+
     const none = await fffGlob(dir, { pattern: "src/Absent/**/*.TS" }, undefined, ctx(dir));
     expect(none).toBeUndefined();
 

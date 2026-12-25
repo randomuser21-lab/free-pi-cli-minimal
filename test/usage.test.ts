@@ -118,7 +118,8 @@ describe("/usage command", () => {
     expect(legacy).toContain("today: 25% of your free daily allowance used");
     expect(legacy).not.toContain("$");
     expect(percentUsed(2.5, 10)).toBe(25);
-    expect(percentUsed(1, 0)).toBe(100);
+    expect(percentUsed(1, 0)).toBe(0);
+    expect(percentUsed(Number.NaN, 10)).toBe(0);
   });
 
   test("friendly status and network errors become error notices, never throws", async () => {

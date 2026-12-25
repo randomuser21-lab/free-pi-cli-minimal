@@ -38,9 +38,10 @@
     "build": "bun scripts/build.ts",
     "lint": "bun x biome check --error-on-warnings src test scripts",
     "lint:fix": "bun x biome check --write src test scripts",
-    "test": "bun scripts/patch-sdk.ts . && bun test --parallel",
+    "test": "bun scripts/patch-sdk.ts . && bun scripts/run-tests.ts",
     "typecheck": "bun x tsc --noEmit",
-    "prepublishOnly": "bun run build"
+    "prepublishOnly": "bun run build",
+    "shrinkwrap:update": "bun scripts/gen-shrinkwrap.ts"
   },
   "dependencies": {
     "@earendil-works/pi-ai": "1.2.0",

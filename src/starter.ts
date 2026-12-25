@@ -103,7 +103,7 @@ export function formatStarterMenu(choices: StarterChoice[]): string {
 
 /** Index picked by a key, "dismiss" for any other key, "abort" for Ctrl-C. */
 export function parseStarterKey(raw: string, count: number): number | "dismiss" | "abort" {
-  if (raw.includes("\x03")) return "abort";
+  if (raw.includes("\x03") || raw.includes("\x04")) return "abort";
   // Only a lone key press picks; pasted text or a longer chunk that starts with a digit just skips.
   const n = Number(raw);
   return raw.length === 1 && Number.isInteger(n) && n >= 1 && n <= count ? n - 1 : "dismiss";

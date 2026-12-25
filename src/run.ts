@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { redactSecrets } from "@freepi/shared/secret-patterns";
 import "./secret-bip39";
-import { updateAllowanceCache } from "./allowance-counter";
+import { resetAllowanceCache, updateAllowanceCache } from "./allowance-counter";
 import {
   fetchMe,
   GuestUnavailableError,
@@ -129,7 +129,7 @@ export const GUEST_SIGNIN_PROMPT = `You're using Freepi as a guest. ${LOGIN_REWA
 export function parseGuestSigninKey(raw: string): "signin" | "guest" | "aborted" | undefined {
   if (raw === "\r" || raw === "\n") return "signin";
   if (raw === "\x1b") return "guest";
-  if (raw === "\x03") return "aborted";
+  if (raw === "" || raw === "\x03" || raw === "\x04") return "aborted";
   return undefined;
 }
 
@@ -725,11 +725,11 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
       if (pixel) {
         // Recreate the pixel when /login switches the JWT mid-session (Gravity identity/attribution must follow the account).
         const reset = (token: string) => {
+          resetAllowanceCache();
           try {
-            const next = deps.startGravityPixel?.(token);
-            if (next) getGravityContext = next;
+            pixel.updateToken?.(token);
           } catch {
-            // keep old getter; pixel is optional
+            // keep old identity; pixel is optional
           }
         };
         (pixel as GravityContextGetter & { reset?: (token: string) => void }).reset = reset;

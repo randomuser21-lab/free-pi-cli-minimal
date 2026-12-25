@@ -2,6 +2,7 @@
 // Fetches GET /me/stats with the CLI's own JWT and formats a plain-text notice.
 import { formatRefillEt, SLOW_LANE_NOTICE, usdToCredits } from "@freepi/shared/credits";
 import { friendlyStatus, friendlyThrown } from "./friendly-error";
+import { sanitizeText } from "./vendor/pi-ads/style";
 
 interface UsageFetchOptions {
   baseUrl: string;
@@ -71,15 +72,15 @@ const expiryDay = (iso: string): string =>
 
 /** Whole-percent share of today's free allowance spent (display only; never shows dollars). */
 export function percentUsed(spentUsd: number, capUsd: number): number {
-  if (!(capUsd > 0)) return 100;
+  if (!(capUsd > 0) || !Number.isFinite(spentUsd)) return 0;
   return Math.min(100, Math.max(0, Math.round((spentUsd / capUsd) * 100)));
 }
 
 function formatAccountLine(stats: UsageStats): string | undefined {
   if (stats.guest) return undefined;
-  const rawHandle = typeof stats.handle === "string" ? stats.handle.trim() : "";
+  const rawHandle = typeof stats.handle === "string" ? sanitizeText(stats.handle).trim() : "";
   const handle = rawHandle ? (rawHandle.startsWith("@") ? rawHandle : `@${rawHandle}`) : "";
-  const email = typeof stats.email === "string" ? stats.email.trim() : "";
+  const email = typeof stats.email === "string" ? sanitizeText(stats.email).trim() : "";
   if (handle && email) return `account: ${handle} (${email})`;
   if (handle) return `account: ${handle}`;
   if (email) return `account: ${email}`;
@@ -87,7 +88,7 @@ function formatAccountLine(stats: UsageStats): string | undefined {
 }
 
 function formatSubscriptionLine(sub: NonNullable<UsageStats["subscription"]>): string {
-  const raw = sub.period_end ?? "";
+  const raw = sub.period_end ? sanitizeText(sub.period_end) : "";
   const endDate = new Date(raw);
   const dateLabel = Number.isNaN(endDate.getTime())
     ? raw
@@ -95,7 +96,8 @@ function formatSubscriptionLine(sub: NonNullable<UsageStats["subscription"]>): s
   const verb = sub.source === "stripe_sub" && !sub.cancel_at_period_end ? "renews" : "ends";
   const adFree = sub.ad_free ?? (sub.plan_id === "pro" || sub.plan_id === "max");
   const details = adFree ? `ad-free, ${verb} ${dateLabel}` : `${verb} ${dateLabel}`;
-  return `plan: ${sub.plan_name ?? sub.plan_id ?? "subscription"} (${details})`;
+  const planName = sanitizeText(sub.plan_name ?? sub.plan_id ?? "subscription");
+  return `plan: ${planName} (${details})`;
 }
 
 function formatDailyLine(stats: UsageStats): string | undefined {
@@ -133,7 +135,7 @@ export function formatUsage(stats: UsageStats): string {
   const lines: string[] = [];
   const account = formatAccountLine(stats);
   if (account) lines.push(account);
-  if (typeof stats.tier === "string" && stats.tier) lines.push(`tier: ${stats.tier}`);
+  if (typeof stats.tier === "string" && stats.tier) lines.push(`tier: ${sanitizeText(stats.tier)}`);
   if (stats.subscription) lines.push(formatSubscriptionLine(stats.subscription));
 
   const daily = formatDailyLine(stats);
@@ -150,7 +152,8 @@ export function formatUsage(stats: UsageStats): string {
   if (stats.lane === "fallback") lines.push(SLOW_LANE_NOTICE);
 
   if (tiered) {
-    lines.push(`Premium credits do not reset.${stats.premium_get_line ? ` ${stats.premium_get_line}` : ""}`);
+    const getLine = stats.premium_get_line ? sanitizeText(stats.premium_get_line) : "";
+    lines.push(`Premium credits do not reset.${getLine ? ` ${getLine}` : ""}`);
   } else {
     const credit =
       typeof stats.credit_credits === "number"

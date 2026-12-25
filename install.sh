@@ -27,7 +27,7 @@ BUN_VERSION="${FREEPI_BUN_VERSION:-1.5.0}"
 if ! command -v bun >/dev/null 2>&1; then
   if [ ! -x "$HOME/.bun/bin/bun" ]; then
     echo "Installing Bun v$BUN_VERSION..."
-    curl -fsSL https://bun.sh/install | bash -s "bun-v$BUN_VERSION" || die "could not install Bun v$BUN_VERSION"
+    curl --proto '=https' --tlsv1.2 -fsSL https://bun.sh/install | bash -s "bun-v$BUN_VERSION" || die "could not install Bun v$BUN_VERSION"
   fi
   export PATH="$HOME/.bun/bin:$PATH"
 fi
@@ -72,7 +72,10 @@ SRC_MARKER="$SRC_DIR/.free-pi-cli-src"
 if [ -e "$SRC_DIR" ] || [ -L "$SRC_DIR" ]; then
   # Only ever update a source folder this installer created. An arbitrary existing folder is never removed or reset.
   [ -d "$SRC_DIR/.git" ] || die "refusing to use $SRC_DIR: it exists but is not a free-pi-cli git checkout (set FREEPI_SRC_DIR to another folder)"
-  if [ -n "$(git -C "$SRC_DIR" status --porcelain -- . ':(exclude).free-pi-cli-src' 2>/dev/null || true)" ]; then
+  if ! status_out="$(git -C "$SRC_DIR" status --porcelain -- . ':(exclude).free-pi-cli-src' 2>/dev/null)"; then
+    die "refusing to reset $SRC_DIR: git status failed (is it a healthy checkout?)"
+  fi
+  if [ -n "$status_out" ]; then
     die "refusing to reset $SRC_DIR: it has uncommitted changes (use the default SRC_DIR or commit/stash them)"
   fi
   origin_url="$(git -C "$SRC_DIR" remote get-url origin 2>/dev/null || true)"
@@ -105,7 +108,7 @@ esac
 # The default build uses Bun --aot (faster startup, lower CPU/RAM); set FREEPI_FAST=1
 # (or FREEPI_AOT=0) to force the fast --minify --splitting fallback build.
 # Bump CACHE_VERSION when the SDK patches or the cached runtime layout change.
-CACHE_VERSION=19
+CACHE_VERSION=20
 commit="$(git -C "$SRC_DIR" rev-parse --short=12 HEAD)"
 build_kind="aot"
 if [ "${FREEPI_FAST:-0}" = "1" ] || [ "${FREEPI_AOT:-1}" = "0" ]; then

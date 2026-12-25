@@ -108,7 +108,7 @@ import { createRtkRewriteExtension } from "./rtk";
 import { installSafeUrlOpen } from "./safe-url-open";
 import { createSavedCreditsGuard, fetchSavedCreditBalances, type SavedCreditsGuard } from "./saved-credits";
 import { createSessionAuth, type SessionAuth } from "./session-auth";
-import { installSessionResilience } from "./session-resilience";
+import { installSessionResilience, setSessionResilienceNoticeSink } from "./session-resilience";
 import { createSharedMeFetcher, withTimeout } from "./shared-me";
 import { createSkillToolExtension, SKILL_TOOL_NAME } from "./skill-tool";
 import { detectStackSkills } from "./stack-skills";
@@ -1351,9 +1351,7 @@ export function installPiPatches(mode: object, p: InstallPiPatchesOptions): { mo
   );
   installTuiPerfGuards(mode, collapseHandle);
   installWidthGuard(mode);
-  installSessionResilience({
-    onNotice: (msg) => (mode as { showWarning?: (m: string) => void }).showWarning?.(msg),
-  });
+  setSessionResilienceNoticeSink((msg) => (mode as { showWarning?: (m: string) => void }).showWarning?.(msg));
   if (p.bottomPin) installBottomPin(mode);
   installPiWording(mode);
   return { modelAllowanceInstalled };
@@ -1363,8 +1361,6 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
   process.env.PI_CODING_AGENT_DIR = opts.agentDir;
   await brandMcpSignIn();
   ensureManagedToolsBinaries(opts.agentDir);
-  // Brand OAuth registration for in-session /mcp login as well as the CLI command.
-  await brandMcpSignIn();
   installSessionResilience();
   const cwd = process.cwd();
   const sessionDir = getSessionDir(cwd, opts.agentDir);
@@ -1484,9 +1480,8 @@ export async function launchPi(opts: LaunchOptions): Promise<string> {
         }) as typeof process.exit;
         try {
           await originalShutdown(options);
-        } catch (err) {
+        } finally {
           process.exit = realExit;
-          throw err;
         }
       };
     }

@@ -7,6 +7,8 @@ describe("parseGuestSigninKey", () => {
     expect(parseGuestSigninKey("\n")).toBe("signin");
     expect(parseGuestSigninKey("\x1b")).toBe("guest");
     expect(parseGuestSigninKey("\x03")).toBe("aborted");
+    expect(parseGuestSigninKey("\x04")).toBe("aborted");
+    expect(parseGuestSigninKey("")).toBe("aborted");
     expect(parseGuestSigninKey("x")).toBeUndefined();
     expect(parseGuestSigninKey("\x1b[A")).toBeUndefined();
   });

@@ -304,7 +304,7 @@ describe("SDK patch script", () => {
     expect(install).toContain("scripts/patch-sdk.ts");
     expect(install).toContain("scripts/build-runtime.ts");
     expect(install).toContain("rtk-oss-");
-    expect(install).toContain("CACHE_VERSION=19");
+    expect(install).toContain("CACHE_VERSION=20");
     expect(install).toContain("CARGO_PROFILE_RELEASE_LTO=fat");
     expect(install).toContain("CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1");
     expect(install).toContain("-C target-cpu=native");
@@ -361,5 +361,17 @@ describe("compiled binary autoload guard", () => {
     expect(run.exitCode).toBe(0);
     expect(JSON.parse(run.stdout.toString().trim())).toEqual({ env: null });
     expect(existsSync(join(poison, "preload-ran.txt"))).toBe(false);
+  });
+});
+
+describe("installer and CI invariants", () => {
+  test("CI Bun version matches install.sh and validates shell syntax", () => {
+    const install = readFileSync("install.sh", "utf8");
+    const ci = readFileSync(".github/workflows/ci.yml", "utf8");
+    const match = install.match(/BUN_VERSION="\$\{FREEPI_BUN_VERSION:-([^}]+)\}"/);
+    expect(match?.[1]).toBe("1.5.0");
+    expect(ci).toContain(`bun-version: "${match![1]}"`);
+    expect(ci).toContain("bash -n install.sh");
+    expect(ci).not.toContain("FREEPI_SANDBOX_TESTS");
   });
 });
