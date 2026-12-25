@@ -415,40 +415,51 @@ function secretValues(agentDir: string): string[] {
  * those files with "[redacted]". This is what keeps a search of $HOME, / or ~/.free-pi from showing credentials.
  */
 function credentialOutputFilter(agentDir: string): (text: string, values?: readonly string[]) => string {
+  let tailRe: RegExp | undefined;
+  let tailsAt = 0;
+  const encodedCache = new Map<string, string[]>();
   return (text: string, values: readonly string[] = secretValues(agentDir)) => {
     let out = text;
-    const tails = [
-      ...new Set(
-        credentialFiles(agentDir)
-          .flatMap((f) => {
-            const parts = f.split("/").filter(Boolean);
-            return [parts.slice(-2).join("/"), parts.at(-1) ?? ""];
-          })
-          .filter(Boolean),
-      ),
-    ];
-    const tailRe = new RegExp(
-      `(?:^|[\\s/"'])(?:${tails.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?=$|[\\s:"',])`,
-      "i",
-    );
+    const now = Date.now();
+    if (!tailRe || now - tailsAt > 1_000) {
+      const tails = [
+        ...new Set(
+          credentialFiles(agentDir)
+            .flatMap((f) => {
+              const parts = f.split("/").filter(Boolean);
+              return [parts.slice(-2).join("/"), parts.at(-1) ?? ""];
+            })
+            .filter(Boolean),
+        ),
+      ];
+      tailRe = tails.length
+        ? new RegExp(
+            `(?:^|[\\s/"'])(?:${tails.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?=$|[\\s:"',])`,
+            "i",
+          )
+        : undefined;
+      tailsAt = now;
+    }
     // Preserve the original line-drop behavior, but avoid split/join allocations when no credential path appears.
-    if (tailRe.test(out)) {
+    if (tailRe?.test(out)) {
       out = out
         .split("\n")
-        .filter((line) => !tailRe.test(line))
+        .filter((line) => !tailRe!.test(line))
         .join("\n");
     }
     for (const v of values) {
-      // Most outputs contain no credential value: includes() avoids split/join copies on every tool result.
-      const variants = new Set<string>([v]);
-      try {
-        const buf = Buffer.from(v, "utf8");
-        variants.add(buf.toString("base64"));
-        variants.add(buf.toString("base64url"));
-        variants.add(buf.toString("hex"));
-        variants.add(buf.toString("hex").toUpperCase());
-        variants.add(buf.toString("base64").replace(/=+$/, ""));
-      } catch {}
+      let variants = encodedCache.get(v);
+      if (!variants) {
+        variants = [v];
+        try {
+          const buf = Buffer.from(v, "utf8");
+          const b64 = buf.toString("base64");
+          const hex = buf.toString("hex");
+          variants.push(b64, buf.toString("base64url"), hex, hex.toUpperCase(), b64.replace(/=+$/, ""));
+        } catch {}
+        if (encodedCache.size > 128) encodedCache.clear();
+        encodedCache.set(v, variants);
+      }
       for (const encoded of variants) {
         if (encoded.length >= 8 && out.includes(encoded)) out = out.split(encoded).join("[redacted]");
       }

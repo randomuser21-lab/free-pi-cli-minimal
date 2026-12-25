@@ -80,7 +80,7 @@ export interface RunDeps {
   promptConsent: (text?: string) => Promise<boolean>;
   /** Best-effort browser open; must never throw. May return (or resolve) false when the open failed. */
   openBrowser: (url: string) => unknown;
-  sleep: (ms: number) => Promise<void>;
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   launchPi: (opts: LaunchOptions) => Promise<string | void>;
   /**
    * Optional warm-up of the SDK-heavy pi-launch module while the startup version
@@ -299,7 +299,7 @@ async function stampIssuer(credentialsPath: string, token: string, issuer: strin
 
 export async function run(deps: RunDeps, argv: readonly string[] = process.argv): Promise<number> {
   argv = userArgv(argv);
-  const resumeFlags = parseResumeFlags(argv);
+  const resumeFlags = parseResumeFlags(argv, true);
   if (resumeFlags.sessionError) {
     deps.log(resumeFlags.sessionError);
     return 1;
@@ -728,7 +728,8 @@ export async function run(deps: RunDeps, argv: readonly string[] = process.argv)
         const reset = (token: string) => {
           resetAllowanceCache();
           try {
-            pixel.updateToken?.(token);
+            (pixel as GravityContextGetter & { reset?: (token: string) => void }).reset?.(token) ??
+              pixel.updateToken?.(token);
           } catch {
             // keep old identity; pixel is optional
           }

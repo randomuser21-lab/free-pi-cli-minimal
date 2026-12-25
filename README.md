@@ -37,22 +37,28 @@ complete, verified and efficient installed runtime.
 
 ```sh
 free-pi-cli                 # start the agent
-free-pi-cli -c              # resume the last session in this folder
-free-pi-cli --session <id>  # resume a specific session
+free-pi-cli -c, --resume    # resume the last session in this folder
+free-pi-cli --session <id>  # resume a specific session (also --session=<id>)
 free-pi-cli --new           # start a new session
-free-pi-cli --model <id>    # start on a model and keep it as default
+free-pi-cli --model <id>    # start on a model and keep it as default (also --model=<id>)
 free-pi-cli --device-login  # sign in with a GitHub device code
 free-pi-cli logout          # sign out everywhere (revokes server-side, then clears the token)
 free-pi-cli mcp <command>   # manage your own MCP servers
-free-pi-cli --version       # print the CLI version
-free-pi-cli --help
+free-pi-cli --version       # print the CLI version (also -v)
+free-pi-cli --help          # show help (also -h or help)
 ```
 
 Environment: `FREEPI_BASE_URL` (override the backend URL), `FREEPI_DEVICE_LOGIN=1`,
 `FREEPI_NO_GRAVITY_PIXEL=1`, `FREEPI_RTK=0`/`RTK_DISABLED=1` (disable bash output
-rewriting), `FREEPI_SOURCE_TOOLS=0` (skip local Rust helper builds in the installer).
+rewriting), `FREEPI_SOURCE_TOOLS=0` (skip local Rust helper builds in the installer),
+`FREEPI_FFF=0` (disable the fff grep/find backend), `FREEPI_NO_INTRO=1`
+(skip the first-run intro), `FREEPI_KEEP_ENV_PROVIDERS=1` (show your own
+environment providers in `/model`), `FREEPI_FAST=1`/`FREEPI_AOT=0` (installer
+build fallback). Installer knobs: `FREEPI_INSTALL_DIR`, `FREEPI_SRC_DIR`,
+`FREEPI_REPO_URL`, `FREEPI_BRANCH`, `FREEPI_BUN_VERSION`,
+`FREEPI_BUILD_CACHE`.
 
-On first run you accept the terms and sign in on freepi.ai. Settings and your
+On first run you accept the terms and start a short guest trial; you can sign in on freepi.ai at any time (run `/login` or start the browser sign-in). Settings and your
 sign-in live in `~/.free-pi/agent`. Inside a session, `/usage` shows your
 remaining allowance and credits.
 

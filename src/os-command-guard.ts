@@ -8,7 +8,7 @@ export interface DestructiveOsCommandMatch {
   matchedCommand: string;
 }
 
-const MAX_WRAPPER_DEPTH = 4;
+const MAX_WRAPPER_DEPTH = 32;
 
 /** Split a shell command into segments on unquoted `;`, `&&`, `||`, `|`, `&`, and newlines. */
 function splitShellSegments(command: string): string[] {

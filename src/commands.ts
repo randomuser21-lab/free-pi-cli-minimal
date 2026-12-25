@@ -173,6 +173,7 @@ export async function closeOtherSession(opts: CreateCommandsOptions, ctx: Notify
       signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       ctx.ui.notify("Couldn't reset your session (the server said no) — try again in a moment.", "error");
       return;
     }
@@ -611,7 +612,6 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
       pi.on("input", async (event, ctx) => {
         const e = event as { source?: string; text?: string };
         const typed = (e.text ?? "").trimStart();
-        if (typed.startsWith("/") && !typed.startsWith("/skill:")) return { action: "continue" as const };
         if (e.source === "extension") {
           const branch = branchOf(ctx);
           if (!isFreePi(ctx.model) || privateMessageIndexes(branch as never).size === 0)
@@ -622,6 +622,7 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
           );
           return { action: "handled" as const };
         }
+        if (typed.startsWith("/") && !typed.startsWith("/skill:")) return { action: "continue" as const };
         if (await confirmPrivateSend(ctx, "Sending your message")) return { action: "continue" as const };
         if (e.text) ctx.ui.setEditorText(e.text);
         ctx.ui.notify(

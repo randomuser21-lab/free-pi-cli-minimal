@@ -40,7 +40,28 @@ function hasOutputRedirect(command: string): boolean {
       quote = ch;
       continue;
     }
-    if (ch === ">") return true;
+    if (ch === ">") {
+      let j = i + 1;
+      if (command[j] === ">") j++;
+      // `>|` is the clobber operator; treat like a plain redirect.
+      if (command[j] === "|") j++;
+      while (j < command.length && /[ \t]/.test(command[j]!)) j++;
+      // fd duplication (`2>&1`, `>&2`) does not write a file.
+      if (command[j] === "&" && /[0-9-]/.test(command[j + 1] ?? "")) {
+        i = j + 1;
+        while (i + 1 < command.length && /[0-9]/.test(command[i + 1]!)) i++;
+        continue;
+      }
+      if (command[j] === "&") j++;
+      let target = "";
+      while (j < command.length && !/[\s;|&<>()]/.test(command[j]!)) target += command[j++];
+      // `/dev/null` (and the std streams) cannot leak output to disk.
+      if (target === "/dev/null" || target === "/dev/stderr" || target === "/dev/stdout" || target === "-") {
+        i = j - 1;
+        continue;
+      }
+      return true;
+    }
   }
   return false;
 }

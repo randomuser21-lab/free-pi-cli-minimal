@@ -1,4 +1,6 @@
 // /status: the same record as freepi.ai/status (GET /stats/status on the server), as text. No sign-in, no model turn.
+import { sanitizeText } from "./vendor/pi-ads/style";
+
 const PAGE = "freepi.ai/status";
 const TIMEOUT_MS = 8_000;
 const NAMES: Record<string, string> = {
@@ -18,23 +20,28 @@ interface Feed {
   incidents: { service: string; started_at: string; ended_at: string | null }[];
 }
 
-const utc = (iso: string): string => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+const utc = (iso: string): string => `${sanitizeText(iso).slice(0, 10)} ${sanitizeText(iso).slice(11, 16)} UTC`;
 
 function formatStatus(feed: Feed): string {
   // Services this version does not know are left out: it has no name for them.
   const services = feed.services.filter((s) => NAMES[s.id]);
   const down = services.filter((s) => s.state === "down");
-  const head = down.length
-    ? `Outage: ${down.map((s) => NAMES[s.id]).join(", ")}`
-    : services.every((s) => s.state === "up")
-      ? "All systems operational"
-      : "Some services have no recent check";
+  const head =
+    services.length === 0
+      ? "No service status available"
+      : down.length
+        ? `Outage: ${down.map((s) => NAMES[s.id]).join(", ")}`
+        : services.every((s) => s.state === "up")
+          ? "All systems operational"
+          : "Some services have no recent check";
   const rows = services.map((s) => {
     const known = s.days.filter((d) => d !== null).length;
-    const uptime = s.uptime && known ? `${s.uptime}% uptime over ${known} day${known === 1 ? "" : "s"}` : "";
+    const uptimeText = s.uptime ? sanitizeText(s.uptime) : "";
+    const uptime = uptimeText && known ? `${uptimeText}% uptime over ${known} day${known === 1 ? "" : "s"}` : "";
     return `  ${NAMES[s.id]!.padEnd(15)}${(STATES[s.state] ?? UNKNOWN).padEnd(19)}${uptime}`.trimEnd();
   });
-  const lines = [`${head}${feed.checked_at ? ` (checked ${utc(feed.checked_at)})` : ""}`, "", ...rows];
+  const checked = typeof feed.checked_at === "string" && feed.checked_at ? ` (checked ${utc(feed.checked_at)})` : "";
+  const lines = [`${head}${checked}`, "", ...rows];
   const last = feed.incidents.find((i) => NAMES[i.service]);
   if (last) {
     const names = feed.incidents
@@ -54,11 +61,30 @@ export async function fetchStatusText(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: boolean; text: string }> {
   try {
-    const res = await fetchImpl(new URL("/stats/status", baseUrl), { signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!res.ok)
+    const res = await fetchImpl(new URL("/stats/status", baseUrl), {
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      redirect: "error",
+    });
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       return { ok: false, text: `Freepi answered, but its status record is not available right now. See ${PAGE}.` };
-    const feed = (await res.json()) as Feed;
-    if (!Array.isArray(feed?.services) || !Array.isArray(feed.incidents)) throw new Error("unexpected answer");
+    }
+    let feed: Feed;
+    try {
+      feed = (await res.json()) as Feed;
+    } catch {
+      return { ok: false, text: `Freepi's status record could not be read right now. See ${PAGE}.` };
+    }
+    if (
+      !feed ||
+      typeof feed !== "object" ||
+      !Array.isArray(feed.services) ||
+      !Array.isArray(feed.incidents) ||
+      !feed.services.every((s) => s && typeof s.id === "string" && Array.isArray(s.days)) ||
+      !feed.incidents.every((i) => i && typeof i.service === "string" && typeof i.started_at === "string")
+    ) {
+      return { ok: false, text: `Freepi's status record could not be read right now. See ${PAGE}.` };
+    }
     return { ok: true, text: formatStatus(feed) };
   } catch {
     return { ok: false, text: `Couldn't reach Freepi. Check your internet connection, then see ${PAGE} for outages.` };

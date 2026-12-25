@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const runTmp = mkdtempSync(join(tmpdir(), "freepi-test-run-"));
-const result = spawnSync(process.execPath, ["test", "--parallel"], {
+const result = spawnSync(process.execPath, ["test", "--parallel", ...process.argv.slice(2)], {
   stdio: "inherit",
   env: { ...process.env, TMPDIR: runTmp },
 });

@@ -24,18 +24,24 @@ export function zstdSupportError(
   standalone = false,
 ): string | null {
   if (typeof zlibModule.createZstdDecompress === "function") return null;
-  const upgradeLine = standalone ? "reinstall free-pi-cli from a trusted folder:" : "Upgrade Node:";
-  const upgradeCmd = standalone
-    ? "curl -fsSL https://raw.githubusercontent.com/randomuser21-lab/free-pi-cli-minimal/main/install.sh | bash"
-    : `  nvm install 22     # then re-run:  free-pi-cli`;
+  if (standalone) {
+    return [
+      "free-pi-cli can't run on this system Node runtime.",
+      ``,
+      "This standalone binary needs zstd-compressed responses support that the system runtime lacks.",
+      "reinstall free-pi-cli from a trusted folder:",
+      ``,
+      "curl -fsSL https://raw.githubusercontent.com/randomuser21-lab/free-pi-cli-minimal/main/install.sh | bash",
+    ].join("\n");
+  }
   return [
     `free-pi-cli can't run on Node ${nodeVersion}.`,
     ``,
-    `Freepi needs Node with zstd support (Node >= 22.15, or >= 23.8 on the`,
-    `Current line) — older Node crashes mid-request inside the agent. ${upgradeLine}`,
+    "Freepi needs Node with zstd support (Node >= 22.15, or >= 23.8 on the",
+    "Current line) — older Node crashes mid-request inside the agent. Upgrade Node:",
     ``,
-    upgradeCmd,
+    "  nvm install 22     # then re-run:  free-pi-cli",
     ``,
-    `(or update your system Node to the latest LTS.)`,
+    "(or update your system Node to the latest LTS.)",
   ].join("\n");
 }

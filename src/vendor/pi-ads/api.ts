@@ -137,10 +137,9 @@ function textParts(content: unknown): string {
  * a secret cut in half no longer matches its patterns (the CLI redactor is weaker than the server's), and secrets have no spaces.
  */
 function cut(redact: (t: string) => string, text: string): string {
-  // Bound the redaction work on huge messages while keeping a margin past the 1000-char cap so a
-  // secret straddling the cut still matches its pattern.
-  const bounded = text.length > AD_CONTEXT_MAX_CHARS + 200 ? text.slice(0, AD_CONTEXT_MAX_CHARS + 200) : text;
-  const full = redact(bounded);
+  // Redact the full text: a secret beginning beyond any pre-cut window must still be removed,
+  // and a redaction replacement may expand text or remove a secret that crosses the cap.
+  const full = redact(text);
   const s = full.slice(0, AD_CONTEXT_MAX_CHARS);
   return full.length > s.length && /\S/.test(full[s.length]!) ? s.replace(/\S+$/, "").trimEnd() : s;
 }
@@ -189,7 +188,7 @@ export function privateMessageIndexes(entries: ReadonlyArray<SessionEntry>): Set
   const last = entries[entries.length - 1];
   if (last && typeof last === "object") {
     const hit = privCache.get(last);
-    if (hit && hit.length === entries.length) return hit.priv;
+    if (hit && hit.length === entries.length) return new Set(hit.priv);
   }
   const out = new Set<number>();
   let pending: number[] = [];

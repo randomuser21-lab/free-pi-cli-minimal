@@ -138,15 +138,25 @@ export async function renderMeter(deps: AdsDeps, ctx: ExtensionContext, opts: Re
           : "";
       const parsedRefill = typeof me.refill_at === "string" ? new Date(me.refill_at) : undefined;
       const refill = parsedRefill && !Number.isNaN(parsedRefill.getTime()) ? parsedRefill : undefined;
-      const status = me.visible_allowance
-        ? formatVisibleAllowanceStatus({
+      const tiered = me.credit_tiers === true && typeof me.premium_credits === "number";
+      const status = tiered
+        ? formatTieredFooter({
             remaining: left,
-            bonusCredits: typeof me.bonus_credits === "number" ? me.bonus_credits : undefined,
+            regularWallet: me.regular_wallet_credits,
+            premium: me.premium_credits as number,
+            expiring: me.premium_expiring_credits,
+            expiresAt: me.premium_expires_at,
             refillAt: refill,
-            guest: me.guest === true,
           })
-        : `${left.toLocaleString("en-US")} free credits${bought}${me.lane === "wait" ? " · waiting for capacity" : ""}`;
-      ctx.ui.setStatus(METER_STATUS_KEY, theme.fg("muted", status));
+        : me.visible_allowance
+          ? formatVisibleAllowanceStatus({
+              remaining: left,
+              bonusCredits: typeof me.bonus_credits === "number" ? me.bonus_credits : undefined,
+              refillAt: refill,
+              guest: me.guest === true,
+            })
+          : `${left.toLocaleString("en-US")} free credits${bought}${me.lane === "wait" ? " · waiting for capacity" : ""}`;
+      ctx.ui.setStatus(METER_STATUS_KEY, reward ?? theme.fg("muted", status));
     }
     return;
   }

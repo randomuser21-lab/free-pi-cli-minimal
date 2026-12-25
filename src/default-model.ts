@@ -4,7 +4,7 @@
 // This storage keeps the in-memory behavior and mirrors default-model + thinking-level keys
 // to one small file in the free-pi agent dir; startup reads them back and checks the saved
 // model still exists and is available in the catalog.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { atomicRenameSync } from "./atomic-rename";
 import { PROVIDER_NAME } from "./provider";
@@ -60,7 +60,12 @@ function writeSavedState(agentDir: string, state: SavedDefaultModel): void {
   const tmp = `${path}.${process.pid}.tmp`;
   try {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    writeFileSync(tmp, JSON.stringify(out));
+    writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });
+    try {
+      chmodSync(tmp, 0o600);
+    } catch {
+      // Best effort on platforms without POSIX modes.
+    }
     atomicRenameSync(tmp, path);
   } catch {
     try {

@@ -298,9 +298,8 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
             const token = await Promise.resolve(deps.getToken()).catch(() => undefined);
             if (token === launchToken && Date.now() - launchAt < LAUNCH_AD_MAX_AGE_MS) return;
           } else {
-            // The slow launch ad's response is now stale: invalidate its turn so its token is never
-            // attached to a later request, and request an ad for the first message below.
-            startTurn();
+            // The slow launch ad's response is now stale: mark its turn stale so its token is never
+            // attached to a later request; the startTurn() below requests an ad for the first message.
           }
         }
         startTurn();

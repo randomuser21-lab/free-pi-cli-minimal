@@ -25,6 +25,9 @@ Environment:
   FREEPI_NO_GRAVITY_PIXEL=1  do not run Gravity's ad-measurement pixel
   RTK_DISABLED=1, FREEPI_RTK=0  disable bash command output rewriting
   FREEPI_SOURCE_TOOLS=0     skip local Rust helper compilation in the installer
+  FREEPI_FFF=0              disable the fff grep/find backend
+  FREEPI_NO_INTRO=1         skip the first-run intro
+  FREEPI_KEEP_ENV_PROVIDERS=1  show your own environment providers in /model
 `.trim();
 
 export function versionLine(): string {

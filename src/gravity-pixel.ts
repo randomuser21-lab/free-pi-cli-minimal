@@ -55,6 +55,8 @@ export interface GravityContextGetter {
   whenReady?: () => Promise<void>;
   /** Update the user id carried in the Gravity context after an in-session account switch. */
   updateToken?: (jwt: string) => void;
+  /** Reset visitor/session identity and reload the pixel for a new account. */
+  reset?: (jwt: string) => void;
 }
 
 interface StartGravityPixelOptions {
@@ -85,11 +87,13 @@ export function startGravityPixel(
   }
   const userId = userIdFromJwt(jwt);
   if (!userId) return undefined;
-  let userHash = createHash("sha256").update(userId).digest("hex");
+  let userHash: string | undefined = createHash("sha256").update(userId).digest("hex");
 
   let sdk: GravitySdk | undefined;
   let pixel: ReturnType<GravitySdk["gravityPixel"]> | undefined;
   let ready: Promise<void> | undefined;
+  let generation = 0;
+  let fallbackSessionId = randomUUID();
   // start() sets the Gravity session before its initial network POST, but the POST itself has no
   // timeout. Wait briefly for the session so the first /ads/next carries the real Gravity ids,
   // without ever waiting for the network request to finish.
@@ -120,35 +124,34 @@ export function startGravityPixel(
     });
   const begin = (): Promise<void> => {
     if (ready) return ready;
+    const gen = ++generation;
     ready = (async () => {
       try {
-        sdk = await load();
+        const loaded = await load();
+        if (gen !== generation) return;
+        sdk = loaded;
         const p = sdk.gravityPixel({ pixelId: GRAVITY_PIXEL_ID, appName: "free-pi", storageDir });
         pixel = p;
         // Fire-and-forget: a hung network call (the SDK's start() POSTs with no timeout) cannot delay startup or ads.
+        // Keep the listener watcher until start settles: a 30s deadline could miss handlers added later and let
+        // the SDK's SIGINT handler call process.exit(0), bypassing pi's terminal restore.
         const stopWatching = dropPixelSignalHandlers();
-        const watchDeadline = setTimeout(stopWatching, 30_000);
-        watchDeadline.unref?.();
         let started: Promise<unknown>;
         try {
           started = Promise.resolve(p.start());
         } catch {
-          clearTimeout(watchDeadline);
           stopWatching();
-          pixel = undefined;
+          if (gen === generation) pixel = undefined;
           return;
         }
         void started
           .catch(() => {
-            pixel = undefined;
+            if (gen === generation) pixel = undefined;
           })
-          .finally(() => {
-            clearTimeout(watchDeadline);
-            stopWatching();
-          });
+          .finally(stopWatching);
         await waitForPixelSession(p, started);
       } catch {
-        pixel = undefined;
+        if (gen === generation) pixel = undefined;
       }
     })();
     return ready;
@@ -157,19 +160,24 @@ export function startGravityPixel(
 
   // Until the pixel has a session (or if it fails), the context still goes out with a local session id, so
   // Gravity gets the SDK's device info from the first ad request instead of an empty device.
-  const fallbackSessionId = randomUUID();
   const getter = (() => {
     if (!ready) void begin();
     try {
       if (!sdk) return undefined;
       const sessionId = pixel?.getSessionId();
-      const ctx = sdk.gravityContext({
-        sessionId: sessionId || fallbackSessionId,
-        user:
-          sessionId && pixel
-            ? { userId: userHash, gruid: pixel.getVisitorId(), grclid: pixel.getClickId(), graid: pixel.getGraid() }
-            : { userId: userHash },
-      });
+      const ctx = !userHash
+        ? sdk.gravityContext({ sessionId: sessionId || fallbackSessionId, user: { userId: "" } })
+        : sessionId && pixel
+          ? sdk.gravityContext({
+              sessionId,
+              user: {
+                userId: userHash,
+                gruid: pixel.getVisitorId(),
+                grclid: pixel.getClickId(),
+                graid: pixel.getGraid(),
+              },
+            })
+          : sdk.gravityContext({ sessionId: fallbackSessionId, user: { userId: userHash } });
       const encoded = Buffer.from(JSON.stringify(ctx)).toString("base64url");
       return encoded.length <= GRAVITY_CONTEXT_MAX_BYTES ? encoded : undefined;
     } catch {
@@ -179,7 +187,16 @@ export function startGravityPixel(
   getter.whenReady = begin;
   getter.updateToken = (nextJwt: string) => {
     const nextUser = userIdFromJwt(nextJwt);
-    if (nextUser) userHash = createHash("sha256").update(nextUser).digest("hex");
+    const nextHash = nextUser ? createHash("sha256").update(nextUser).digest("hex") : undefined;
+    if (nextHash === userHash) return;
+    // A different account (or an anonymous token) must not inherit the previous identity or visitor/session ids.
+    userHash = nextHash;
+    fallbackSessionId = randomUUID();
+    sdk = undefined;
+    pixel = undefined;
+    ready = undefined;
+    void begin();
   };
+  getter.reset = getter.updateToken;
   return getter;
 }

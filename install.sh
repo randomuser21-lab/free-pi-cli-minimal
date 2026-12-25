@@ -27,7 +27,7 @@ BUN_VERSION="${FREEPI_BUN_VERSION:-1.5.0}"
 if ! command -v bun >/dev/null 2>&1; then
   if [ ! -x "$HOME/.bun/bin/bun" ]; then
     echo "Installing Bun v$BUN_VERSION..."
-    curl --proto '=https' --tlsv1.2 -fsSL https://bun.sh/install | bash -s "bun-v$BUN_VERSION" || die "could not install Bun v$BUN_VERSION"
+    curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://bun.sh/install | bash -s "bun-v$BUN_VERSION" || die "could not install Bun v$BUN_VERSION"
   fi
   export PATH="$HOME/.bun/bin:$PATH"
 fi
@@ -108,7 +108,7 @@ esac
 # The default build uses Bun --aot (faster startup, lower CPU/RAM); set FREEPI_FAST=1
 # (or FREEPI_AOT=0) to force the fast --minify --splitting fallback build.
 # Bump CACHE_VERSION when the SDK patches or the cached runtime layout change.
-CACHE_VERSION=20
+CACHE_VERSION=21
 commit="$(git -C "$SRC_DIR" rev-parse --short=12 HEAD)"
 build_kind="aot"
 if [ "${FREEPI_FAST:-0}" = "1" ] || [ "${FREEPI_AOT:-1}" = "0" ]; then
@@ -279,7 +279,7 @@ version_at_least_1_96() {
 install_rustup() {
   local tmp_init
   tmp_init="$(mktemp -d)"
-  if curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$tmp_init/rustup-init.sh" 2>/dev/null; then
+  if curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$tmp_init/rustup-init.sh" 2>/dev/null; then
     sh "$tmp_init/rustup-init.sh" -y --profile minimal --default-toolchain stable >/dev/null 2>&1 || true
   fi
   rm -rf "$tmp_init"
@@ -496,15 +496,15 @@ runtime_old="${runtime}.old.$$"
 rm -rf "$runtime_old"
 if [ -e "$runtime" ]; then mv "$runtime" "$runtime_old"; fi
 if ! mv "$runtime_tmp" "$runtime"; then
-  if [ -e "$runtime_old" ]; then mv "$runtime_old" "$runtime"; fi
   die "failed to publish runtime assets"
 fi
 runtime_tmp=""
 # Verify the staged binary against the staged runtime before replacing the installation.
 PI_PACKAGE_DIR="$runtime" "$tmp" --version >/dev/null 2>&1 || die "installed binary failed its startup check"
 if [ -e "$dir/photon_rs_bg.wasm" ]; then
-  photon_old="$dir/.photon_rs_bg.wasm.old.$$"
-  cp -p "$dir/photon_rs_bg.wasm" "$photon_old"
+  photon_backup="$dir/.photon_rs_bg.wasm.old.$$"
+  cp -p "$dir/photon_rs_bg.wasm" "$photon_backup" || die "could not back up photon wasm"
+  photon_old="$photon_backup"
 fi
 if ! mv -f "$photon_tmp" "$dir/photon_rs_bg.wasm"; then
   die "failed to publish photon wasm"

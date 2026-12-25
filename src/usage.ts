@@ -88,7 +88,7 @@ function formatAccountLine(stats: UsageStats): string | undefined {
 }
 
 function formatSubscriptionLine(sub: NonNullable<UsageStats["subscription"]>): string {
-  const raw = sub.period_end ? sanitizeText(sub.period_end) : "";
+  const raw = typeof sub.period_end === "string" ? sanitizeText(sub.period_end) : "";
   const endDate = new Date(raw);
   const dateLabel = Number.isNaN(endDate.getTime())
     ? raw
@@ -96,7 +96,8 @@ function formatSubscriptionLine(sub: NonNullable<UsageStats["subscription"]>): s
   const verb = sub.source === "stripe_sub" && !sub.cancel_at_period_end ? "renews" : "ends";
   const adFree = sub.ad_free ?? (sub.plan_id === "pro" || sub.plan_id === "max");
   const details = adFree ? `ad-free, ${verb} ${dateLabel}` : `${verb} ${dateLabel}`;
-  const planName = sanitizeText(sub.plan_name ?? sub.plan_id ?? "subscription");
+  const planRaw = [sub.plan_name, sub.plan_id].find((x): x is string => typeof x === "string" && x.trim() !== "");
+  const planName = sanitizeText(planRaw ?? "subscription");
   return `plan: ${planName} (${details})`;
 }
 
@@ -110,7 +111,13 @@ function formatDailyLine(stats: UsageStats): string | undefined {
   if (typeof remaining === "number") {
     return `credits: ${n(remaining)} left today${refill ? ` · refills ${refill}` : ""}`;
   }
-  if (typeof stats.spent_usd_today === "number" && typeof stats.cap_usd_today === "number") {
+  if (
+    typeof stats.spent_usd_today === "number" &&
+    typeof stats.cap_usd_today === "number" &&
+    Number.isFinite(stats.cap_usd_today) &&
+    stats.cap_usd_today > 0 &&
+    Number.isFinite(stats.spent_usd_today)
+  ) {
     return `today: ${percentUsed(stats.spent_usd_today, stats.cap_usd_today)}% of your free daily allowance used`;
   }
   return undefined;
@@ -152,7 +159,7 @@ export function formatUsage(stats: UsageStats): string {
   if (stats.lane === "fallback") lines.push(SLOW_LANE_NOTICE);
 
   if (tiered) {
-    const getLine = stats.premium_get_line ? sanitizeText(stats.premium_get_line) : "";
+    const getLine = typeof stats.premium_get_line === "string" ? sanitizeText(stats.premium_get_line) : "";
     lines.push(`Premium credits do not reset.${getLine ? ` ${getLine}` : ""}`);
   } else {
     const credit =

@@ -193,7 +193,14 @@ export function installPastePolish(mode: object, opts: PastePolishOptions = {}):
       ) {
         // Match pi's "paste a path after a word" spacing rule before inserting the marker.
         const current = typeof editor.getText === "function" ? editor.getText() : "";
-        const needsSpace = /^[/~.]/.test(cleaned) && current.length > 0 && !/\s$/.test(current);
+        const cursor =
+          typeof (editor as { getCursor?: () => { line?: number; col?: number } }).getCursor === "function"
+            ? (editor as { getCursor: () => { line?: number; col?: number } }).getCursor()
+            : undefined;
+        const lineText = cursor && typeof cursor.line === "number" ? (current.split("\n")[cursor.line] ?? "") : current;
+        const beforeCursor = cursor && typeof cursor.col === "number" ? lineText.slice(0, cursor.col) : lineText;
+        // Match pi's own rule: add a space after a word char before a path-like paste.
+        const needsSpace = /^[/~.]/.test(cleaned) && /\w$/.test(beforeCursor);
         editor.pasteCounter += 1;
         const id = editor.pasteCounter;
         editor.pastes.set(id, cleaned);

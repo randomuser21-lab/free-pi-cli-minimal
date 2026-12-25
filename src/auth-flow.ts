@@ -646,10 +646,14 @@ export async function submitUserConsent(baseUrl: string, jwt: string, consentVer
     signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
     redirect: "error",
   });
-  if (res.status === 401) throw new UnauthorizedError();
+  if (res.status === 401) {
+    await res.body?.cancel().catch(() => {});
+    throw new UnauthorizedError();
+  }
   if (res.status === 426) throwIfUpgradeRequired(res.status, await readRefusal(res));
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
     throw new Error(`consent submission failed: HTTP ${res.status}`);
   }
+  await res.body?.cancel().catch(() => {});
 }

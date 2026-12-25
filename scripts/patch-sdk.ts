@@ -25,7 +25,7 @@ export interface PatchSdkOptions {
   skipBaselineVerification?: boolean;
 }
 
-export const PATCH_REVISION = 20;
+export const PATCH_REVISION = 21;
 export const PATCH_STATE_FILE = ".free-pi-patch-state.json";
 export const PATCHED_PROVIDER_HELPER = "@earendil-works/pi-ai/dist/providers/free-pi-models.js";
 export const EXTRA_PATCHED_FILES = [
@@ -2035,8 +2035,8 @@ const freePiCheckpointStride = 4096;
 const freePiCheckpointCache = new Map();
 function freePiCheckpointsFor(filePath, stat) {
     let entry = freePiCheckpointCache.get(filePath);
-    if (!entry || entry.mtimeMs !== stat.mtimeMs || entry.size !== stat.size) {
-        entry = { mtimeMs: stat.mtimeMs, size: stat.size, offsets: [], complete: false, totalLines: null };
+    if (!entry || entry.mtimeMs !== stat.mtimeMs || entry.ctimeMs !== stat.ctimeMs || entry.size !== stat.size || entry.ino !== stat.ino) {
+        entry = { mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, size: stat.size, ino: stat.ino, offsets: [], complete: false, totalLines: null };
         freePiCheckpointCache.set(filePath, entry);
         if (freePiCheckpointCache.size > 8) {
             const oldest = freePiCheckpointCache.keys().next().value;

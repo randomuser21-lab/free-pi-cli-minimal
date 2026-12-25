@@ -17,6 +17,7 @@ import { toolCostLine } from "./web-tools";
 
 type ToolMode = "compact" | "full" | "hidden";
 const TOOL_MODES: readonly ToolMode[] = ["compact", "full", "hidden"];
+let activeMode: ToolMode = "compact";
 const TOOLS_USAGE =
   "Usage: /tools compact|full|hidden  (compact: one line per tool call; full: every call in full; hidden: just a count)";
 
@@ -382,6 +383,7 @@ export function registerToolView(
   redraws: Map<string, () => void>;
 } {
   let mode = readToolMode(modePath);
+  activeMode = mode;
   let count = 0;
 
   // Each rendered call's redraw hook, so /tools can redraw rows already on screen.
@@ -462,7 +464,7 @@ export function registerToolView(
   if (!(render as { __freepiCompact?: boolean }).__freepiCompact) {
     const wrapped = function (this: { expanded?: boolean }, w: number): string[] {
       const lines = render.call(this, w);
-      return !this.expanded && lines[0] === "" ? lines.slice(1) : lines;
+      return activeMode !== "full" && !this.expanded && lines[0] === "" ? lines.slice(1) : lines;
     };
     (wrapped as { __freepiCompact?: boolean }).__freepiCompact = true;
     proto.render = wrapped as never;
@@ -591,5 +593,13 @@ export function registerToolView(
     },
   });
 
-  return { isPinned: (id: string) => pinned.has(id), getMode: () => mode, setMode: (m) => (mode = m), redraws };
+  return {
+    isPinned: (id: string) => pinned.has(id),
+    getMode: () => mode,
+    setMode: (m) => {
+      mode = m;
+      activeMode = m;
+    },
+    redraws,
+  };
 }

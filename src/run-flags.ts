@@ -18,8 +18,8 @@ interface ResumeFlags {
  * folder; `--new` starts fresh. A leftover positional is treated as a
  * prompt and skips any startup offer.
  */
-export function parseResumeFlags(argv: readonly string[]): ResumeFlags {
-  const args = userArgv(argv);
+export function parseResumeFlags(argv: readonly string[], alreadySliced = false): ResumeFlags {
+  const args = alreadySliced ? argv : userArgv(argv);
   let session: string | undefined;
   let sessionError: string | undefined;
   let continueLast = false;

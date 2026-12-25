@@ -23,12 +23,6 @@ export function createToolOutcomesExtension(): InlineExtension {
   return {
     name: "free-pi-tool-outcomes",
     factory(pi: ExtensionAPI) {
-      pi.on("session_start", () => {
-        failed.length = 0;
-        meta.length = 0;
-        metaBytes = 3;
-        evicted = false;
-      });
       pi.on("message_end", (event) => {
         const m = event.message as { role?: string; toolCallId?: string; isError?: boolean };
         if (m.role !== "toolResult" || !m.isError || !m.toolCallId || !/^[\w.:-]{1,100}$/.test(m.toolCallId)) return;
@@ -69,11 +63,8 @@ export function createToolOutcomesExtension(): InlineExtension {
       });
       pi.on("session_compact", () => {
         droppedMessages = pendingDropped;
-        // Compacted history drops old failures from context; rebuild the lists for the new window.
-        failed.length = 0;
-        meta.length = 0;
-        metaBytes = 3;
-        evicted = false;
+        // Keep the failure list: compaction may retain recent failed tool calls, and a reload must not
+        // forget failures still present in the loaded context.
       });
       pi.on("before_provider_headers", (event) => {
         if (!isFreePiRequest()) return; // Freepi metadata goes only to Freepi, decided per request

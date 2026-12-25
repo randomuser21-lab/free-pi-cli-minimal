@@ -66,7 +66,17 @@ async function main(): Promise<void> {
     credentialsPath: getCredentialsPath(agentDir),
     promptConsent: promptConsentInteractive,
     openBrowser,
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep: (ms, signal) =>
+      new Promise((resolve) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const done = () => {
+          if (timer) clearTimeout(timer);
+          signal?.removeEventListener("abort", done);
+          resolve();
+        };
+        timer = setTimeout(done, ms);
+        signal?.addEventListener("abort", done, { once: true });
+      }),
     // Defer the SDK-heavy pi launch module until the TUI is actually started: logout,
     // mcp, consent, sign-in and update checks stay light (no pi-coding-agent import).
     launchPi: async (opts: LaunchOptions) => {

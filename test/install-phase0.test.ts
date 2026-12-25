@@ -370,8 +370,8 @@ describe("compiled binary autoload guard", () => {
 
 describe("installer and CI invariants", () => {
   test("CI Bun version matches install.sh and validates shell syntax", () => {
-    const install = readFileSync("install.sh", "utf8");
-    const ci = readFileSync(".github/workflows/ci.yml", "utf8");
+    const install = readFileSync(join(import.meta.dir, "..", "install.sh"), "utf8");
+    const ci = readFileSync(join(import.meta.dir, "..", ".github/workflows/ci.yml"), "utf8");
     const match = install.match(/BUN_VERSION="\$\{FREEPI_BUN_VERSION:-([^}]+)\}"/);
     expect(match?.[1]).toBe("1.5.0");
     expect(ci).toContain(`bun-version: "${match![1]}"`);

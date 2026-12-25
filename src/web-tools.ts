@@ -3,7 +3,7 @@
 // daily allowance; this file only POSTs with the user's JWT and returns text.
 // Errors come back as text, never thrown. cost_usd stays in `details`, out of
 // model context.
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, Text } from "@earendil-works/pi-tui";
@@ -225,10 +225,17 @@ function saveFullToolText(prefix: string, fullText: string): string | undefined 
     } catch {}
     try {
       const entries = readdirSync(root)
-        .filter((name) => name.startsWith(`freepi-${prefix}-`))
-        .sort();
+        .map((name) => {
+          try {
+            return { name, mtime: statSync(join(root, name)).mtimeMs };
+          } catch {
+            return { name, mtime: 0 };
+          }
+        })
+        .sort((a, b) => a.mtime - b.mtime);
+      // Keep a global cap across all tool types, removing the oldest spills first.
       for (const old of entries.slice(0, Math.max(0, entries.length - (SPILL_KEEP - 1)))) {
-        rmSync(join(root, old), { recursive: true, force: true });
+        rmSync(join(root, old.name), { recursive: true, force: true });
       }
     } catch {}
     const dir = mkdtempSync(join(root, `freepi-${prefix}-`));

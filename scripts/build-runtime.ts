@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,9 +58,21 @@ export async function buildCodemodeWorker(root: string, outfile: string): Promis
 
 /** Copies the pi SDK's disk assets and embedded-wasm companions into one runtime directory. */
 export async function copyRuntimeAssets(root: string, runtimeDir: string): Promise<void> {
+  const staging = `${runtimeDir}.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`;
+  rmSync(staging, { recursive: true, force: true });
+  try {
+    await copyRuntimeAssetsInto(root, staging);
+    rmSync(runtimeDir, { recursive: true, force: true });
+    renameSync(staging, runtimeDir);
+  } catch (err) {
+    rmSync(staging, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+async function copyRuntimeAssetsInto(root: string, runtimeDir: string): Promise<void> {
   const piPkg = join(root, "node_modules", "@earendil-works", "pi-coding-agent");
   const piDist = join(piPkg, "dist");
-  rmSync(runtimeDir, { recursive: true, force: true });
   mkdirSync(runtimeDir, { recursive: true });
 
   mkdirSync(join(runtimeDir, "theme"), { recursive: true });
