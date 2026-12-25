@@ -894,7 +894,7 @@ describe("meter: one-turn purchase confirmation when credit_usd rises", () => {
     await renderMeter(deps(meAt(4)), ctx);
     expect(widgetCalls.at(-1)!.content).toEqual([creditAddedMessage(4)]);
     // Real $5-pack grant ($5.00) confirms as round credits, never the granted dollars.
-    expect(creditAddedMessage(5)).toBe("Payment received — 50,000 credits added to your balance.");
+    expect(creditAddedMessage(5)).toBe("50,000 credits added to your balance.");
     for (let i = 1; i < CONFIRM_TURNS; i++) {
       await renderMeter(deps(meAt(4)), ctx);
       expect(widgetCalls.at(-1)!.content).toEqual([creditAddedMessage(4)]);

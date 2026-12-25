@@ -91,7 +91,19 @@ async function postJsonRetry(
   opts: PostJsonOptions = {},
 ): Promise<Response> {
   const attempts = opts.attempts ?? 4;
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const sleep =
+    opts.sleep ??
+    ((ms: number, signal?: AbortSignal) =>
+      new Promise<void>((resolve) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const done = () => {
+          if (timer) clearTimeout(timer);
+          signal?.removeEventListener("abort", done);
+          resolve();
+        };
+        timer = setTimeout(done, ms);
+        signal?.addEventListener("abort", done, { once: true });
+      }));
   const retryOn = opts.retryOn ?? requestNeverProcessed;
   for (let attempt = 1; ; attempt++) {
     try {
@@ -322,13 +334,14 @@ export async function reportFunnelEvent(
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (opts.jwt) headers.authorization = `Bearer ${opts.jwt}`;
     const doFetch = opts.fetchImpl ?? fetch;
-    await doFetch(new URL("/telemetry/funnel", baseUrl), {
+    const res = await doFetch(new URL("/telemetry/funnel", baseUrl), {
       method: "POST",
       headers,
       body: JSON.stringify({ event, ...(opts.sessionId ? { session_id: opts.sessionId } : {}) }),
       signal: AbortSignal.timeout(2000),
       redirect: "error",
     });
+    await res.body?.cancel().catch(() => {});
   } catch {
     // Best-effort; never block login.
   }
@@ -380,7 +393,7 @@ export async function pollForToken(
   baseUrl: string,
   sessionId: string,
   interval: number,
-  sleep: (ms: number) => Promise<void>,
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>,
   opts: {
     deadline?: number;
     now?: () => number;
@@ -442,7 +455,7 @@ export async function pollForToken(
       opts.signal!.addEventListener("abort", onAbort, { once: true });
     });
     try {
-      await Promise.race([sleep(ms), aborted]);
+      await Promise.race([sleep(ms, opts.signal), aborted]);
     } finally {
       if (onAbort) opts.signal.removeEventListener("abort", onAbort);
     }
@@ -611,9 +624,15 @@ export async function fetchMe(
     signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT_MS),
     redirect: "error",
   });
-  if (res.status === 401) throw new UnauthorizedError();
+  if (res.status === 401) {
+    await res.body?.cancel().catch(() => {});
+    throw new UnauthorizedError();
+  }
   if (res.status === 426) throwIfUpgradeRequired(res.status, await readRefusal(res));
-  if (!res.ok) return null;
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    return null;
+  }
   const body = (await res.json().catch(() => undefined)) as MeSnapshot | undefined;
   return body ?? null;
 }
@@ -629,5 +648,8 @@ export async function submitUserConsent(baseUrl: string, jwt: string, consentVer
   });
   if (res.status === 401) throw new UnauthorizedError();
   if (res.status === 426) throwIfUpgradeRequired(res.status, await readRefusal(res));
-  if (!res.ok) throw new Error(`consent submission failed: HTTP ${res.status}`);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`consent submission failed: HTTP ${res.status}`);
+  }
 }

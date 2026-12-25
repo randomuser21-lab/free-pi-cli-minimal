@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 
 export const CONSENT_TEXT = `
 Freepi is free. In exchange, we show you ads (delivered with our partner Gravity, which receives ad interaction data) and may train on your data.
@@ -34,17 +34,15 @@ const receiptPath = (agentDir: string) => `${agentDir}/consent.json`;
 /** Local proof that this device's user accepted a consent version: written whenever the consent screen is accepted. */
 export async function saveConsentReceipt(agentDir: string, version = CONSENT_VERSION): Promise<void> {
   await mkdir(agentDir, { recursive: true, mode: 0o700 });
-  await writeFile(receiptPath(agentDir), JSON.stringify({ version, accepted_at: new Date().toISOString() }), {
-    mode: 0o600,
-  });
+  const path = receiptPath(agentDir);
+  await writeFile(path, JSON.stringify({ version, accepted_at: new Date().toISOString() }), { mode: 0o600 });
+  await chmod(path, 0o600).catch(() => {});
 }
 
 /** True only when the local receipt names the current CONSENT_VERSION. A missing or unreadable receipt is false. */
-export async function hasCurrentConsentReceipt(agentDir: string): Promise<boolean> {
+export async function hasCurrentConsentReceipt(agentDir: string, version = CONSENT_VERSION): Promise<boolean> {
   try {
-    return (
-      (JSON.parse(await readFile(receiptPath(agentDir), "utf8")) as { version?: unknown }).version === CONSENT_VERSION
-    );
+    return (JSON.parse(await readFile(receiptPath(agentDir), "utf8")) as { version?: unknown }).version === version;
   } catch {
     return false;
   }

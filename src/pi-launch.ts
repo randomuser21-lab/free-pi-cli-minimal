@@ -735,6 +735,8 @@ export function buildRuntimeOptions(
     createUpgradeNoticeExtension({ baseUrl: opts.baseUrl }),
     createOutputLimitExtension(),
     createToolOutcomesExtension(),
+    // RTK runs before the guard so the guard inspects the command that will actually execute.
+    createRtkRewriteExtension(),
     toolGuardExtension,
     commandsExtension,
     // Run input confirmations before expanding /skill: so declining a turn
@@ -762,7 +764,6 @@ export function buildRuntimeOptions(
     createCompactFallbackExtension({ freeModels: () => compactFreeModels(opts), limitTracker }),
     headerExtension,
     toolAliasesExtension,
-    createRtkRewriteExtension(),
     mcpExtension,
     codemodeExtension,
     toolSearchExtension,

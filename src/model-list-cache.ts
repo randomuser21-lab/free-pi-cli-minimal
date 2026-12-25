@@ -3,7 +3,7 @@
 // server origin and a SHA-256 of the token (stored credentials have no account id; the token itself is never saved),
 // and wraps the check so every call site gets the same fallback, retry and one-line notice.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicRenameSync } from "./atomic-rename";
 import { type ClientVersionCheck, parseModelsPayload } from "./update-check";
@@ -51,9 +51,10 @@ function load(agentDir: string, key: string): SavedList | undefined {
 
 function save(agentDir: string, key: string, list: SavedList): void {
   try {
-    mkdirSync(agentDir, { recursive: true });
+    mkdirSync(agentDir, { recursive: true, mode: 0o700 });
     const tmp = `${cachePath(agentDir)}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ key, saved_at: Date.now(), ...list }));
+    writeFileSync(tmp, JSON.stringify({ key, saved_at: Date.now(), ...list }), { mode: 0o600 });
+    chmodSync(tmp, 0o600);
     atomicRenameSync(tmp, cachePath(agentDir));
   } catch {
     // Best effort; the session keeps working.

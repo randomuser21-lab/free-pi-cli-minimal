@@ -59,6 +59,7 @@ export async function buildCodemodeWorker(root: string, outfile: string): Promis
 export async function copyRuntimeAssets(root: string, runtimeDir: string): Promise<void> {
   const piPkg = join(root, "node_modules", "@earendil-works", "pi-coding-agent");
   const piDist = join(piPkg, "dist");
+  rmSync(runtimeDir, { recursive: true, force: true });
   mkdirSync(runtimeDir, { recursive: true });
 
   mkdirSync(join(runtimeDir, "theme"), { recursive: true });

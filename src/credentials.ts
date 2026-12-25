@@ -222,7 +222,9 @@ async function clearLocked(
   } catch (err) {
     readError = err;
   }
-  if (current?.token === expected.token && current.issuer === expected.issuer) {
+  const sameIssuer =
+    current?.issuer === expected.issuer || (current?.issuer === undefined && expected.issuer !== undefined);
+  if (current?.token === expected.token && sameIssuer) {
     await unlink(quarantinePath);
     return (await loadCredentials(credentialsPath)) ? "replaced" : "cleared";
   }

@@ -47,6 +47,7 @@ function makeRepo(): string {
   writeFileSync(join(dir, "src", "nested", "c.ts"), "// TODO three needleValue\n");
   writeFileSync(join(dir, "docs", "readme.md"), "// TODO docs\n");
   writeFileSync(join(dir, "root.ts"), "// TODO root\n");
+  writeFileSync(join(dir, "src", "unicode.ts"), `${Array.from({ length: 300 }, () => "é").join("")}\n`);
   return dir;
 }
 
@@ -183,9 +184,12 @@ describe("fff hybrid search", () => {
     const limited = await fffGrep(dir, { pattern: "TODO", limit: 2 }, undefined, ctx(dir));
     const limitedText = limited!.content[0].text;
     expect(limitedText).toContain("2 matches limit reached. Use limit=4 for more, or refine pattern.");
-    expect(limitedText).toContain("files larger than 10 MiB and UTF-16 files were not searched");
+    expect(limitedText).toContain("files larger than 1024 MiB and UTF-16 files were not searched");
     expect(limitedText.split("\n").filter((line) => line.includes("TODO"))).toHaveLength(2);
     expect(limited!.details?.matchLimitReached).toBe(2);
+
+    const unicode = await fffGrep(dir, { pattern: "é" }, undefined, ctx(dir));
+    expect(unicode!.details?.linesTruncated).toBeUndefined();
 
     const long = await fffGrep(dir, { pattern: "long" }, undefined, ctx(dir));
     const longText = long!.content[0].text;

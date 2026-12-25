@@ -54,7 +54,7 @@ export function resetMeterState(): void {
 export function creditAddedMessage(addedUsd: number): string {
   // #credits: show the round credit figure, never the granted-dollar amount —
   // the wallet is stored in dollars; the user only ever sees credits.
-  return `Payment received — ${usdToCredits(addedUsd).toLocaleString("en-US")} credits added to your balance.`;
+  return `${usdToCredits(addedUsd).toLocaleString("en-US")} credits added to your balance.`;
 }
 
 const GOLD = "\x1b[1;38;5;220m"; // bold 256-colour gold
@@ -130,6 +130,24 @@ export async function renderMeter(deps: AdsDeps, ctx: ExtensionContext, opts: Re
   if (confirm && confirm.turnsLeft > 0) {
     confirm.turnsLeft--;
     ctx.ui.setWidget(METER_WIDGET_ID, [theme.fg("accent", creditAddedMessage(confirm.addedUsd))]);
+    if (!reward && typeof me.remaining_credits_today === "number" && typeof me.allowance_credits === "number") {
+      const left = me.remaining_credits_today;
+      const bought =
+        typeof me.bonus_credits === "number" && me.bonus_credits > 0
+          ? `, ${me.bonus_credits.toLocaleString("en-US")} Premium credits`
+          : "";
+      const parsedRefill = typeof me.refill_at === "string" ? new Date(me.refill_at) : undefined;
+      const refill = parsedRefill && !Number.isNaN(parsedRefill.getTime()) ? parsedRefill : undefined;
+      const status = me.visible_allowance
+        ? formatVisibleAllowanceStatus({
+            remaining: left,
+            bonusCredits: typeof me.bonus_credits === "number" ? me.bonus_credits : undefined,
+            refillAt: refill,
+            guest: me.guest === true,
+          })
+        : `${left.toLocaleString("en-US")} free credits${bought}${me.lane === "wait" ? " · waiting for capacity" : ""}`;
+      ctx.ui.setStatus(METER_STATUS_KEY, theme.fg("muted", status));
+    }
     return;
   }
   confirm = undefined;

@@ -26,7 +26,6 @@ const DEFAULT_FIND_LIMIT = 1000;
 const GREP_MAX_LINE_LENGTH = 500; // matches pi-coding-agent 1.2.0 truncate.js
 const SCAN_TIMEOUT_MS = 30_000;
 const MAX_INDEXED_FILE_SIZE = 1024 * 1024 * 1024;
-const FFF_LINE_MAX_BYTES = 512;
 
 export interface FastFindParams {
   pattern: string;
@@ -66,10 +65,7 @@ export function fffEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 function truncateLine(line: string): { text: string; wasTruncated: boolean } {
-  const byteTruncated = Buffer.byteLength(line, "utf8") >= FFF_LINE_MAX_BYTES;
-  if (line.length <= GREP_MAX_LINE_LENGTH) {
-    return byteTruncated ? { text: `${line}... [truncated]`, wasTruncated: true } : { text: line, wasTruncated: false };
-  }
+  if (line.length <= GREP_MAX_LINE_LENGTH) return { text: line, wasTruncated: false };
   return { text: `${line.slice(0, GREP_MAX_LINE_LENGTH)}... [truncated]`, wasTruncated: true };
 }
 
@@ -424,7 +420,7 @@ export async function fffGrep(
     details.linesTruncated = true;
   }
   notices.push(
-    "Fast index used: files larger than 10 MiB and UTF-16 files were not searched; use bash with rg for those",
+    `Fast index used: files larger than ${MAX_INDEXED_FILE_SIZE / (1024 * 1024)} MiB and UTF-16 files were not searched; use bash with rg for those`,
   );
   if (notices.length > 0) output += `\n\n[${notices.join(". ")}]`;
   return {

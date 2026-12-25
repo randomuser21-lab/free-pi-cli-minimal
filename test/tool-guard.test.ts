@@ -257,8 +257,8 @@ describe("createToolGuardExtension", () => {
       expect(stripped.details.truncation.totalLines).toBe(100);
       expect(stripped.details.truncation).not.toHaveProperty("content");
 
-      // edit is not a search/shell tool: unchanged behavior and no full JSON.stringify of its diff.
-      const untouched = await onResult(
+      // New tools (and edit) are filtered by default; ls no longer leaks credential file names.
+      const editResult = (await onResult(
         {
           type: "tool_result",
           toolName: "edit",
@@ -266,8 +266,18 @@ describe("createToolGuardExtension", () => {
           structuredContent: { diff: `+${secretB}` },
         },
         {},
-      );
-      expect(untouched).toBeUndefined();
+      )) as { content: Array<{ text: string }>; structuredContent?: unknown } | undefined;
+      expect(editResult?.content[0]?.text).not.toContain(secretB);
+      expect(editResult?.structuredContent).toBeUndefined();
+      const lsResult = (await onResult(
+        {
+          type: "tool_result",
+          toolName: "ls",
+          content: [{ type: "text", text: `credentials.json\n${join(agentDir, "credentials.json")}` }],
+        },
+        {},
+      )) as { content: Array<{ text: string }> } | undefined;
+      expect(lsResult?.content[0]?.text).not.toContain("credentials.json");
     } finally {
       rmSync(agentDir, { recursive: true, force: true });
     }

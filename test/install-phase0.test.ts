@@ -304,7 +304,11 @@ describe("SDK patch script", () => {
     expect(install).toContain("scripts/patch-sdk.ts");
     expect(install).toContain("scripts/build-runtime.ts");
     expect(install).toContain("rtk-oss-");
-    expect(install).toContain("CACHE_VERSION=20");
+    const patchSource = readFileSync(join(import.meta.dir, "..", "scripts", "patch-sdk.ts"), "utf8");
+    const revision = Number(/export const PATCH_REVISION = (\d+);/.exec(patchSource)?.[1]);
+    const cacheVersion = Number(/^CACHE_VERSION=(\d+)$/m.exec(install)?.[1]);
+    expect(Number.isInteger(revision)).toBe(true);
+    expect(cacheVersion).toBe(revision);
     expect(install).toContain("CARGO_PROFILE_RELEASE_LTO=fat");
     expect(install).toContain("CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1");
     expect(install).toContain("-C target-cpu=native");

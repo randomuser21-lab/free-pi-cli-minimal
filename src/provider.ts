@@ -58,8 +58,8 @@ export const contextWindowFor = (modelId: string): number => {
   const id = modelId.slice(modelId.lastIndexOf("/") + 1); // MODEL_ID is "deepseek/deepseek-v4-flash"
   const lower = id.toLowerCase();
   return (
-    CONTEXT_LIMITS[id] ??
-    CONTEXT_LIMITS[lower] ??
+    (Object.hasOwn(CONTEXT_LIMITS, id) ? CONTEXT_LIMITS[id] : undefined) ??
+    (Object.hasOwn(CONTEXT_LIMITS, lower) ? CONTEXT_LIMITS[lower] : undefined) ??
     // Only the known free variant gets the 850k window: pinned/unknown deepseek-v4.1-flash-* variants stay conservative.
     (lower === "deepseek-v4-flash" || lower === "deepseek-v4.1-flash" ? CONTEXT_WINDOW : UNKNOWN_MODEL_CONTEXT)
   );

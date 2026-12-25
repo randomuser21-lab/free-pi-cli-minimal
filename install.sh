@@ -140,6 +140,7 @@ build_dir=""
 runtime_tmp=""
 runtime_old=""
 photon_tmp=""
+photon_old=""
 lock_dir=""
 lock_owned=0
 lock_token=""
@@ -159,6 +160,13 @@ cleanup() {
   if [ -n "$build_dir" ]; then rm -rf "$build_dir"; fi
   if [ -n "$source_tmp" ]; then rm -rf "$source_tmp"; fi
   if [ -n "$runtime_tmp" ]; then rm -rf "$runtime_tmp"; fi
+  if [ -n "$photon_old" ]; then
+    if [ "$install_committed" != "1" ]; then
+      mv -f "$photon_old" "$dir/photon_rs_bg.wasm" 2>/dev/null || true
+    else
+      rm -f "$photon_old"
+    fi
+  fi
   if [ -n "$runtime_old" ]; then
     if [ "$install_committed" != "1" ] && [ -n "${runtime:-}" ]; then
       rm -rf "$runtime"
@@ -216,7 +224,7 @@ acquire_cache_lock() {
   fi
   printf '%s\n' "$$" > "$lock_dir/pid" 2>/dev/null || true
   (
-    while [ -d "$lock_dir" ] && [ "$(cat "$lock_dir/owner" 2>/dev/null || true)" = "$lock_token" ]; do
+    while kill -0 $$ 2>/dev/null && [ -d "$lock_dir" ] && [ "$(cat "$lock_dir/owner" 2>/dev/null || true)" = "$lock_token" ]; do
       touch "$lock_dir" 2>/dev/null || exit 0
       sleep 15
     done
@@ -456,6 +464,8 @@ else
   if [ -n "$fff_source_lib" ]; then
     cp "$fff_source_lib" "$build_dir/runtime/$(basename "$fff_source_lib")"
   fi
+  [ -f "$SRC_DIR/node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm" ] \
+    || die "photon wasm missing from node_modules (image tools would fail)"
   cp "$SRC_DIR/node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm" "$build_dir/photon_rs_bg.wasm"
   chmod 755 "$build_dir/free-pi-cli"
   cache_old="${cache_dir}.old.$$"
@@ -482,8 +492,6 @@ fi
 cp "$cache_dir/photon_rs_bg.wasm" "$photon_tmp"
 cp "$cache_dir/free-pi-cli" "$tmp"
 chmod 755 "$tmp"
-# Verify the staged binary starts before replacing an existing installation.
-"$tmp" --version >/dev/null 2>&1 || die "installed binary failed its startup check"
 runtime_old="${runtime}.old.$$"
 rm -rf "$runtime_old"
 if [ -e "$runtime" ]; then mv "$runtime" "$runtime_old"; fi
@@ -492,6 +500,12 @@ if ! mv "$runtime_tmp" "$runtime"; then
   die "failed to publish runtime assets"
 fi
 runtime_tmp=""
+# Verify the staged binary against the staged runtime before replacing the installation.
+PI_PACKAGE_DIR="$runtime" "$tmp" --version >/dev/null 2>&1 || die "installed binary failed its startup check"
+if [ -e "$dir/photon_rs_bg.wasm" ]; then
+  photon_old="$dir/.photon_rs_bg.wasm.old.$$"
+  cp -p "$dir/photon_rs_bg.wasm" "$photon_old"
+fi
 if ! mv -f "$photon_tmp" "$dir/photon_rs_bg.wasm"; then
   die "failed to publish photon wasm"
 fi

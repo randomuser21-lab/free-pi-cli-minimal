@@ -186,7 +186,8 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
         if (adToken) event.headers[AD_TOKEN_HEADER] = adToken;
         // The server keeps each completion's latest user/assistant pair for later ads (and inline ads use it): not when that pair, or
         // the run, is on the user's own key.
-        if (byoRun || latestPairIsPrivate(branchOf(ctx))) event.headers[AD_CONTEXT_HEADER] = AD_CONTEXT_OPT_OUT;
+        if (byoRun || !deps.adContext || latestPairIsPrivate(branchOf(ctx)))
+          event.headers[AD_CONTEXT_HEADER] = AD_CONTEXT_OPT_OUT;
       });
       // The run used something free-pi serves: it shows an ad from here. No conversation text is sent as its context.
       // Said once per session: the first time a turn on the user's key brings the ad back, say what brought it.
@@ -298,9 +299,8 @@ export function createAdsExtension(opts: CreateAdsExtensionOptions): InlineExten
             if (token === launchToken && Date.now() - launchAt < LAUNCH_AD_MAX_AGE_MS) return;
           } else {
             // The slow launch ad's response is now stale: invalidate its turn so its token is never
-            // attached to a later request, and let the first message proceed without waiting longer.
+            // attached to a later request, and request an ad for the first message below.
             startTurn();
-            return;
           }
         }
         startTurn();

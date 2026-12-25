@@ -49,6 +49,7 @@ export function parseCliArgs(argv: readonly string[]): CliCommand {
         if (i < argv.length) return { kind: "unknown", arg: argv[i] as string };
         continue;
       }
+      if (arg === "-p" || arg === "--print") return { kind: "run" };
       if (arg === "-c" || arg === "--continue" || arg === "--resume" || arg === "--new" || arg === "--device-login") {
         i += 1;
         continue;

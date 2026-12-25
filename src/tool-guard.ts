@@ -415,16 +415,22 @@ function secretValues(agentDir: string): string[] {
  * those files with "[redacted]". This is what keeps a search of $HOME, / or ~/.free-pi from showing credentials.
  */
 function credentialOutputFilter(agentDir: string): (text: string, values?: readonly string[]) => string {
-  const tails = credentialFiles(agentDir).map((f) => {
-    const parts = f.split("/").filter(Boolean);
-    return parts.slice(-2).join("/");
-  });
-  const tailRe = new RegExp(
-    `(?:^|[\\s/"'])(?:${tails.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?=$|[\\s:"',])`,
-    "i",
-  );
   return (text: string, values: readonly string[] = secretValues(agentDir)) => {
     let out = text;
+    const tails = [
+      ...new Set(
+        credentialFiles(agentDir)
+          .flatMap((f) => {
+            const parts = f.split("/").filter(Boolean);
+            return [parts.slice(-2).join("/"), parts.at(-1) ?? ""];
+          })
+          .filter(Boolean),
+      ),
+    ];
+    const tailRe = new RegExp(
+      `(?:^|[\\s/"'])(?:${tails.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?=$|[\\s:"',])`,
+      "i",
+    );
     // Preserve the original line-drop behavior, but avoid split/join allocations when no credential path appears.
     if (tailRe.test(out)) {
       out = out
@@ -547,12 +553,13 @@ export function createToolGuardExtension(opts: CreateToolGuardOptions): InlineEx
             const details = stripDetailsTruncationContent(e.details);
             const detailsChanged = details !== e.details;
             const detailsResult = detailsChanged ? { details } : {};
-            const searchOrShell =
-              ["grep", "find", "bash", "read", "bg_output", "bg_list", "bg_stop"].includes(e.toolName) ||
-              e.toolName.startsWith("mcp__") ||
-              MCP_RESOURCE_TOOLS.includes(e.toolName);
-            // Other tools were never filtered: avoid stringifying potentially large structuredContent just to compare it to itself.
-            if (!searchOrShell) return detailsChanged ? (detailsResult as never) : undefined;
+            const unfiltered =
+              e.toolName === "web_search" ||
+              e.toolName === "docs_lookup" ||
+              e.toolName === "find_skill" ||
+              e.toolName === "ask_user";
+            // Filter every tool's text except harness-authored web/skill/choice outputs; a new tool is covered by default.
+            if (unfiltered) return detailsChanged ? (detailsResult as never) : undefined;
             // O10: read and stat the credential files once per tool result, not once per text part/value.
             const values = secretValues(opts.agentDir!);
             let changed = false;

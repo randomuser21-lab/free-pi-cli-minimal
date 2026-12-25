@@ -5,7 +5,7 @@
 // writeSpendBonusCredits is the file's only writer: it preserves every other
 // key, creates the folder when missing, and renames a sibling temp file into
 // place.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { atomicRenameSync } from "./atomic-rename";
 
@@ -54,7 +54,8 @@ function writeConfigKey(configPath: string, key: string, value: boolean): boolea
     }
     parsed[key] = value;
     mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
-    writeFileSync(tmpPath, `${JSON.stringify(parsed, null, 2)}\n`);
+    writeFileSync(tmpPath, `${JSON.stringify(parsed, null, 2)}\n`, { mode: 0o600 });
+    chmodSync(tmpPath, 0o600);
     atomicRenameSync(tmpPath, configPath);
     return true;
   } catch {

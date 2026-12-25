@@ -191,13 +191,16 @@ export function installPastePolish(mode: object, opts: PastePolishOptions = {}):
         typeof editor.pasteCounter === "number" &&
         typeof editor.insertTextAtCursor === "function"
       ) {
+        // Match pi's "paste a path after a word" spacing rule before inserting the marker.
+        const current = typeof editor.getText === "function" ? editor.getText() : "";
+        const needsSpace = /^[/~.]/.test(cleaned) && current.length > 0 && !/\s$/.test(current);
         editor.pasteCounter += 1;
         const id = editor.pasteCounter;
         editor.pastes.set(id, cleaned);
-        editor.insertTextAtCursor(formatPasteMarker(id, cleaned));
+        editor.insertTextAtCursor(`${needsSpace ? " " : ""}${formatPasteMarker(id, cleaned)}`);
         return;
       }
-      origHandlePaste(pastedText);
+      origHandlePaste(cleaned);
     };
   }
 

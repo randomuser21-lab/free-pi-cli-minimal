@@ -137,8 +137,10 @@ function textParts(content: unknown): string {
  * a secret cut in half no longer matches its patterns (the CLI redactor is weaker than the server's), and secrets have no spaces.
  */
 function cut(redact: (t: string) => string, text: string): string {
-  // Redact the whole text first: cutting before redaction can slice a secret out of its pattern.
-  const full = redact(text);
+  // Bound the redaction work on huge messages while keeping a margin past the 1000-char cap so a
+  // secret straddling the cut still matches its pattern.
+  const bounded = text.length > AD_CONTEXT_MAX_CHARS + 200 ? text.slice(0, AD_CONTEXT_MAX_CHARS + 200) : text;
+  const full = redact(bounded);
   const s = full.slice(0, AD_CONTEXT_MAX_CHARS);
   return full.length > s.length && /\S/.test(full[s.length]!) ? s.replace(/\S+$/, "").trimEnd() : s;
 }
@@ -182,7 +184,13 @@ function hashText(text: string): string {
  *   - a BYO_INPUT_ENTRY marker was recorded since the previous user message (a message queued during a run, then delivered later).
  * Also private: every assistant reply from a BYO provider, and the user message and tool results that led to such a reply.
  */
+const privCache = new WeakMap<object, { length: number; priv: Set<number> }>();
 export function privateMessageIndexes(entries: ReadonlyArray<SessionEntry>): Set<number> {
+  const last = entries[entries.length - 1];
+  if (last && typeof last === "object") {
+    const hit = privCache.get(last);
+    if (hit && hit.length === entries.length) return hit.priv;
+  }
   const out = new Set<number>();
   let pending: number[] = [];
   let provider: string | undefined;
@@ -247,6 +255,7 @@ export function privateMessageIndexes(entries: ReadonlyArray<SessionEntry>): Set
       pending.push(i);
     }
   });
+  if (last && typeof last === "object") privCache.set(last, { length: entries.length, priv: out });
   return out;
 }
 
@@ -279,12 +288,11 @@ export function adContextHeader(deps: AdsDeps, ctx: ExtensionContext | undefined
   try {
     const out: { user?: string; assistant?: string } = {};
     const entries = ctx.sessionManager.getBranch() as unknown as SessionEntry[];
-    const privAll = privateMessageIndexes(entries);
+    const priv = privateMessageIndexes(entries);
     // A branch summary made from private turns carries own-key text; never fall back to server-remembered context.
-    if ([...privAll].some((i) => entries[i]?.type !== "message")) return AD_CONTEXT_OPT_OUT;
+    if ([...priv].some((i) => entries[i]?.type !== "message")) return AD_CONTEXT_OPT_OUT;
     // The new user message is not in the session yet when the hook fires, so the caller passes it in.
     if (prompt?.trim()) out.user = cut(deps.adContext.redact, prompt.trim());
-    const priv = privateMessageIndexes(entries);
     for (let i = entries.length - 1; i >= 0 && !(out.user && out.assistant); i--) {
       if (priv.has(i)) continue;
       const m = entries[i]!.type === "message" ? entries[i]!.message : undefined;

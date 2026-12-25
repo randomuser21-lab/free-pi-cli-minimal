@@ -372,9 +372,6 @@ export function formatWorkingPhase(phase: TurnPhase, now = Date.now()): string {
 /** The text pi shows after `n` calls in hidden mode. */
 export const toolCountText = (n: number): string => `· ${plural(n, "tool call")}`;
 
-// The row-spacing wrapper below is installed once on pi's prototype; it reads the mode of the latest registerToolView.
-let activeMode: () => ToolMode = () => "compact";
-
 export function registerToolView(
   pi: ExtensionAPI,
   modePath: string,
@@ -385,7 +382,6 @@ export function registerToolView(
   redraws: Map<string, () => void>;
 } {
   let mode = readToolMode(modePath);
-  activeMode = () => mode;
   let count = 0;
 
   // Each rendered call's redraw hook, so /tools can redraw rows already on screen.
@@ -466,7 +462,7 @@ export function registerToolView(
   if (!(render as { __freepiCompact?: boolean }).__freepiCompact) {
     const wrapped = function (this: { expanded?: boolean }, w: number): string[] {
       const lines = render.call(this, w);
-      return activeMode() !== "full" && !this.expanded && lines[0] === "" ? lines.slice(1) : lines;
+      return !this.expanded && lines[0] === "" ? lines.slice(1) : lines;
     };
     (wrapped as { __freepiCompact?: boolean }).__freepiCompact = true;
     proto.render = wrapped as never;

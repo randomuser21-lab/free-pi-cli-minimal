@@ -25,4 +25,10 @@ describe("zstdSupportError", () => {
   test("a non-function createZstdDecompress is still treated as unsupported", () => {
     expect(zstdSupportError({ createZstdDecompress: undefined }, "22.0.0")).not.toBeNull();
   });
+
+  test("standalone builds point at the installer instead of nvm", () => {
+    const err = zstdSupportError({}, "20.11.1", true);
+    expect(err).toContain("reinstall free-pi-cli");
+    expect(err).not.toContain("nvm install");
+  });
 });

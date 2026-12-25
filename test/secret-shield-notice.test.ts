@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readSecretShield } from "../src/cli-config";
 import {
+  REMOVED_SLASH_COMMANDS,
+  removedSlashCommandMessage,
   SECRET_SHIELD_REMOVED_COMMAND_MESSAGE,
   SECRET_SHIELD_REMOVED_NOTICE,
   secretShieldRemovalNotice,
@@ -70,5 +72,12 @@ describe("secretShieldRemovalNotice", () => {
   test("command interception message explains the removal", () => {
     expect(SECRET_SHIELD_REMOVED_COMMAND_MESSAGE).toContain("Secret Shield was removed");
     expect(SECRET_SHIELD_REMOVED_COMMAND_MESSAGE).toContain("secretShield");
+  });
+
+  test("removed upstream slash commands are intercepted with a clear notice", () => {
+    for (const name of ["update", "whats-new", "share", "buy-credits", "todos", "undo", "connect", "goal"]) {
+      expect(REMOVED_SLASH_COMMANDS.has(name)).toBe(true);
+      expect(removedSlashCommandMessage(name)).toBe(`/${name} was removed from free-pi-cli.`);
+    }
   });
 });

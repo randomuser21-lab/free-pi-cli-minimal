@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export const FINISH_SIGNIN_LINE = "one step to finish signing in";
@@ -45,6 +45,7 @@ export async function savePendingLogin(credentialsPath: string, pending: Pending
   const path = pendingLoginPath(credentialsPath);
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   await writeFile(path, JSON.stringify(pending), { mode: 0o600 });
+  await chmod(path, 0o600).catch(() => {});
 }
 
 export async function clearPendingLogin(credentialsPath: string): Promise<void> {

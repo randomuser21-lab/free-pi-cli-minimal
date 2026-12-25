@@ -127,10 +127,13 @@ export function startGravityPixel(
         pixel = p;
         // Fire-and-forget: a hung network call (the SDK's start() POSTs with no timeout) cannot delay startup or ads.
         const stopWatching = dropPixelSignalHandlers();
+        const watchDeadline = setTimeout(stopWatching, 30_000);
+        watchDeadline.unref?.();
         let started: Promise<unknown>;
         try {
           started = Promise.resolve(p.start());
         } catch {
+          clearTimeout(watchDeadline);
           stopWatching();
           pixel = undefined;
           return;
@@ -139,7 +142,10 @@ export function startGravityPixel(
           .catch(() => {
             pixel = undefined;
           })
-          .finally(stopWatching);
+          .finally(() => {
+            clearTimeout(watchDeadline);
+            stopWatching();
+          });
         await waitForPixelSession(p, started);
       } catch {
         pixel = undefined;

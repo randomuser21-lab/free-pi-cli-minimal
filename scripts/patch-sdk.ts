@@ -1,6 +1,8 @@
 // Build-time patches for the pi SDK used by the compiled free-pi-cli installer.
 // Kept in one idempotent script so install.sh, tests and future Node bundles apply the
 // same patches. Bump PATCH_REVISION and CACHE_VERSION in install.sh whenever a patch changes.
+// Any edit to this file changes scriptHash(); an already-patched node_modules then needs the
+// full reinstall shown in REINSTALL_HINT before it can be patched again.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

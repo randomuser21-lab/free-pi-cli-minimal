@@ -102,7 +102,9 @@ export function ensureManagedToolsBinaries(agentDir: string, opts: ManagedToolsO
       if (!system) continue;
       try {
         symlinkSync(system, dest);
-      } catch {
+      } catch (err) {
+        // Another process may have linked it first; never copy through its symlink.
+        if ((err as { code?: string }).code === "EEXIST" || existsSync(dest)) continue;
         copyFileSync(system, dest);
         chmodSync(dest, 0o755);
       }

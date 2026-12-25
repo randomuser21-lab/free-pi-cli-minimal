@@ -42,8 +42,8 @@ describe("parseCliArgs — full command & flag matrix", () => {
     [["logout", "extra"], { kind: "unknown", arg: "extra" }],
     [["--version", "extra"], { kind: "unknown", arg: "extra" }],
     [["--help", "extra"], { kind: "unknown", arg: "extra" }],
-    [["-p", "fix tests"], { kind: "unknown", arg: "-p" }],
-    [["--print", "fix tests"], { kind: "unknown", arg: "--print" }],
+    [["-p", "fix tests"], { kind: "run" }],
+    [["--print", "fix tests"], { kind: "run" }],
     [["explain this repo"], { kind: "unknown", arg: "explain this repo" }],
   ])("parseCliArgs(%j) -> %j", (argv, expected) => {
     expect(parseCliArgs(argv)).toEqual(expected);

@@ -9,6 +9,32 @@ import { getConfigPath } from "./paths";
 export const SECRET_SHIELD_REMOVED_NOTICE =
   'Secret Shield was removed from free-pi-cli. API keys, private keys and seed phrases are no longer hidden before being sent to the model, and saved sessions that contain them are sent as-is when resumed. Remove "secretShield": true from ~/.free-pi/config.json if present; /secret-shield is no longer a command.';
 
+/** Slash commands removed from this fork; never forward them to the model as literal prompt text. */
+export const REMOVED_SLASH_COMMANDS: ReadonlySet<string> = new Set([
+  "update",
+  "whats-new",
+  "feedback",
+  "bug",
+  "import",
+  "share",
+  "redeem",
+  "buy-credits",
+  "todos",
+  "undo",
+  "connect",
+  "goal",
+  "invite",
+  "referrals",
+  "gift",
+  "dashboard",
+  "tos",
+  "privacy-policy",
+  "copy-code",
+]);
+export function removedSlashCommandMessage(name: string): string {
+  return `/${name} was removed from free-pi-cli.`;
+}
+
 export const SECRET_SHIELD_REMOVED_COMMAND_MESSAGE =
   'Secret Shield was removed from free-pi-cli: nothing masks API keys, private keys or seed phrases before sending them to the model anymore. Remove "secretShield": true from ~/.free-pi/config.json if present.';
 

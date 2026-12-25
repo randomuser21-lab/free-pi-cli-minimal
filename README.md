@@ -41,10 +41,16 @@ free-pi-cli -c              # resume the last session in this folder
 free-pi-cli --session <id>  # resume a specific session
 free-pi-cli --new           # start a new session
 free-pi-cli --model <id>    # start on a model and keep it as default
-free-pi-cli logout          # sign out
+free-pi-cli --device-login  # sign in with a GitHub device code
+free-pi-cli logout          # sign out everywhere (revokes server-side, then clears the token)
 free-pi-cli mcp <command>   # manage your own MCP servers
+free-pi-cli --version       # print the CLI version
 free-pi-cli --help
 ```
+
+Environment: `FREEPI_BASE_URL` (override the backend URL), `FREEPI_DEVICE_LOGIN=1`,
+`FREEPI_NO_GRAVITY_PIXEL=1`, `FREEPI_RTK=0`/`RTK_DISABLED=1` (disable bash output
+rewriting), `FREEPI_SOURCE_TOOLS=0` (skip local Rust helper builds in the installer).
 
 On first run you accept the terms and sign in on freepi.ai. Settings and your
 sign-in live in `~/.free-pi/agent`. Inside a session, `/usage` shows your

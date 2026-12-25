@@ -51,7 +51,7 @@ import {
   reportRefillCardShown,
   sessionFromStats,
 } from "./refill-card";
-import { parseResumeFlags } from "./run-flags";
+import { parseResumeFlags, userArgv } from "./run-flags";
 import { secretShieldRemovalNotice } from "./secret-shield-notice";
 import {
   formatStarterMenu,
@@ -298,6 +298,7 @@ async function stampIssuer(credentialsPath: string, token: string, issuer: strin
 }
 
 export async function run(deps: RunDeps, argv: readonly string[] = process.argv): Promise<number> {
+  argv = userArgv(argv);
   const resumeFlags = parseResumeFlags(argv);
   if (resumeFlags.sessionError) {
     deps.log(resumeFlags.sessionError);

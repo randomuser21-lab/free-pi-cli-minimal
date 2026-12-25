@@ -25,7 +25,11 @@ import {
   type SavedCreditsCheck,
   type SavedCreditsGuard,
 } from "./saved-credits";
-import { SECRET_SHIELD_REMOVED_COMMAND_MESSAGE } from "./secret-shield-notice";
+import {
+  REMOVED_SLASH_COMMANDS,
+  removedSlashCommandMessage,
+  SECRET_SHIELD_REMOVED_COMMAND_MESSAGE,
+} from "./secret-shield-notice";
 import { fetchStatusText } from "./status";
 import { showUsage } from "./usage";
 
@@ -606,6 +610,8 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
       };
       pi.on("input", async (event, ctx) => {
         const e = event as { source?: string; text?: string };
+        const typed = (e.text ?? "").trimStart();
+        if (typed.startsWith("/") && !typed.startsWith("/skill:")) return { action: "continue" as const };
         if (e.source === "extension") {
           const branch = branchOf(ctx);
           if (!isFreePi(ctx.model) || privateMessageIndexes(branch as never).size === 0)
@@ -786,6 +792,11 @@ export function createFreePiCommandsExtension(opts: CreateCommandsOptions): Inli
         const text = (e.text ?? "").trimStart();
         if (text === "/secret-shield" || text.startsWith("/secret-shield ")) {
           ctx.ui.notify(SECRET_SHIELD_REMOVED_COMMAND_MESSAGE, "warning");
+          return { action: "handled" as const };
+        }
+        const name = /^\/([^\s]+)/.exec(text)?.[1];
+        if (name && REMOVED_SLASH_COMMANDS.has(name)) {
+          ctx.ui.notify(removedSlashCommandMessage(name), "warning");
           return { action: "handled" as const };
         }
         return { action: "continue" as const };

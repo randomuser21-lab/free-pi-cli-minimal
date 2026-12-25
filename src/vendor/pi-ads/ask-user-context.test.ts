@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { redactSecrets } from "../shared/secret-patterns";
 import { adContextHeader } from "./api";
 
 // ask_user data (question, options, why, would_ask, the choice) must never reach the ad request.
@@ -25,4 +26,15 @@ test("ad context carries only user/assistant text, never ask_user calls or resul
   const decoded = Buffer.from(h!, "base64url").toString();
   expect(decoded).toContain("add a database");
   for (const s of ["SECRETQ", "SECRETOPT", "SECRETWHY", "SECRETCHOICE", "would_ask"]) expect(decoded).not.toContain(s);
+});
+
+test("oversized redacted ad context never leaks a partially cut secret", () => {
+  const secret = "sk-1234567890abcdefghijklmnopqrstuvwxyz";
+  const entries = [
+    { type: "message", message: { role: "user", content: `${"a".repeat(900)} ${secret} ${"b".repeat(3000)}` } },
+  ];
+  const ctx = { sessionManager: { getBranch: () => entries } } as any;
+  const h = adContextHeader({ baseUrl: "x", getToken: () => "t", adContext: { redact: (s) => redactSecrets(s) } }, ctx);
+  const decoded = Buffer.from(h!, "base64url").toString("utf8");
+  expect(decoded).not.toContain(secret.slice(0, 16));
 });

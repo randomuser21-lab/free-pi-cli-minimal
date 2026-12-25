@@ -35,7 +35,7 @@ describe("purchase confirmation", () => {
     await renderMeter(s.deps, s.ctx);
     s.setToken("github-jwt");
     await renderMeter(s.deps, s.ctx);
-    expect(s.widgets.join("\n")).not.toContain("Payment received");
+    expect(s.widgets.join("\n")).not.toContain("credits added");
   });
 
   test("a later increase in the same account still announces the payment", async () => {
@@ -45,7 +45,7 @@ describe("purchase confirmation", () => {
     await renderMeter(s.deps, s.ctx);
     s.credit.github = 300;
     await renderMeter(s.deps, s.ctx);
-    expect(s.widgets.at(-1)).toContain("Payment received");
+    expect(s.widgets.at(-1)).toContain("credits added");
   });
 });
 
@@ -76,13 +76,13 @@ describe("good news is not drawn in the error color", () => {
     return { ctx, deps, widgets, setCredit: (n: number) => (credit = n) };
   }
 
-  test("'Payment received' uses a non-error color", async () => {
+  test("'credits added' confirmation uses a non-error color", async () => {
     const s = colored();
     await renderMeter(s.deps, s.ctx);
     s.setCredit(300);
     await renderMeter(s.deps, s.ctx);
     const line = s.widgets.at(-1)!;
-    expect(line).toContain("Payment received");
+    expect(line).toContain("credits added");
     expect(line).not.toContain("<error>");
   });
 

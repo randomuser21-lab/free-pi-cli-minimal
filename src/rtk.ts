@@ -15,6 +15,34 @@ interface RtkRewriteOptions {
   rtkPath: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  cache?: Map<string, string | null>;
+}
+
+/** True when the command contains an unquoted shell output redirect (`>`, `>>`, `2>`, `&>`, `>|`). */
+function hasOutputRedirect(command: string): boolean {
+  let quote: "'" | '"' | undefined;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (quote === "'") {
+      if (ch === "'") quote = undefined;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === "\\") i++;
+      else if (ch === '"') quote = undefined;
+      continue;
+    }
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === ">") return true;
+  }
+  return false;
 }
 
 function envDisabled(env: NodeJS.ProcessEnv): boolean {
@@ -32,12 +60,12 @@ export function clearRtkRewriteCache(): void {
   rewriteCache.clear();
 }
 
-function cacheSet(key: string, value: string | null): void {
-  if (rewriteCache.size >= MAX_CACHE_ENTRIES) {
-    const oldest = rewriteCache.keys().next().value;
-    if (oldest !== undefined) rewriteCache.delete(oldest);
+function cacheSet(cache: Map<string, string | null>, key: string, value: string | null): void {
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
   }
-  rewriteCache.set(key, value);
+  cache.set(key, value);
 }
 
 /** Asks RTK to rewrite one shell command. Returns undefined when unchanged/unsupported/failed. */
@@ -49,9 +77,10 @@ export function rewriteBashCommand(command: string, opts: RtkRewriteOptions): Pr
   // Never rewrite commands reading the credential store, or shell redirections to a file
   // (the compressed/filtered output could end up in the redirected file).
   if (command.includes(".free-pi")) return Promise.resolve(undefined);
-  if (/(?:^|[^0-9&])>>?(?!&)/.test(command)) return Promise.resolve(undefined);
+  if (hasOutputRedirect(command)) return Promise.resolve(undefined);
+  const cache = opts.cache ?? rewriteCache;
   const cacheKey = `${opts.rtkPath}\0${command}`;
-  const cached = rewriteCache.get(cacheKey);
+  const cached = cache.get(cacheKey);
   if (cached !== undefined) return Promise.resolve(cached ?? undefined);
   if (opts.signal?.aborted) return Promise.resolve(undefined);
 
@@ -64,7 +93,7 @@ export function rewriteBashCommand(command: string, opts: RtkRewriteOptions): Pr
       settled = true;
       if (timer) clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
-      cacheSet(cacheKey, value);
+      cacheSet(cache, cacheKey, value);
       resolve(value ?? undefined);
     };
     let child: ReturnType<typeof spawn>;
@@ -131,6 +160,7 @@ export function createRtkRewriteExtension(opts: RtkExtensionOptions = {}): Inlin
       if (opts.disabled || !rtkEnabled()) return;
       const rtkPath = opts.rtkPath ?? resolveManagedToolPath("rtk");
       if (!rtkPath) return;
+      const cache = new Map<string, string | null>();
       pi.on("tool_call", async (event, ctx) => {
         if ((event as { toolName?: string }).toolName !== "bash") return;
         const input = (event as { input?: { command?: unknown; background?: unknown } }).input;
@@ -138,7 +168,7 @@ export function createRtkRewriteExtension(opts: RtkExtensionOptions = {}): Inlin
         const command = input?.command;
         if (typeof command !== "string") return;
         const signal = (ctx as { signal?: AbortSignal } | undefined)?.signal;
-        const rewritten = await rewriteBashCommand(command, { rtkPath, signal });
+        const rewritten = await rewriteBashCommand(command, { rtkPath, signal, cache });
         if (rewritten && rewritten !== command) {
           input!.command = rewritten;
         }

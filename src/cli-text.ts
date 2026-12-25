@@ -23,6 +23,8 @@ Environment:
   FREEPI_BASE_URL        override the backend base URL (default https://api.freepi.ai)
   FREEPI_DEVICE_LOGIN=1  same as --device-login
   FREEPI_NO_GRAVITY_PIXEL=1  do not run Gravity's ad-measurement pixel
+  RTK_DISABLED=1, FREEPI_RTK=0  disable bash command output rewriting
+  FREEPI_SOURCE_TOOLS=0     skip local Rust helper compilation in the installer
 `.trim();
 
 export function versionLine(): string {

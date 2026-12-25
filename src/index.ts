@@ -37,7 +37,7 @@ import { brandProcessTitle } from "./resume-line";
 
 brandProcessTitle();
 
-const err = zstdSupportError(zlib, process.versions.node);
+const err = zstdSupportError(zlib, process.versions.node, import.meta.url.includes("/$bunfs/"));
 if (err) {
   console.error(err);
   process.exit(1);

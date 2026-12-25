@@ -158,7 +158,7 @@ export function formatPickerRow(
       const defense = e.defense ? `  ${style("muted", "defense")}` : "";
       return `${cursor}${check}${styledName}${defense}`;
     }
-    const [label, color] = LABEL_COMPACT[e.access];
+    const [label, color] = LABEL_COMPACT[e.access] ?? ["", "dim"];
     const hasMult = e.access !== "free_unlimited" && Boolean(e.usage_x);
     const badgeW = opts.badgeColWidth ?? 20;
     const paddedLabel = hasMult ? padRight(label, badgeW) : label;
@@ -170,7 +170,7 @@ export function formatPickerRow(
   }
 
   const checkpoint = cp ? ` ${style("muted", `(${cp})`)}` : "";
-  const [label, color] = e.access ? LABEL[e.access] : ["", "dim"];
+  const [label, color] = e.access ? (LABEL[e.access] ?? ["", "dim"]) : ["", "dim"];
   const x =
     e.access !== "free_unlimited" && e.usage_x ? ` ${e.usage_x.startsWith("<") ? "" : "~"}${num(e.usage_x)}x` : "";
   const tag = e.access ? ` ${style(color, `[${label}]${x}`)}` : "";

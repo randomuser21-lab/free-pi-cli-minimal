@@ -89,7 +89,9 @@ async function revokeSessions(baseUrl: string, jwt: string, fetchImpl: typeof fe
       signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS),
       redirect: "error",
     });
-    return res.status === 204;
+    const ok = res.status === 204;
+    await res.body?.cancel().catch(() => {});
+    return ok;
   } catch {
     return false;
   }
