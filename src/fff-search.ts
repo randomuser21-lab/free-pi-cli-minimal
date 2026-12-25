@@ -230,7 +230,24 @@ function hiddenMatches(
   params: FastGrepParams,
   signal: AbortSignal | undefined,
 ): Promise<boolean> {
-  const args = ["--hidden", "--quiet", "--glob", ".*", "--glob", "**/.*/**"];
+  // Skip VCS internals: they are not search results the user expects, and scanning a large
+  // `.git` directory on every grep would dominate the fast-path latency.
+  const args = [
+    "--hidden",
+    "--quiet",
+    "--glob",
+    ".*",
+    "--glob",
+    "**/.*/**",
+    "--glob",
+    "!**/.git/**",
+    "--glob",
+    "!**/.hg/**",
+    "--glob",
+    "!**/.svn/**",
+    "--glob",
+    "!**/.jj/**",
+  ];
   if (params.ignoreCase) args.push("--ignore-case");
   if (params.literal) args.push("--fixed-strings");
   args.push("--", pattern, searchPath);
@@ -308,21 +325,22 @@ export async function fffGrep(
   if (signal?.aborted) throw new Error("Operation aborted");
   if (!result.ok || result.value.regexFallbackError) return undefined;
 
-  // fff never indexes dotfiles or hidden directories. If rg sees a hidden match, fall back to
-  // the normal grep path so the result is not silently incomplete (and deterministic).
-  const rgPath = resolveManagedToolPath("rg");
-  if (!rgPath) return undefined;
-  if (await hiddenMatches(rgPath, params.pattern, searchPath, params, signal)) return undefined;
-  if (signal?.aborted) throw new Error("Operation aborted");
-
   const rawItems = result.value.items;
   const matchLimitReached = rawItems.length >= effectiveLimit || result.value.nextCursor !== null;
   const selected = rawItems.slice(0, effectiveLimit);
   if (selected.length === 0) {
     // The fast index skips files larger than 10 MiB, UTF-16 files and very recent writes;
     // let ripgrep confirm an empty result instead of reporting a false "No matches found".
+    // Checked before the hidden-file probe so an empty search pays no extra rg spawn.
     return undefined;
   }
+
+  // fff never indexes dotfiles or hidden directories. If rg sees a hidden match, fall back to
+  // the normal grep path so the result is not silently incomplete (and deterministic).
+  const rgPath = resolveManagedToolPath("rg");
+  if (!rgPath) return undefined;
+  if (await hiddenMatches(rgPath, params.pattern, searchPath, params, signal)) return undefined;
+  if (signal?.aborted) throw new Error("Operation aborted");
   let linesTruncated = false;
   const outputLines: string[] = [];
   for (const item of selected) {

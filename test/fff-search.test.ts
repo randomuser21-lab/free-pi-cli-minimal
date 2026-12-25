@@ -159,6 +159,23 @@ describe("fff hybrid search", () => {
     expect(await warmFff(worktree)).toBe(true);
   });
 
+  test("hidden matches force the rg fallback, but VCS internals are ignored", async () => {
+    const dir = makeRepo();
+    // A match inside `.git` must not force a fallback (it is not a user-visible result).
+    writeFileSync(join(dir, ".git", "config"), "# TODO inside git metadata\n");
+    expect(await warmFff(dir)).toBe(true);
+    const fromIndex = await fffGrep(dir, { pattern: "TODO" }, undefined, ctx(dir));
+    expect(fromIndex).toBeDefined();
+    expect(fromIndex!.content[0].text).toContain("src/a.ts:4: // TODO one");
+
+    // A real hidden match outside VCS metadata falls back to rg so nothing is missed.
+    mkdirSync(join(dir, ".hidden"), { recursive: true });
+    writeFileSync(join(dir, ".hidden", "secret.ts"), "// TODO hidden match\n");
+    resetFffForTests();
+    expect(await warmFff(dir)).toBe(true);
+    expect(await fffGrep(dir, { pattern: "TODO" }, undefined, ctx(dir))).toBeUndefined();
+  });
+
   test("grep formats limits, long lines, no matches and abort", async () => {
     const dir = makeRepo();
     expect(await warmFff(dir)).toBe(true);
