@@ -61,11 +61,7 @@ const GOLD = "\x1b[1;38;5;220m"; // bold 256-colour gold
 const GOLD_OFF = "\x1b[22;39m";
 
 /** Footer line for an active earn reward, or undefined when there is nothing to show. Minutes are computed from ends_at at render time. */
-function formatRewardStatus(
-  r: EarnRewardSurface | null | undefined,
-  now: number,
-  columns: number,
-): string | undefined {
+function formatRewardStatus(r: EarnRewardSurface | null | undefined, now: number, columns: number): string | undefined {
   if (!r || typeof r.model_name !== "string") return undefined;
   const model = sanitizeText(r.model_name);
   let tail: string;
