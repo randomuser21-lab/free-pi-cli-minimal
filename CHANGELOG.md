@@ -1,9 +1,9 @@
 # Changelog — fork minimal
 
 Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
-`free-pi-cli` 0.6.44.
+`free-pi-cli` 0.6.45.
 
-## Review fixes
+## Review fixes (0.6.46)
 
 - `install.sh` now compiles the Rust helpers (`rg`, `fd`, `rtk`) and the `fff` native library from pinned tagged source on the install machine with an optimized release profile (`opt-level=3`, fat LTO, one codegen unit, `strip=symbols`, `-C target-cpu=native`), installs Rust via rustup when missing, and caches the locally built artifacts. System binaries and SHA-256-verified release assets remain fallbacks only; `FREEPI_SOURCE_TOOLS=0` opts out. Build cache version 17.
 - Review-wave high fixes: bounded sign-in polling/retries and one sign-in at a time; consent text discloses Gravity while keeping the same consent version; ads, pixels and side/compaction requests stay out of ad context without explicit consent; provider prompts get `reasoning_effort: none` for `off` and keep `system` messages; tools now set `isError` and cap/sanitize untrusted web output; secret redaction covers more token families and crypto keys; session files are private (0600/0700); MCP config/CLI and runtime assets are hardened; `install.sh` protects user source dirs, publishes cache/runtime atomically and refreshes its build lock; CI runs the sandbox tests in require mode when available; lockfile/shrinkwrap checks and offline-retryable SDK fixture downloads are restored.
@@ -31,6 +31,14 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 - Count-only `/telemetry/byo-turn` pings are restored for runs that settle entirely on the user's own key (provider id only).
 - Exact-match `edit` behavior is kept intentionally: visually similar but different text is no longer rejected as ambiguous.
 - Added regression tests for credential/crypto detection, the slash-command/extension/tool allowlist contract, and the new SDK patches.
+- Sign-in polling waits are bounded (1 s minimum, 300 s maximum, timer-overflow safe), a stale sign-in attempt can no longer overwrite a newer token, and the sign-in attempt window is 35 minutes.
+- Conversations started on the user's own key (BYO) require explicit confirmation before `/compact`, `/tree` summaries or a resumed prompt sends their text to a FreePi model; side/summary requests opt out of ad context, and project `.pi/settings.json` cannot override fork-pinned security/UI keys.
+- The tool guard unwraps `eval` and `su -c` payloads, covers `find`/`xargs`/`tar` credential access and quoted credential paths; the session reader materializes lazy transcript fields before an in-place truncation so sidecar reads keep the right inode; a model on the user's own key keeps its own title.
+- Web tool responses are capped (512 KiB body, 64 KiB per field), control/bidi characters are stripped and sponsored links must match the allowed hosts; BIP39 recovery phrases are scanned in every window of a longer run and only after a wallet/seed label.
+- Active shell detection now recognizes WSL, and the default-model cache writes its directory with `0700`.
+- Removed dead code (`timp-mainnet-defaults.ts` and unused helpers) and trimmed the internal export surface.
+- `install.sh` ignores its own source marker when checking the source checkout for dirty files.
+- Tests cover npm 12's `npm pack` behavior and platform-specific optional dependencies; the renderer perf check is environment-stable.
 
 ## Cleanup follow-up (0.6.44)
 
