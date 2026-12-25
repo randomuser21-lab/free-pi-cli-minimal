@@ -49,10 +49,10 @@ import { createCompactFallbackExtension } from "./compact-fallback";
 import { normalizeOrigin } from "./credentials";
 import {
   clearSavedDefaultModel,
-  resetSavedGlmDefault,
   DefaultModelStorage,
   isModelPersistenceSuppressed,
   readDefaultModel,
+  resetSavedGlmDefault,
   saveDefaultModelChoice,
   saveDefaultThinkingLevel,
 } from "./default-model";
@@ -773,11 +773,14 @@ export function buildRuntimeOptions(
     adsExtension.toolGate,
   ];
 
-  const modelDisplayName = (id: string) => opts.models?.find((m) => m.id === id)?.display_name ?? pickerModelName(opts, id, PROVIDER_NAME) ?? id;
+  const modelDisplayName = (id: string) =>
+    opts.models?.find((m) => m.id === id)?.display_name ?? pickerModelName(opts, id, PROVIDER_NAME) ?? id;
   // One-time GLM reset, on a new session with a served list; a resumed session keeps its model, so it waits for the next new one.
   const startModel = models.find((m) => !m.unavailable);
   if (!opts.session && opts.models?.length && startModel && resetSavedGlmDefault(opts.agentDir, startModel.id)) {
-    opts.startupNotes?.push(`GLM 5.3 Flash has limited capacity, so you're starting on ${modelDisplayName(startModel.id)}. Use /model to switch back.`);
+    opts.startupNotes?.push(
+      `GLM 5.3 Flash has limited capacity, so you're starting on ${modelDisplayName(startModel.id)}. Use /model to switch back.`,
+    );
   }
 
   let unavailableNotified = false;

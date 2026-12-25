@@ -13,10 +13,11 @@
 //
 // Lives in packages/cli, not packages/pi-ads: the ads package's structural
 // gate pins its hook surface; this is a separate, closed-listed extension.
-import { withoutModelPersistence } from "./default-model";
+
 import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, InlineExtension } from "@earendil-works/pi-coding-agent";
 import { formatLimitNotice } from "@freepi/shared/credits";
+import { withoutModelPersistence } from "./default-model";
 import { createFreeFallbackPromptComponent, type FreeFallbackChoice } from "./free-fallback-prompt";
 import { DEFENSE_PROVIDER_NAME, PROVIDER_NAME } from "./provider";
 import { INSTALL_COMMAND } from "./update-message";
@@ -632,7 +633,8 @@ function rewriteNonRetryableLimitMessage<
 }
 
 /** A switch made to recover from a refusal is for this session only; the saved default stays the user's own pick. */
-const switchForRecovery = (pi: ExtensionAPI, model: Parameters<ExtensionAPI["setModel"]>[0]) => withoutModelPersistence(() => pi.setModel(model));
+const switchForRecovery = (pi: ExtensionAPI, model: Parameters<ExtensionAPI["setModel"]>[0]) =>
+  withoutModelPersistence(() => pi.setModel(model));
 
 export function createErrorNoticeExtension(opts: CreateErrorNoticeOptions = {}): InlineExtension {
   const lastAt = new Map<string, number>();
