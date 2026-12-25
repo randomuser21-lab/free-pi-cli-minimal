@@ -39,6 +39,7 @@ Changes specific to `randomuser21-lab/free-pi-cli-minimal`, on top of upstream
 - Removed dead code (`timp-mainnet-defaults.ts` and unused helpers) and trimmed the internal export surface.
 - `install.sh` ignores its own source marker when checking the source checkout for dirty files.
 - Tests cover npm 12's `npm pack` behavior and platform-specific optional dependencies; the renderer perf check is environment-stable.
+- Performance: startup of the AOT binary is 14–18 ms; `fffGrep` now skips VCS internals (`.git`/`.hg`/`.svn`/`.jj`) and empty index results in the hidden-file probe, and caches the hidden-file candidate list per finder (5 s TTL) instead of re-walking the whole tree on every grep. Measured on an 8 000-file / 96 MB corpus: common-pattern grep 37 → 21 ms, rare-pattern probe 60 → 19 ms; on this repository the fff path is 8.5 ms vs 11.2 ms for ripgrep.
 
 ## Cleanup follow-up (0.6.44)
 
