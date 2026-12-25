@@ -51,6 +51,9 @@ interface FinderState {
   ready: boolean;
   failed: boolean;
   readyPromise: Promise<boolean>;
+  // Cached list of hidden files (fff never indexes them), refreshed on a short TTL.
+  hiddenFiles: string[] | null;
+  hiddenFilesAt: number;
 }
 
 let modulePromise: Promise<FffModule | null> | null = null;
@@ -129,6 +132,8 @@ function startFinder(basePath: string): FinderState {
     ready: false,
     failed: false,
     readyPromise: Promise.resolve(false),
+    hiddenFiles: null,
+    hiddenFilesAt: 0,
   };
   current = state;
   if (!fffEnabled()) {
@@ -222,62 +227,111 @@ export function resetFffForTests(): void {
   modulePromise = null;
 }
 
-/** True when rg finds a match in a hidden file or under a hidden directory (fff does not index those). */
-function hiddenMatches(
+// Skip VCS internals: they are not search results the user expects, and scanning a large
+// `.git` directory on every grep would dominate the fast-path latency.
+const HIDDEN_GLOBS = [
+  "--glob",
+  ".*",
+  "--glob",
+  "**/.*/**",
+  "--glob",
+  "!**/.git/**",
+  "--glob",
+  "!**/.hg/**",
+  "--glob",
+  "!**/.svn/**",
+  "--glob",
+  "!**/.jj/**",
+];
+const HIDDEN_FILES_TTL_MS = 5_000;
+const HIDDEN_SEARCH_CHUNK = 200;
+
+function spawnRg(
   rgPath: string,
-  pattern: string,
-  searchPath: string,
-  params: FastGrepParams,
+  args: string[],
+  cwd: string,
   signal: AbortSignal | undefined,
-): Promise<boolean> {
-  // Skip VCS internals: they are not search results the user expects, and scanning a large
-  // `.git` directory on every grep would dominate the fast-path latency.
-  const args = [
-    "--hidden",
-    "--quiet",
-    "--glob",
-    ".*",
-    "--glob",
-    "**/.*/**",
-    "--glob",
-    "!**/.git/**",
-    "--glob",
-    "!**/.hg/**",
-    "--glob",
-    "!**/.svn/**",
-    "--glob",
-    "!**/.jj/**",
-  ];
-  if (params.ignoreCase) args.push("--ignore-case");
-  if (params.literal) args.push("--fixed-strings");
-  args.push("--", pattern, searchPath);
+  collectStdout: boolean,
+): Promise<{ code: number | null; stdout: string } | null> {
   return new Promise((resolve) => {
     let settled = false;
-    const done = (value: boolean) => {
+    const done = (value: { code: number | null; stdout: string } | null) => {
       if (settled) return;
       settled = true;
       resolve(value);
     };
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(rgPath, args, { stdio: ["ignore", "ignore", "ignore"] });
+      child = spawn(rgPath, args, {
+        cwd,
+        stdio: ["ignore", collectStdout ? "pipe" : "ignore", "ignore"],
+      });
     } catch {
-      done(true);
+      done(null);
       return;
+    }
+    let stdout = "";
+    if (collectStdout && child.stdout) {
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+      });
     }
     const onAbort = () => {
       child.kill();
-      done(false);
+      done(null);
     };
     signal?.addEventListener("abort", onAbort, { once: true });
-    child.on("error", () => done(true));
+    child.on("error", () => done(null));
     child.on("close", (code) => {
       signal?.removeEventListener("abort", onAbort);
-      // 0 = a hidden match exists: fall back to full rg. 1 = none: fff result is complete.
-      // Any other code means rg failed; stay conservative and fall back.
-      done(code === 0 || (code !== 1 && code !== null));
+      done({ code, stdout });
     });
   });
+}
+
+/** List hidden files once per TTL instead of walking the whole tree on every grep. */
+async function listHiddenFiles(
+  rgPath: string,
+  basePath: string,
+  signal: AbortSignal | undefined,
+): Promise<string[] | null> {
+  const result = await spawnRg(rgPath, ["--files", "--hidden", ...HIDDEN_GLOBS, "."], basePath, signal, true);
+  if (!result || result.code === null) return null;
+  if (result.code !== 0 && result.code !== 1) return null;
+  return result.stdout.split("\n").filter((line) => line.length > 0);
+}
+
+/** True when rg finds a match in a hidden file or under a hidden directory (fff does not index those). */
+async function hiddenMatches(
+  rgPath: string,
+  basePath: string,
+  pattern: string,
+  params: FastGrepParams,
+  signal: AbortSignal | undefined,
+  state: FinderState,
+): Promise<boolean> {
+  const now = Date.now();
+  if (!state.hiddenFiles || now - state.hiddenFilesAt > HIDDEN_FILES_TTL_MS) {
+    const listed = await listHiddenFiles(rgPath, basePath, signal);
+    if (listed === null) return true;
+    state.hiddenFiles = listed;
+    state.hiddenFilesAt = Date.now();
+  }
+  const candidates = state.hiddenFiles;
+  if (candidates.length === 0) return false;
+  const flags = ["--quiet"];
+  if (params.ignoreCase) flags.push("--ignore-case");
+  if (params.literal) flags.push("--fixed-strings");
+  for (let i = 0; i < candidates.length; i += HIDDEN_SEARCH_CHUNK) {
+    const chunk = candidates.slice(i, i + HIDDEN_SEARCH_CHUNK);
+    const result = await spawnRg(rgPath, [...flags, "--", pattern, ...chunk], basePath, signal, false);
+    // null means aborted or rg failed: stay conservative and let the full rg path decide.
+    if (result === null) return true;
+    // 0 = a hidden match exists: fall back to full rg. 1 = none in this chunk.
+    if (result.code === 0 || (result.code !== 1 && result.code !== null)) return true;
+  }
+  return false;
 }
 
 function canUseFffGrep(params: FastGrepParams): boolean {
@@ -338,8 +392,8 @@ export async function fffGrep(
   // fff never indexes dotfiles or hidden directories. If rg sees a hidden match, fall back to
   // the normal grep path so the result is not silently incomplete (and deterministic).
   const rgPath = resolveManagedToolPath("rg");
-  if (!rgPath) return undefined;
-  if (await hiddenMatches(rgPath, params.pattern, searchPath, params, signal)) return undefined;
+  if (!rgPath || !current) return undefined;
+  if (await hiddenMatches(rgPath, basePath, params.pattern, params, signal, current)) return undefined;
   if (signal?.aborted) throw new Error("Operation aborted");
   let linesTruncated = false;
   const outputLines: string[] = [];
