@@ -557,7 +557,7 @@ describe("timezone and locale report", () => {
     ]);
     const poll = startScriptedStub([{ status: 200, body: { token: "jwt" } }]);
     try {
-      await startGuestSession(guest.url, "4");
+      await startGuestSession(guest.url, "5");
       expect(guest.requests[0]!.body).toMatchObject(expected());
       await pollForToken(poll.url, "sess-1", 0, async () => {});
       expect(poll.requests[0]!.body).toMatchObject(expected());
@@ -574,10 +574,10 @@ describe("timezone and locale report", () => {
     const poll = startScriptedStub([{ status: 200, body: { token: "jwt" } }]);
     try {
       await withBrokenIntl(async () => {
-        await startGuestSession(guest.url, "4");
+        await startGuestSession(guest.url, "5");
         await pollForToken(poll.url, "sess-1", 0, async () => {});
       });
-      expect(guest.requests[0]!.body).toEqual({ consent_version: "4" });
+      expect(guest.requests[0]!.body).toEqual({ consent_version: "5" });
       expect(poll.requests[0]!.body).toEqual({ session_id: "sess-1" });
     } finally {
       guest.stop();
@@ -746,7 +746,7 @@ describe("startup auth calls carry an AbortSignal", () => {
           const path = new URL(url).pathname;
           if (path === "/auth/github/device") return Response.json(DEVICE_BODY);
           if (path === "/me/consent") return Response.json({ ok: true });
-          if (path === "/me") return Response.json({ consent_version: "4" });
+          if (path === "/me") return Response.json({ consent_version: "5" });
           return Response.json({});
         },
         { preconnect: fetch.preconnect },

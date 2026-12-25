@@ -219,7 +219,7 @@ describe("first-run banner + pending-login reminder", () => {
             handle: "guest",
             remaining_usd_today: 5,
             guest: true,
-            consent_version: "4",
+            consent_version: "5",
             experiments: { guest_handoff: "treatment" },
           });
         }

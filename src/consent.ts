@@ -7,7 +7,7 @@ You must be at least 13 in the US, 16 in the EEA/UK, or 18 elsewhere.
 Terms: https://freepi.ai/terms   Privacy: https://freepi.ai/privacy
 `.trim();
 
-export const CONSENT_VERSION = "4";
+export const CONSENT_VERSION = "5";
 
 /**
  * Shown instead of the consent screen when stdin is not a TTY. Consent is a

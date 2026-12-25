@@ -109,7 +109,7 @@ describe("npm-shrinkwrap.json", () => {
     expect(pkg.files).toContain("npm-shrinkwrap.json");
   });
 
-  test("npm pack --dry-run ships npm-shrinkwrap.json in the tarball", () => {
+  test("npm pack --dry-run packs npm-shrinkwrap.json on npm < 12 and reports the npm 12 packlist limitation", () => {
     // The `files` opt-in is the mechanism, but the guarantee that matters is
     // the tarball contents — compute the pack list exactly the way the
     // publish does. --dry-run writes nothing, --ignore-scripts keeps
@@ -119,9 +119,6 @@ describe("npm-shrinkwrap.json", () => {
     const npmMajor = Number.parseInt(versionRun.stdout.toString().trim().split(".")[0] ?? "0", 10);
     const run = Bun.spawnSync([npm, "pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: PKG_DIR });
     expect(run.exitCode).toBe(0);
-    // npm 12 no longer packs npm-shrinkwrap.json (the files opt-in is still
-    // covered by the preceding test); older npm versions must include it.
-    if (npmMajor >= 12) return;
     const text = run.stdout.toString();
     const jsonStart = Math.min(...[text.indexOf("{"), text.indexOf("[")].filter((index) => index >= 0));
     const parsed = JSON.parse(text.slice(jsonStart)) as
@@ -129,7 +126,18 @@ describe("npm-shrinkwrap.json", () => {
       | Record<string, { files?: Array<{ path?: string }> }>;
     const packed = Array.isArray(parsed) ? parsed : Object.values(parsed);
     const files = packed[0]?.files ?? [];
-    expect(files.some((f) => f.path === "npm-shrinkwrap.json")).toBe(true);
+    const shipsShrinkwrap = files.some((f) => f.path === "npm-shrinkwrap.json");
+    if (npmMajor >= 12) {
+      // npm 12 stopped reading/writing npm-shrinkwrap.json. Assert the actual
+      // behaviour so a future npm change is noticed, and make the missing
+      // pack-time guarantee explicit instead of letting the test silently pass.
+      console.log(
+        "npm >= 12 does not pack npm-shrinkwrap.json: the tarball cannot pin the runtime graph on this toolchain",
+      );
+      expect(shipsShrinkwrap).toBe(false);
+      return;
+    }
+    expect(shipsShrinkwrap).toBe(true);
   }, 60_000);
 
   test("generator refuses a dangling shrinkwrap output symlink before generating", () => {

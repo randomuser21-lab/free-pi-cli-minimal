@@ -61,6 +61,132 @@ function splitShellSegments(command: string): string[] {
   return segments;
 }
 
+/**
+ * Extract command substitutions (`$(...)`, backticks) that the shell executes, respecting quotes:
+ * single-quoted substitutions are literal, double-quoted ones still run. Nested parentheses are balanced.
+ */
+function extractCommandSubstitutions(command: string): string[] {
+  const out: string[] = [];
+  let quote: "'" | '"' | null = null;
+
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === "\\" && i + 1 < command.length) {
+        i++;
+        continue;
+      }
+      if (ch === '"') {
+        quote = null;
+        continue;
+      }
+    } else {
+      if (ch === "\\" && i + 1 < command.length) {
+        i++;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        quote = ch;
+        continue;
+      }
+    }
+    if (ch === "$" && command[i + 1] === "(") {
+      let depth = 1;
+      let j = i + 2;
+      let innerQuote: "'" | '"' | null = null;
+      for (; j < command.length && depth > 0; j++) {
+        const c = command[j]!;
+        if (innerQuote) {
+          if (c === "\\" && innerQuote === '"') {
+            j++;
+            continue;
+          }
+          if (c === innerQuote) innerQuote = null;
+          continue;
+        }
+        if (c === "\\") {
+          j++;
+          continue;
+        }
+        if (c === "'" || c === '"') {
+          innerQuote = c;
+          continue;
+        }
+        if (c === "(") depth++;
+        else if (c === ")") depth--;
+      }
+      if (depth === 0) {
+        out.push(command.slice(i + 2, j - 1));
+        i = j - 1;
+        continue;
+      }
+    }
+    if (ch === "`") {
+      let body = "";
+      let j = i + 1;
+      for (; j < command.length; j++) {
+        const c = command[j]!;
+        if (c === "\\" && j + 1 < command.length) {
+          body += command[j + 1];
+          j++;
+          continue;
+        }
+        if (c === "`") break;
+        body += c;
+      }
+      if (j < command.length) {
+        out.push(body);
+        i = j;
+      }
+    }
+  }
+  return out;
+}
+
+/** Drop unquoted subshell grouping parentheses so `( cmd )` tokenizes like `cmd`. */
+function stripGroupingParens(command: string): string {
+  let out = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      out += ch;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === "\\" && i + 1 < command.length) {
+        out += ch + command[i + 1];
+        i++;
+        continue;
+      }
+      if (ch === '"') quote = null;
+      out += ch;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < command.length) {
+      out += ch + command[i + 1];
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "(" || ch === ")") {
+      out += " ";
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
 /** Tokenize a single command segment, stripping outer quotes while preserving escaped characters. */
 function tokenizeSegment(segment: string): string[] {
   const tokens: string[] = [];
@@ -464,7 +590,11 @@ function matchSegmentTokens(
 
 function inspectCommand(command: string, depth: number): DestructiveOsCommandMatch | undefined {
   if (!command.trim() || depth > MAX_WRAPPER_DEPTH) return undefined;
-  for (const segment of splitShellSegments(command)) {
+  for (const substitution of extractCommandSubstitutions(command)) {
+    const match = inspectCommand(substitution, depth + 1);
+    if (match) return match;
+  }
+  for (const segment of splitShellSegments(stripGroupingParens(command))) {
     const tokens = tokenizeSegment(segment);
     const match = matchSegmentTokens(tokens, segment, depth);
     if (match) return match;

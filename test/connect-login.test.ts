@@ -184,7 +184,7 @@ describe("browser sign-in", () => {
       consent_version: string;
       client: { os: string; cli_version: string };
     };
-    expect(start.consent_version).toBe("4");
+    expect(start.consent_version).toBe("5");
     expect(start.client.os).toBe(process.platform);
     expect(await loadJwt(d.base.credentialsPath)).toBe(CONNECT_JWT);
     // Polling carries the CLI-only secret; the secret is never printed or opened.

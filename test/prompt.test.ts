@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { CONSENT_TEXT, CONSENT_VERSION, NON_INTERACTIVE_CONSENT_TEXT, parseConsentAnswer } from "../src/consent";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  CONSENT_TEXT,
+  CONSENT_VERSION,
+  hasCurrentConsentReceipt,
+  NON_INTERACTIVE_CONSENT_TEXT,
+  parseConsentAnswer,
+} from "../src/consent";
 import { type ConsentPromptDeps, promptConsent } from "../src/prompt";
 
 function recorder(overrides: Partial<ConsentPromptDeps> = {}) {
@@ -46,9 +55,27 @@ describe("promptConsent — interactive path unchanged", () => {
   });
 });
 
-describe("CONSENT_VERSION and CONSENT_TEXT (short screen; version stays 4)", () => {
-  test("version is 4", () => {
-    expect(CONSENT_VERSION).toBe("4");
+describe("CONSENT_VERSION and CONSENT_TEXT (short screen; version 5)", () => {
+  test("version is 5", () => {
+    expect(CONSENT_VERSION).toBe("5");
+  });
+
+  test("a receipt accepted under the pre-Gravity version 4 is no longer current", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "freepi-consent-version-"));
+    try {
+      writeFileSync(
+        join(dir, "consent.json"),
+        JSON.stringify({ version: "4", accepted_at: "2026-01-01T00:00:00.000Z" }),
+      );
+      expect(await hasCurrentConsentReceipt(dir)).toBe(false);
+      writeFileSync(
+        join(dir, "consent.json"),
+        JSON.stringify({ version: "5", accepted_at: "2026-01-01T00:00:00.000Z" }),
+      );
+      expect(await hasCurrentConsentReceipt(dir)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("is the plain four-line screen: free in exchange for ads and training, accept or don't use it", () => {

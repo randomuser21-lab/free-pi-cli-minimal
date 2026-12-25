@@ -47,6 +47,12 @@ describe("destructiveOsCommandReason — positive high-impact OS commands", () =
     ["sudo env FOO=1 bash -c 'echo ok && iptables -F'", "firewall"],
     ["ls -la && reboot", "shuts down or reboots"],
     ["echo it\\'s && reboot", "shuts down or reboots"],
+    ["echo $(rm -rf /)", "recursively deletes"],
+    ["$( rm -rf / )", "recursively deletes"],
+    ["echo `reboot`", "shuts down or reboots"],
+    ["( rm -rf / )", "recursively deletes"],
+    ['echo "$(iptables -F)"', "firewall"],
+    ["echo $(echo $(reboot))", "shuts down or reboots"],
   ])("flags %s", (command, expectedNeedle) => {
     const match = destructiveOsCommandReason(command);
     expect(match).toBeDefined();
@@ -93,6 +99,7 @@ describe("destructiveOsCommandReason — friction-free normal dev commands", () 
     "adb install app-debug.apk",
     "./format.sh --check",
     "prettier --write src/",
+    "echo '$(reboot)'",
   ])("allows %s without confirmation", (command) => {
     expect(destructiveOsCommandReason(command)).toBeUndefined();
   });
