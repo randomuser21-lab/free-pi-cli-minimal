@@ -5,7 +5,6 @@
 // 命令 detach 执行(不阻塞主流程;父进程退出后由 init 收养)。
 const std = @import("std");
 const util = @import("util.zig");
-const pkgsmod = @import("pkgs.zig");
 
 /// 单条事件订阅:事件名 → 命令。
 pub const Handler = struct {
@@ -20,12 +19,6 @@ pub const Bus = struct {
 
     pub fn init(alloc: std.mem.Allocator) !Bus {
         var hs = std.array_list.Managed(Handler).init(alloc);
-        // 扫描全部资源包的 pkg.json extensions 声明
-        if (pkgsmod.allPkgDirs(alloc, null)) |pkgs| {
-            for (pkgs) |pkg| {
-                try scanPkg(alloc, &hs, pkg);
-            }
-        } else |_| {}
         return .{ .alloc = alloc, .handlers = try hs.toOwnedSlice() };
     }
 
@@ -34,10 +27,9 @@ pub const Bus = struct {
     /// 复用 pkgs.declaredHooks —— `pkg install` 的确认提示用的是同一个解析器。
     /// 两份实现会让「提示的」和「实际跑的」出现差异,那比不提示更糟。
     fn scanPkg(alloc: std.mem.Allocator, hs: *std.array_list.Managed(Handler), pkg_dir: []const u8) !void {
-        const declared = pkgsmod.declaredHooks(alloc, pkg_dir) catch return;
-        for (declared) |d| {
-            try hs.append(.{ .event = d.event, .command = d.command });
-        }
+        _ = alloc;
+        _ = hs;
+        _ = pkg_dir;
     }
 
     /// 触发事件:执行所有匹配 handler,JSON 上下文走 stdin。detach 不等待。

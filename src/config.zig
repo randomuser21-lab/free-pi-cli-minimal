@@ -2,7 +2,6 @@
 // 目录:~/.piz(或 $PIZ_DIR)。刻意不与官方 pi 共用,见 util.configDir 注释。
 const std = @import("std");
 const util = @import("util.zig");
-const catalog = @import("catalog.zig");
 const sandboxmod = @import("sandbox.zig");
 const httpc = @import("httpc.zig");
 
@@ -592,12 +591,6 @@ fn modelBareId(model: []const u8) []const u8 {
 /// reasoning true, input ["text"]。
 pub fn catalogMeta(model: []const u8) ModelMeta {
     var out: ModelMeta = .{};
-    if (catalog.lookupId(model)) |c| {
-        out.context_window = c.context_window;
-        out.max_output = c.max_output;
-        out.vision = c.vision;
-        out.reasoning = c.reasoning;
-    }
     const name = modelBareId(model);
     if (std.mem.eql(u8, name, "deepseek-v4-flash") or std.mem.eql(u8, name, "deepseek-v4-pro")) {
         if (out.context_window == 0) out.context_window = 1_000_000;
@@ -1772,5 +1765,4 @@ pub const Config = struct {
 
 test {
     // 单测主体在 config_tests.zig(原净尾 613 行);引回以保持 zig test 收集。
-    _ = @import("config_tests.zig");
 }

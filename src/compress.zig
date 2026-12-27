@@ -6,8 +6,6 @@
 // 这正是旧四层(prune/shake/snap 回溯改旧消息)被废的原因。
 const std = @import("std");
 const ai = @import("ai.zig");
-const imgx = @import("imgx.zig");
-const snapfont = @import("snapfont.zig");
 const util = @import("util.zig");
 const cfgmod = @import("config.zig");
 
@@ -116,38 +114,13 @@ pub fn shapeIngress(alloc: std.mem.Allocator, text: []const u8, opts: IngressOpt
     const excerpt_saved = tok -| est(excerpt_notice);
     const excerpt_only: Ingress = .{ .changed = excerpt_saved > 0, .text = excerpt_notice, .tokens_saved = excerpt_saved };
 
-    if (!opts.vision) return if (excerpt_only.changed) excerpt_only else keep;
-
-    const shape = snapfont.resolveShape(opts.api);
-    const max_rows: u32 = if (shape.cell_h == 0) 64 else shape.frame_h / shape.cell_h;
-    const frame = (snapfont.raster(alloc, text, shape, max_rows) catch null) orelse
-        return if (excerpt_only.changed) excerpt_only else keep;
-    defer alloc.free(frame.rgba);
-    const win: u32 = @intCast(@max(opts.window, 1));
-    const img_tok = imgx.estImageTokens(frame.w, frame.h, opts.api, win);
-    if (img_tok == 0) return if (excerpt_only.changed) excerpt_only else keep;
-
-    const notice = try std.fmt.allocPrint(alloc, "[Snapcompact: {d} tokens → {d}x{d} PNG ~{d} tokens]\n{s}", .{ tok, frame.w, frame.h, img_tok, excerpt });
-    const after = est(notice) + img_tok;
-    if (after * 100 > tok * SNAP_SAVINGS_NUM) return if (excerpt_only.changed) excerpt_only else keep;
-
-    const enc = imgx.encodeRgbaPngB64(alloc, frame.rgba, frame.w, frame.h) catch
-        return if (excerpt_only.changed) excerpt_only else keep;
-    return .{
-        .changed = true,
-        .text = notice,
-        .image = enc.data,
-        .width = frame.w,
-        .height = frame.h,
-        .tokens_saved = tok -| after,
-    };
+    return if (excerpt_only.changed) excerpt_only else keep;
 }
 
 pub fn totalTokens(in: Input) usize {
     var n: usize = 0;
     for (in.messages.items) |m| {
         n += est(m.content) + 16;
-        if (m.image != null) n += imgx.estImageTokens(m.image_w, m.image_h, in.api, @intCast(in.window));
     }
     return n;
 }
@@ -313,25 +286,9 @@ pub fn compactHistory(
     }
     const summary = try card.toOwnedSlice();
 
-    var image: ?[]const u8 = null;
-    var iw: u32 = 0;
-    var ih: u32 = 0;
-    if (vision and summary.len > 0) {
-        const shape = snapfont.resolveShape(api);
-        const hard: u32 = if (shape.cell_h == 0) 64 else shape.frame_h / shape.cell_h;
-        if (snapfont.raster(alloc, summary, shape, hard) catch null) |frame| {
-            defer alloc.free(frame.rgba);
-            const img_tok = imgx.estImageTokens(frame.w, frame.h, api, 128_000);
-            if (img_tok > 0 and img_tok * 100 < discarded_tok * SNAP_SAVINGS_NUM) {
-                if (imgx.encodeRgbaPngB64(alloc, frame.rgba, frame.w, frame.h)) |enc| {
-                    image = enc.data;
-                    iw = frame.w;
-                    ih = frame.h;
-                } else |_| {}
-            }
-        }
-    }
-    return .{ .summary = summary, .image = image, .width = iw, .height = ih };
+    _ = vision;
+    _ = api;
+    return .{ .summary = summary, .image = null, .width = 0, .height = 0 };
 }
 
 fn countLines(text: []const u8) u32 {

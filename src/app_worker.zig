@@ -7,13 +7,10 @@
 //! 应答(tuiOnPermKey)。
 const std = @import("std");
 const util = @import("core").util;
-const jsrt = @import("core").jsrt;
 const activity = @import("core").activity;
 const ai = @import("core").ai;
 const sessionmod = @import("core").session;
 const toolsmod = @import("core").tools;
-const pluginsmod = @import("core").plugins;
-const pricing = @import("core").pricing;
 const httpc = @import("core").httpc;
 const tui_mod = @import("tui");
 const cmd_slash = @import("cmd_slash.zig");
@@ -155,8 +152,6 @@ pub fn workerMain(wctx: *WorkerCtx) void {
             // 远端 usage.cost 优先;没有再走本地价目。
             if (u.cost) |c| {
                 app.cost_usd += c;
-            } else if (pricing.lookupAny(app.agent.provider.name, app.agent.model)) |r| {
-                app.cost_usd += pricing.turnCost(r, u.input orelse 0, u.output orelse 0, u.cache_read orelse 0, u.cache_write orelse 0);
             }
         }
         if (err_msg) |emsg| {
@@ -198,29 +193,6 @@ pub fn onSubmit(tui: *tui_mod.Tui, line: []const u8) anyerror!void {
     if (line.len > 0 and line[0] == '/') {
         const cmd = line[1..];
         if (try cmd_slash.dispatch(tui, app, cmd)) return;
-        {
-            const space = std.mem.indexOfScalar(u8, cmd, ' ');
-            const sname = if (space) |sp| cmd[0..sp] else cmd;
-            const sargs = if (space) |sp| std.mem.trim(u8, cmd[sp + 1 ..], " ") else "";
-            if (pluginsmod.dispatchSlash(app.agent.plugins, app.agent, sname, sargs)) |res_or_err| {
-                const text = res_or_err catch {
-                    tuiNote(app, "\x1b[31m", "plugin slash failed");
-                    return;
-                };
-                defer app.alloc.free(text);
-                tuiNote(app, "", text);
-                return;
-            }
-            // JS 扩展命令(/name [args] → piz.registerCommand)。
-            if (jsrt.enabled) {
-                var ja = util.Arena.init(app.alloc);
-                defer ja.deinit();
-                if (jsrt.runCommand(ja.allocator(), sname, sargs, app.agent.jsStatsJson(ja.allocator()))) |out| {
-                    if (out.len > 0) tuiNote(app, "", out);
-                    return;
-                }
-            }
-        }
         // 未知斜杠命令:尝试 prompt 模板(/name [args])
         if (std.mem.indexOfScalar(u8, cmd, ' ') orelse cmd.len > 0) {
             const space = std.mem.indexOfScalar(u8, cmd, ' ');

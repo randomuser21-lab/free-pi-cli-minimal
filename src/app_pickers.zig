@@ -5,7 +5,6 @@ const std = @import("std");
 const util = @import("core").util;
 const cfgmod = @import("core").config;
 const sessionmod = @import("core").session;
-const pricing = @import("core").pricing;
 const tui_mod = @import("tui");
 const main_mod = @import("main.zig");
 
@@ -94,7 +93,6 @@ fn fmtWindow(buf: []u8, n: u32) []const u8 {
 
 fn modelCapsHint(alloc: std.mem.Allocator, p: *const cfgmod.Provider, model: []const u8) ![]u8 {
     const meta = cfgmod.metaFor(p, model);
-    const rates = pricing.lookupAny(p.name, model);
     var wb: [16]u8 = undefined;
     const win = fmtWindow(&wb, meta.context_window);
     var bits = std.array_list.Managed(u8).init(alloc);
@@ -102,13 +100,6 @@ fn modelCapsHint(alloc: std.mem.Allocator, p: *const cfgmod.Provider, model: []c
     var need = false;
     if (win.len > 0) {
         try bits.appendSlice(win);
-        need = true;
-    }
-    if (rates) |r| {
-        if (need) try bits.appendSlice(" · ");
-        const price = try std.fmt.allocPrint(alloc, "${d:.2}/{d:.2}", .{ r.input, r.output });
-        defer alloc.free(price);
-        try bits.appendSlice(price);
         need = true;
     }
     if (meta.reasoning == true) {

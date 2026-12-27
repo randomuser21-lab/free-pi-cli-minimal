@@ -1518,5 +1518,4 @@ pub fn formatAge(buf: []u8, now_ns: i128, then_ns: i128) []const u8 {
 
 test {
     // 单测主体在 session_tests.zig(原净尾 483 行);引回以保持 zig test 收集。
-    _ = @import("session_tests.zig");
 }

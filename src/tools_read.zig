@@ -1,7 +1,6 @@
 // tools_read.zig — read + image attach + numbered slices. Split from tools.zig.
 const std = @import("std");
 const util = @import("util.zig");
-const imgx = @import("imgx.zig");
 const tjson = @import("tools_json.zig");
 const tpath = @import("tools_path.zig");
 
@@ -62,19 +61,10 @@ fn isImagePath(path: []const u8) bool {
 }
 
 fn readImage(arena: std.mem.Allocator, path: []const u8, raw: []const u8) ?Result {
-    if (!isImageBytes(raw) and !isImagePath(path)) return null;
-    if (!isImageBytes(raw)) {
-        const msg = std.fmt.allocPrint(arena, "image {s}: unrecognized or empty ({d} bytes)", .{ path, raw.len }) catch "image: unrecognized";
-        return .{ .content = msg };
-    }
-    const out = imgx.process(arena, raw, .{}) catch {
-        const msg = std.fmt.allocPrint(arena, "image {s}: decode failed ({d} bytes)", .{ path, raw.len }) catch "image: decode failed";
-        return .{ .content = msg };
-    };
-    const note = std.fmt.allocPrint(arena, "image {s} ({s} {d}x{d}, {d} bytes)", .{ path, out.mime, out.w, out.h, out.bytes }) catch "image";
-    const imgs = arena.alloc(ImageAttach, 1) catch return .{ .content = note };
-    imgs[0] = .{ .data = out.data, .mime = out.mime, .w = out.w, .h = out.h, .note = note };
-    return .{ .content = note, .images = imgs };
+    _ = arena;
+    _ = path;
+    _ = raw;
+    return null;
 }
 
 fn numberLines(arena: std.mem.Allocator, content: []const u8, start_line: usize, max_lines: ?usize) !struct { text: []const u8, found: bool, total: usize } {

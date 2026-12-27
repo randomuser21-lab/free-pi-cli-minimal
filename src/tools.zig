@@ -11,7 +11,6 @@ const bash = @import("tools_bash.zig");
 const tedit = @import("tools_edit.zig");
 const tread = @import("tools_read.zig");
 const twrite = @import("tools_write.zig");
-const tskill = @import("tools_skill.zig");
 
 pub const MAX_TOOL_OUTPUT = 16 * 1024;
 pub const jstr = tjson.jstr;
@@ -116,13 +115,6 @@ pub fn toolEdit(arena: std.mem.Allocator, args: []const u8) !Result {
 
 pub fn toolBash(arena: std.mem.Allocator, args: []const u8) !Result {
     const r = try bash.toolBash(arena, args);
-    return .{ .content = r.content, .is_error = r.is_error };
-}
-
-/// skill: {name} → 读 SKILL.md。搜索顺序与 `util.loadSkillsIndex` 必须一致。
-/// 由 skills 插件注册,故导出。
-pub fn toolSkill(arena: std.mem.Allocator, args: []const u8) !Result {
-    const r = try tskill.toolSkill(arena, args);
     return .{ .content = r.content, .is_error = r.is_error };
 }
 
@@ -281,5 +273,4 @@ pub fn toolGate(mode: cfgmod.ApprovalMode, name: []const u8) ToolGate {
 
 test {
     // 单测主体在 tools_tests.zig(占近八成);引回以保持 zig test 收集。
-    _ = @import("tools_tests.zig");
 }

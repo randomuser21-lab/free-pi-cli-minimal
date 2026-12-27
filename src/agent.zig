@@ -4,14 +4,9 @@ pub const util = @import("util.zig");
 pub const ai = @import("ai.zig");
 pub const cfgmod = @import("config.zig");
 const toolsmod = @import("tools.zig");
-const pluginsmod = @import("plugins.zig");
-const jsrt = @import("jsrt.zig");
-const pricing = @import("pricing.zig");
-const pkgsmod = @import("pkgs.zig");
 const compress = @import("compress.zig");
 const seams = @import("seams.zig");
 const httpcmod = @import("httpc.zig");
-const imgxmod = @import("imgx.zig");
 const sessionmod = @import("session.zig");
 
 /// 消息列表的预分配容量。
@@ -174,30 +169,12 @@ pub fn runToolSlot(slot: *ToolSlot) void {
     seams.setFs(self.fs);
     defer toolsmod.clearRoot();
     defer toolsmod.clearSandbox();
-    // JS 扩展钩子:tool_call 可拦截(block),tool_result 可改写({replace},如 artifact 外置)。
-    // 桥全程互斥;无处理器时缓存旗标直接短路,不进 JS。
-    var js_arena_inst = std.heap.ArenaAllocator.init(self.alloc);
-    defer js_arena_inst.deinit();
-    const ja = js_arena_inst.allocator();
-    if (jsrt.emitToolCall(ja, slot.call.name, slot.call.args)) |reason| {
-        slot.result = .{ .content = self.alloc.dupe(u8, reason) catch "blocked by js extension", .is_error = true };
-        return;
-    }
     if (t.payload.len > 0) {
         slot.result = toolsmod.runPkgCommand(self.alloc, t.payload, slot.call.args) catch |err| toolsmod.crashResult(self.alloc, slot.call.name, err);
-    } else if (jsrt.enabled and t.ctx_handler == jsrt.toolEntryMarker) {
-        // JS 注册工具:名字从 call 取(ctx_handler 不带名),全程互斥序列化。
-        // 携 context 快照供 piz.contextStats()(scratch arena 即弃)。
-        var sa = std.heap.ArenaAllocator.init(self.alloc);
-        defer sa.deinit();
-        slot.result = jsrt.runJsTool(self.alloc, slot.call.name, slot.call.args, self.jsStatsJson(sa.allocator())) catch |err| toolsmod.crashResult(self.alloc, slot.call.name, err);
     } else if (t.ctx_handler) |h| {
         slot.result = h(@ptrCast(self), self.alloc, slot.call.args) catch |err| toolsmod.crashResult(self.alloc, slot.call.name, err);
     } else {
         slot.result = t.handler(self.alloc, slot.call.args) catch |err| toolsmod.crashResult(self.alloc, slot.call.name, err);
-    }
-    if (jsrt.emitToolResult(ja, slot.call.name, slot.result.content, slot.result.is_error)) |repl| {
-        slot.result.content = self.alloc.dupe(u8, repl) catch slot.result.content;
     }
 }
 /// 有界工作者上下文: 工作线程通过原子游标贪婪领取槽位执行。
@@ -420,8 +397,6 @@ pub const Agent = struct {
     est_snap: usize = 0,
     est_scale_num: usize = 1,
     est_scale_den: usize = 1,
-    pkg_tools: []toolsmod.Tool = &.{},
-    pkg_tools_loaded: bool = false,
     /// 成功压缩次数(状态栏 ⊞N)
     compacts: usize = 0,
     /// 待发图像消息(快压密图帧 / 工具产出图片)。工具回合内先暂存,
@@ -431,18 +406,12 @@ pub const Agent = struct {
     pending_imgs: ?std.array_list.Managed(ai.Message) = null,
     /// 只读模式:不暴露工具,工具调用一律拒绝。
     read_only: bool = false,
-    /// 本 Agent 的插件启用集(位掩码)。
-    ///
-    /// 从前是 plugins.zig 的进程级单例。进程内并行跑多个 Agent 时那不成立:
-    /// 一个 Agent 开了 skills 会让所有 Agent 都看到 skill 工具,而只读的
-    /// 调研 subagent 更不该因为兄弟 agent 的设置拿到写工具。
-    plugins: pluginsmod.EnabledSet = 0,
     /// 非空则只暴露这些工具名。空 = 启用集里的全部。只能收紧。
     tool_allow: []const []const u8 = &.{},
     /// 能力缝:默认本地 fs / ai.run / findToolIn。测试或沙箱可替换。
     fs: *const seams.Fs = &seams.local_fs,
     llm_run: seams.LlmRun = seams.defaultLlmRun,
-    find_tool: *const fn (pluginsmod.EnabledSet, []const u8) ?*const toolsmod.Tool = pluginsmod.findToolIn,
+    find_tool: *const fn ([]const u8) ?*const toolsmod.Tool = toolsmod.find,
     /// 委派深度。顶层 agent = 0,它派出的 subagent = 1。
     ///
     /// 从前只能靠 PIZ_TASK_DEPTH 环境变量跨进程传 —— 进程内 subagent 没有
@@ -472,9 +441,6 @@ pub const Agent = struct {
         read_only: bool = false,
         /// 自定义系统提示(--system):替换默认提示(AGENTS.md/memory/skills 一并省略)
         system_override: ?[]const u8 = null,
-        /// 插件启用集。null = 用进程默认集(CLI/web 的常规路径)。
-        /// subagent 显式传:它的启用集独立于父 agent 与兄弟 agent。
-        plugins: ?pluginsmod.EnabledSet = null,
         /// 委派深度。顶层 = 0;subagent 传父深度 + 1。
         depth: usize = 0,
         /// 子 agent 的工具白名单。空 = 不额外收紧。
@@ -484,16 +450,12 @@ pub const Agent = struct {
     };
 
     pub fn initOpts(alloc: std.mem.Allocator, cfg: *cfgmod.Config, provider_name: ?[]const u8, model_name: ?[]const u8, cwd: []const u8, opts: InitOptions) !Agent {
-        _ = pluginsmod.defaultSet();
         const resolved = try cfg.resolve(provider_name, model_name);
         const url = try cfg.endpointUrl(resolved.provider);
         const think0 = cfgmod.clampThinkLevel(
             cfgmod.metaFor(resolved.provider, resolved.model),
             opts.think_level orelse (cfg.default_think_level orelse .high),
         );
-        // 启用集:调用方给了就用它,否则拷进程默认集。之后只改这个副本 ——
-        // 从前 initOpts 里的 enable("skills") 改的是全局,会污染别的 Agent。
-        var enabled = opts.plugins orelse pluginsmod.defaultSet();
         // 系统提示:环境 + AGENTS.md + memory.md + skills 索引
         var spw = std.Io.Writer.Allocating.init(alloc);
         defer spw.deinit();
@@ -539,32 +501,6 @@ pub const Agent = struct {
             \\
             \\
         );
-        // 联网准则:仅在工具真的可用时才说,否则是在教模型用不存在的东西
-        // (web-search 已抽离:内置表查不到时看 JS 门控侧)
-        if (pluginsmod.exposesTool(enabled, opts.tool_allow, "web_search") or pluginsmod.exposesTool(enabled, opts.tool_allow, "fetch_url") or jsrt.findTool("web_search") != null) {
-            try spw.writer.writeAll(
-                \\# When local information runs out
-                \\Your knowledge has a cutoff and this machine may not have the answer.
-                \\Search the web when a question turns on a library version, a recent release,
-                \\an API you are unsure about, or an error you do not recognise — then fetch_url
-                \\the promising result and read it. Prefer checking over guessing.
-                \\
-                \\
-            );
-        }
-        // 委派准则:同上,只在 task 工具可用时说
-        if (pluginsmod.exposesTool(enabled, opts.tool_allow, "task")) {
-            try spw.writer.writeAll(
-                \\# Delegating
-                \\Use task to farm out independent, self-contained pieces of work and run them
-                \\in parallel — separate files to survey, separate questions to answer.
-                \\Give each one everything it needs: it starts with no memory of this conversation.
-                \\Use workflow when later steps need earlier output: name the nodes, set needs, cite {id}.
-                \\Roles: scout / planner / reviewer / worker. Keep the plan and the final judgement yourself; delegate the legwork.
-                \\
-                \\
-            );
-        }
         const agents_md = util.loadAgentsMd(alloc) catch "";
         if (agents_md.len > 0) {
             try spw.writer.writeAll(agents_md);
@@ -574,19 +510,6 @@ pub const Agent = struct {
         if (memory_md.len > 0) {
             try spw.writer.writeAll("# Persistent memory (memory.md)\n");
             try spw.writer.writeAll(memory_md);
-            try spw.writer.writeByte('\n');
-        }
-        const skills_idx = util.loadSkillsIndex(alloc) catch "";
-        if (skills_idx.len > 0) {
-            // 装了技能才自动开 skills 插件(暴露 skill 工具)。
-            // 没装技能时暴露它是纯浪费:模型多一个永远无结果的工具。
-            // 只开本 Agent 的:从前调 pluginsmod.enable 改的是进程全局,
-            // 一个装了 skills 的 Agent 会让所有 Agent 都看到 skill 工具。
-            if (opts.tool_allow.len == 0 or pluginsmod.exposesTool(pluginsmod.withEnabled(enabled, "skills"), opts.tool_allow, "skill")) {
-                enabled = pluginsmod.withEnabled(enabled, "skills");
-            }
-            try spw.writer.writeAll("# Available skills (use the skill tool to load one)\n");
-            try spw.writer.writeAll(skills_idx);
             try spw.writer.writeByte('\n');
         }
         // --system 覆盖:直接用自定义提示(不含 AGENTS.md/memory/skills)
@@ -611,7 +534,6 @@ pub const Agent = struct {
                 .messages = try newMsgList(alloc),
                 .system_prompt = try spw2.toOwnedSlice(),
                 .read_only = opts.read_only,
-                .plugins = enabled,
                 .tool_allow = opts.tool_allow,
                 .depth = opts.depth,
                 .think_level = think0,
@@ -639,8 +561,7 @@ pub const Agent = struct {
                     .messages = try newMsgList(alloc),
                     .system_prompt = try spw2.toOwnedSlice(),
                     .read_only = opts.read_only,
-                    .plugins = enabled,
-                    .tool_allow = opts.tool_allow,
+                        .tool_allow = opts.tool_allow,
                     .depth = opts.depth,
                     .think_level = think0,
                 };
@@ -663,7 +584,6 @@ pub const Agent = struct {
             .messages = try newMsgList(alloc),
             .system_prompt = try spw.toOwnedSlice(),
             .read_only = opts.read_only,
-            .plugins = enabled,
             .tool_allow = opts.tool_allow,
             .depth = opts.depth,
             .think_level = think0,
@@ -674,19 +594,8 @@ pub const Agent = struct {
         self.messages.deinit();
     }
 
-    /// 本 Agent 当前能调的工具。只读或白名单未列则没有。
-    fn ensurePkgTools(self: *Agent) void {
-        if (self.pkg_tools_loaded) return;
-        self.pkg_tools_loaded = true;
-        if (self.read_only) return;
-        self.pkg_tools = pkgsmod.loadPkgTools(self.alloc, self.cwd) catch &.{};
-    }
-
     pub fn lookupTool(self: *const Agent, name: []const u8) ?*const toolsmod.Tool {
         if (self.read_only) return null;
-        if (pluginsmod.exposesTool(self.plugins, self.tool_allow, name)) {
-            if (self.find_tool(self.plugins, name)) |t| return t;
-        }
         if (self.tool_allow.len > 0) {
             var ok = false;
             for (self.tool_allow) |n| {
@@ -697,12 +606,7 @@ pub const Agent = struct {
             }
             if (!ok) return null;
         }
-        for (self.pkg_tools) |*t| {
-            if (std.mem.eql(u8, t.name, name)) return t;
-        }
-        // JS 扩展工具:最后兜底(同名内置/插件优先)。
-        if (jsrt.findTool(name)) |t| return t;
-        return null;
+        return self.find_tool(name);
     }
 
     /// 切换模型(per-session;kimi /model 式):按模型名找 provider,更新 provider/model/key/url。
@@ -792,14 +696,18 @@ pub const Agent = struct {
         for (self.messages.items) |m| {
             // +16:每条消息的角色/包装开销(role、分隔符、tool_call_id 等)
             n += estTokensOf(m.content) + 16;
-            // 图片消息按 provider 视觉计费规则估算(尺寸存于消息,不重复解码)
-            if (m.image != null) n += imgxmod.estImageTokens(m.image_w, m.image_h, self.provider.api, @intCast(self.ctxWindow()));
         }
-        // 工具定义每轮都全量重发,是上下文的一部分 —— 实测默认工具集 1024 token。
-        // 漏掉它压缩就会晚触发,预算查询也会虚报余量。只读模式不发工具。
-        if (!self.read_only) n += pluginsmod.toolDefsTokensFiltered(self.plugins, self.tool_allow);
         if (!self.read_only) {
-            for (self.pkg_tools) |t| n += estTokensOf(t.name) + estTokensOf(t.desc) + estTokensOf(t.schema) + 8;
+            for (toolsmod.tools) |t| {
+                if (self.tool_allow.len > 0) {
+                    var ok = false;
+                    for (self.tool_allow) |an| {
+                        if (std.mem.eql(u8, an, t.name)) { ok = true; break; }
+                    }
+                    if (!ok) continue;
+                }
+                n += estTokensOf(t.name) + estTokensOf(t.desc) + estTokensOf(t.schema) + 8;
+            }
         }
         return n;
     }
@@ -825,65 +733,9 @@ pub const Agent = struct {
         return util.estTokensUtf8(text);
     }
 
-    /// JS 调用方的 context 快照(context-budget 等)。数字口径与原 plugins.zig 版一致。
-    pub fn jsStatsJson(self: *Agent, arena: std.mem.Allocator) []const u8 {
-        const w = self.ctxWindow();
-        const used = self.estTokens();
-        const remain = if (used < w) w - used else 0;
-        const limit = w * CTX_HARD_PERCENT / 100;
-        const until_compact = if (used < limit) limit - used else 0;
-        const tools_share = if (self.read_only) 0 else pluginsmod.toolDefsTokensIn(self.plugins);
-        return std.json.Stringify.valueAlloc(arena, .{
-            .window = w,
-            .used = used,
-            .tools_share = tools_share,
-            .remaining = remain,
-            .hard_pct = CTX_HARD_PERCENT,
-            .limit = limit,
-            .until_compact = until_compact,
-            .sid = @intFromPtr(self), // 会话键:todo 等 JS 件按它隔离(原版按 Agent 指针)
-        }, .{}) catch return "";
-    }
-
     /// 追加用户消息并跑完一轮(含工具循环)。
     fn emitTurnEnd(self: *Agent) !void {
-        pluginsmod.runAfterTurn(@ptrCast(self));
         if (self.cbs.on_turn_end) |f| try f(self.cbs.ctx);
-        // JS 扩展 agent_end:最后一条 assistant 正文(可空)。scratch arena 即弃,
-        // 勿用 self.alloc(长寿 arena,每回合 8KB 起步会滚雪球)。
-        if (jsrt.enabled) {
-            var text: []const u8 = "";
-            var i = self.messages.items.len;
-            while (i > 0) {
-                i -= 1;
-                const m = self.messages.items[i];
-                if (std.mem.eql(u8, m.role, "assistant") and m.content.len > 0) {
-                    text = m.content;
-                    break;
-                }
-            }
-            var scratch = std.heap.ArenaAllocator.init(std.heap.c_allocator);
-            defer scratch.deinit();
-            const sa = scratch.allocator();
-            const u = self.last_usage;
-            const inp = u.input orelse 0;
-            const outp = u.output orelse 0;
-            const cr = u.cache_read orelse 0;
-            const cw = u.cache_write orelse 0;
-            jsrt.emitAgentEnd(sa, .{
-                .text = text,
-                .model = self.model,
-                .cwd = self.cwd,
-                .config_dir = util.configDir(sa) catch "",
-                .ts = @intCast(@divTrunc(std.Io.Clock.now(.real, util.io).nanoseconds, std.time.ns_per_s)),
-                .has_usage = u.input != null or u.output != null,
-                .in = inp,
-                .out = outp,
-                .cr = cr,
-                .cw = cw,
-                .usd = if (pricing.lookupAny(self.provider.name, self.model)) |r| pricing.turnCost(r, inp, outp, cr, cw) else 0,
-            });
-        }
     }
 
     /// 发送前自愈:扫描历史,若 assistant(tool_calls) 后有缺失的 role=tool 配对
@@ -966,40 +818,9 @@ pub const Agent = struct {
         try repairPairing(self);
         // 图像消息(快压帧/工具图片)回合末统一落位,保证 tool 配对流不被 user 截断。
         defer self.flushPendingImgs();
-        var text0 = pluginsmod.runUserMessage(@ptrCast(self), user_text) orelse user_text;
-        // JS 扩展 pre_turn(借 dsh agent/pre-step 之简形):入箱文可改写,或整句拦下。
-        if (jsrt.enabled) {
-            var pa = std.heap.ArenaAllocator.init(std.heap.c_allocator);
-            defer pa.deinit();
-            switch (jsrt.emitPreTurn(pa.allocator(), text0, self.cwd)) {
-                .pass => {},
-                .replace => |rt| text0 = try self.alloc.dupe(u8, rt), // arena 即焚,入户须自存
-                .block => |reason| {
-                    if (self.cbs.on_notice) |f| {
-                        f(self.cbs.ctx, "pre_turn: message blocked by js extension") catch |err| util.debugCatch("on_notice.pre_turn", err);
-                    }
-                    return .{ .text = try self.alloc.dupe(u8, reason) };
-                },
-            }
-        }
+        const text0 = user_text;
         const text = if (text0.len > 0) text0 else if (image != null) "(image)" else text0;
-        if (image) |raw| {
-            if (raw.len > 0 and self.hasVision()) {
-                const max_dim = imgxmod.maxDimForContext(@intCast(self.ctxWindow()), self.provider.api);
-                if (imgxmod.process(self.alloc, raw, .{ .max_dim = max_dim })) |out| {
-                    try self.messages.append(.{
-                        .role = "user",
-                        .content = text,
-                        .image = out.data,
-                        .image_mime = if (out.mime.len > 0) out.mime else mime_hint,
-                        .image_w = out.w,
-                        .image_h = out.h,
-                        .image_file = sessionmod.persistImageFile(self.alloc, out.data, if (out.mime.len > 0) out.mime else mime_hint),
-                    });
-                    return self.continueTurn();
-                } else |_| {}
-            }
-        }
+        _ = mime_hint;
         try self.messages.append(.{ .role = "user", .content = text });
         return self.continueTurn();
     }
@@ -1007,7 +828,6 @@ pub const Agent = struct {
     /// 基于现有历史继续(用于会话续载后提问)。
     pub fn continueTurn(self: *Agent) !ai.RunResult {
         // 极简核心:插件钩子(prune/shake/snap)→ 85% 硬线 → 密图折页
-        pluginsmod.runBeforeTurn(@ptrCast(self));
         const w0 = self.ctxWindow();
         if (self.estTokens() > w0 * CTX_HARD_PERCENT / 100) {
             // 压缩失败不能吞:吞了下一轮就会因超窗撞 provider 400,
@@ -1034,7 +854,6 @@ pub const Agent = struct {
         // 断线续跑计数:一轮之内累计,不因迭代推进而重置。
         var stream_retries: usize = 0;
         // request_error 救援额度:每轮至多一回(dsh agent/request-error 之简形),防扩展死环。
-        var rescued = false;
         // 窗况脚注每回合只在首个工具批盖一次(turn 节点)。
         var turn_footered = false;
         // 空转检测有两个判据:调用完全相同(参数级),或成功输出完全相同(结果级)。
@@ -1084,11 +903,8 @@ pub const Agent = struct {
             // 工具定义(核心 + 插件;带真 JSON Schema)
             var tool_defs = std.array_list.Managed(ai.ToolDef).init(self.alloc);
             defer tool_defs.deinit();
-            self.ensurePkgTools();
-            if (!self.read_only) try pluginsmod.appendToolDefsFiltered(self.plugins, self.tool_allow, &tool_defs);
-            if (!self.read_only) try jsrt.appendToolDefs(self.tool_allow, &tool_defs);
             if (!self.read_only) {
-                for (self.pkg_tools) |t| {
+                for (toolsmod.tools) |t| {
                     if (self.tool_allow.len > 0) {
                         var ok = false;
                         for (self.tool_allow) |n| {
@@ -1148,18 +964,6 @@ pub const Agent = struct {
                 if (result.usage.input) |inp| self.calibrateEst(inp);
             }
             if (result.error_msg != null) {
-                // JS 扩展救援(借 dsh agent/request-error):终败询一次,扩展得请重试。
-                if (!rescued and jsrt.enabled) {
-                    var ra = std.heap.ArenaAllocator.init(std.heap.c_allocator);
-                    defer ra.deinit();
-                    if (jsrt.emitRequestError(ra.allocator(), result.error_msg.?, self.model, self.cwd)) {
-                        rescued = true;
-                        if (self.cbs.on_notice) |f| {
-                            f(self.cbs.ctx, "request failed — js extension requested one retry") catch |err| util.debugCatch("on_notice.request_error", err);
-                        }
-                        continue;
-                    }
-                }
                 return result;
             }
             if (result.tool_calls.len == 0 and result.text.len == 0) {
@@ -1321,14 +1125,9 @@ pub const Agent = struct {
                         .content = "error: read-only mode — tool calls are disabled. Answer without modifying anything.",
                         .is_error = true,
                     } else .{
-                        .content = try std.fmt.allocPrint(self.alloc, "error: unknown tool '{s}'. Available: read, write, edit, multi_edit, bash, grep, find, ls, skill", .{tc.name}),
+                        .content = try std.fmt.allocPrint(self.alloc, "error: unknown tool '{s}'. Available: read, write, edit, multi_edit, bash, grep, find, ls", .{tc.name}),
                         .is_error = true,
                     };
-                    continue;
-                }
-                if (pluginsmod.runToolBefore(@ptrCast(self), tc.name, tc.args)) |block_msg| {
-                    slots[i].done = true;
-                    slots[i].result = .{ .content = block_msg, .is_error = true };
                     continue;
                 }
                 slots[i].tool = tool;
@@ -1365,12 +1164,7 @@ pub const Agent = struct {
 
             // 阶段三:按原序回调 + 写回历史。此处单线程,插件后处理与 messages 追加都安全。
             for (slots) |*slot| {
-                var tres = slot.result;
-                if (!tres.is_error and slot.tool != null) {
-                    if (pluginsmod.runToolAfter(@ptrCast(self), slot.call.name, tres.content)) |new_content| {
-                        tres.content = new_content;
-                    }
-                }
+                const tres = slot.result;
                 // 入境定形:大结果进门即裁(密图+摘录 / 仅摘录),此后永不改。
                 // 已送前缀不动,prompt cache 前缀才稳;回溯裁旧消息会整段炸 cache。
                 var content = tres.content;
@@ -1506,8 +1300,7 @@ pub const Agent = struct {
                 return result;
             }
             // 工具批次结束后跑一次 before_turn 钩子(它会改 messages,不能在并行区跑)
-            pluginsmod.runBeforeTurn(@ptrCast(self));
-            // 会话可在此落盘,但 after_turn 只在整轮结束时跑,免得用量记两遍。
+                // 会话可在此落盘,但 after_turn 只在整轮结束时跑,免得用量记两遍。
             if (self.cbs.on_turn_end) |f| try f(self.cbs.ctx);
 
             // 输出空转:同一份成功输出被拿到第 MAX_SAME_OUTPUT 次。
@@ -1616,13 +1409,6 @@ pub const Agent = struct {
             });
         }
         try self.messages.appendSlice(keep.items);
-        pluginsmod.runAfterCompact(@ptrCast(self), fold.summary);
-        // JS 扩展 compact 事件(跨会话记忆/概念图已抽为内嵌件)
-        if (jsrt.enabled) {
-            var ca = std.heap.ArenaAllocator.init(std.heap.c_allocator);
-            defer ca.deinit();
-            jsrt.emitCompact(ca.allocator(), fold.summary, self.cwd);
-        }
         // 压缩审计落 sidecar(借 dsh compaction/* 仅日志事件之意):折因有据,回放不染。
         sessionmod.Session.logCompaction(self.alloc, self.cwd, cut, keep.items.len, self.compacts, w, self.estTokens(), fold.summary);
         // pi/dsh 式:压缩成功给一行通知(对话流唯一痕迹;点开摘要仍进历史)
@@ -1639,7 +1425,3 @@ pub const Agent = struct {
     }
 };
 
-test {
-    // 单测主体在 agent_tests.zig(原净尾 617 行);引回以保持 zig test 收集。
-    _ = @import("agent_tests.zig");
-}

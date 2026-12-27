@@ -5,10 +5,8 @@ const std = @import("std");
 const util = @import("core").util;
 const ai = @import("core").ai;
 const activity = @import("core").activity;
-const pluginsmod = @import("core").plugins;
 const sessionmod = @import("core").session;
 const sandboxmod = @import("core").sandbox;
-const pricing = @import("core").pricing;
 const tui_mod = @import("tui");
 const cmd_diff = @import("cmd_diff.zig");
 const cmd_doctor = @import("cmd_doctor.zig");
@@ -85,32 +83,12 @@ pub fn showStatusCard(app: *App) void {
     const pct = if (cw > 0) used * 100 / cw else 0;
     var ub: [16]u8 = undefined;
     var wb: [16]u8 = undefined;
-    const meta = app.agent.modelMeta();
-    const rates = pricing.lookupAny(app.agent.provider.name, app.agent.model);
-    const usage = blk: {
-        if (rates) |r| {
-            const think = if (meta.reasoning == true) " · think" else "";
-            const vis = if (meta.vision == true) " · vis" else "";
-            break :blk std.fmt.allocPrint(app.alloc, "{d}%  {s}/{s}  ·  ${d:.2}/{d:.2}{s}{s}", .{
-                pct,
-                App.fmtTok(&ub, @as(u64, used)),
-                App.fmtTok(&wb, @as(u64, cw)),
-                r.input,
-                r.output,
-                think,
-                vis,
-            }) catch return;
-        }
-        break :blk std.fmt.allocPrint(app.alloc, "{d}%  {s}/{s}", .{
-            pct,
-            App.fmtTok(&ub, @as(u64, used)),
-            App.fmtTok(&wb, @as(u64, cw)),
-        }) catch return;
-    };
-    defer app.alloc.free(usage);
-    const plugs = pluginsmod.enabledOptionalLine(app.alloc, app.agent.plugins) catch "";
-    const usage_line = if (plugs.len == 0) usage else (std.fmt.allocPrint(app.alloc, "{s}  ·  {s}", .{ usage, plugs }) catch usage);
-    defer if (usage_line.ptr != usage.ptr) app.alloc.free(usage_line);
+    const usage_line = std.fmt.allocPrint(app.alloc, "{d}%  {s}/{s}", .{
+        pct,
+        App.fmtTok(&ub, @as(u64, used)),
+        App.fmtTok(&wb, @as(u64, cw)),
+    }) catch return;
+    defer app.alloc.free(usage_line);
     var model_buf: [96]u8 = undefined;
     var br_buf: [128]u8 = undefined;
     const branch = cmd_diff.currentBranchBuf(app.agent.cwd, &br_buf) orelse "";
@@ -128,7 +106,7 @@ pub fn showStatusCard(app: *App) void {
 }
 
 pub fn showDoctor(app: *App) void {
-    const plugs = pluginsmod.enabledOptionalLine(app.alloc, app.agent.plugins) catch "";
+    const plugs: []const u8 = "";
     const sb = sandboxmod.describe(app.alloc, app.cfg.default_sandbox) catch app.cfg.default_sandbox.label();
     const key = app.agent.key orelse "";
     const text = cmd_doctor.format(app.alloc, .{

@@ -1,7 +1,6 @@
 // main.zig — piz 入口:CLI 解析、交互模式(线程编排)、会话挂载。print/web/pkg 见 cmd_*.zig。
 const std = @import("std");
 const util = @import("core").util;
-const jsrt = @import("core").jsrt;
 const activity = @import("core").activity;
 const cfgmod = @import("core").config;
 const sandboxmod = @import("core").sandbox;
@@ -10,24 +9,14 @@ const ai = @import("core").ai;
 const agentmod = @import("core").agent;
 const sessionmod = @import("core").session;
 const toolsmod = @import("core").tools;
-const mcpmod = @import("core").mcp;
 const eventsmod = @import("core").events;
-const pluginsmod = @import("core").plugins;
-const pkgsmod = @import("core").pkgs;
 const compress = @import("core").compress;
 const tui_mod = @import("tui");
-const pricing = @import("core").pricing;
-const webui_mod = @import("webui.zig");
-const cmd_web = @import("cmd_web.zig");
 const cmd_print = @import("cmd_print.zig");
-const cmd_pkg = @import("cmd_pkg.zig");
 const cmd_login = @import("cmd_login.zig");
 const cmd_help = @import("cmd_help.zig");
 const cmd_doctor = @import("cmd_doctor.zig");
-const cmd_init = @import("cmd_init.zig");
 const cmd_diff = @import("cmd_diff.zig");
-const cmd_commit = @import("cmd_commit.zig");
-const cmd_evolve = @import("cmd_evolve.zig");
 const cmd_slash = @import("cmd_slash.zig");
 const app_pickers = @import("app_pickers.zig");
 const app_views = @import("app_views.zig");
@@ -273,7 +262,7 @@ pub const App = struct {
         if (std.mem.indexOfScalar(u8, spec, '/')) |slash| {
             const p = spec[0..slash];
             const m = spec[slash + 1 ..];
-            var agent = try agentmod.Agent.initOpts(self.alloc, self.cfg, p, m, self.agent.cwd, .{ .read_only = ro, .depth = self.agent.depth, .plugins = self.agent.plugins });
+            var agent = try agentmod.Agent.initOpts(self.alloc, self.cfg, p, m, self.agent.cwd, .{ .read_only = ro, .depth = self.agent.depth,  });
             agent.cbs = saved_cbs;
             agent.messages.deinit();
             agent.messages = self.agent.messages;
@@ -283,7 +272,7 @@ pub const App = struct {
             self.provider_override = p;
             self.model_override = m;
         } else {
-            var agent = try agentmod.Agent.initOpts(self.alloc, self.cfg, self.provider_override, spec, self.agent.cwd, .{ .read_only = ro, .depth = self.agent.depth, .plugins = self.agent.plugins });
+            var agent = try agentmod.Agent.initOpts(self.alloc, self.cfg, self.provider_override, spec, self.agent.cwd, .{ .read_only = ro, .depth = self.agent.depth,  });
             agent.cbs = saved_cbs;
             agent.messages.deinit();
             agent.messages = self.agent.messages;
@@ -329,18 +318,7 @@ pub fn rebuildSlashCatalog(app: *App) void {
         app.slash_merged[n] = it;
         n += 1;
     }
-    var plug: [32]pluginsmod.SlashCommand = undefined;
-    const pn = pluginsmod.collectSlash(app.agent.plugins, &plug);
     app.slash_extra_n = 0;
-    for (plug[0..pn]) |sc| {
-        if (n >= app.slash_merged.len or app.slash_extra_n >= app.slash_extra.len) break;
-        const labeled = if (sc.name.len > 0 and sc.name[0] == '/') sc.name else (std.fmt.bufPrint(&app.slash_names[app.slash_extra_n], "/{s}", .{sc.name}) catch continue);
-        const item = tui_mod.SlashItem{ .cmd = labeled, .desc = sc.desc };
-        app.slash_extra[app.slash_extra_n] = item;
-        app.slash_extra_n += 1;
-        app.slash_merged[n] = item;
-        n += 1;
-    }
     app.slash_merged_n = n;
     app.tui.slash_items = app.slash_merged[0..n];
 }
@@ -646,29 +624,12 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
         (try sessionmod.Session.fresh(alloc, abs_cwd));
 
     // agent
-    var agent = try agentmod.Agent.initOpts(alloc, cfg, opts.provider_name, opts.model_name, abs_cwd, .{ .read_only = opts.read_only, .system_override = opts.system_override, .depth = pluginsmod.processBaseDepth() });
+    var agent = try agentmod.Agent.initOpts(alloc, cfg, opts.provider_name, opts.model_name, abs_cwd, .{ .read_only = opts.read_only, .system_override = opts.system_override,  });
     // 无 key 不再拒启:进 TUI,首条消息才会撞 401;/login 交互收 key 热生效。
     // (原 exit(1) 与 /login 互成死锁:没 key 进不了 TUI,进不了 TUI 就没法 /login)
     const no_key_at_start = agent.key == null;
     const loaded = try sess.loadMessages();
     try agent.messages.appendSlice(loaded);
-
-    // JS 扩展运行时(QuickJS):~/.piz/extensions/*.js + <cwd>/.piz/extensions/*.js。
-    // 在进 raw 模式前加载:加载错误可直接打 stderr,不花屏。
-    jsrt.notify_cb = extNotify;
-    jsrt.init(alloc);
-    if (util.configDir(alloc)) |cd| {
-        defer alloc.free(cd);
-        pluginsmod.pushGates(alloc, pluginsmod.defaultSet());
-        const trusted = opts.trust_project or cfg.isWorkspaceTrusted(abs_cwd);
-        jsrt.loadExtensions(cd, abs_cwd, trusted);
-    } else |_| {}
-    if (jsrt.wantsSessionStart()) {
-        var ea = util.Arena.init(alloc);
-        defer ea.deinit();
-        const payload = std.fmt.allocPrint(ea.allocator(), "{{\"cwd\":{s}}}", .{util.jsonString(ea.allocator(), abs_cwd) catch "\"\""}) catch "";
-        _ = jsrt.emit(ea.allocator(), "session_start", payload);
-    }
 
     // TUI
     var tui = try tui_mod.Tui.init(alloc);
@@ -679,23 +640,7 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
         tuiOk("ext.notify", tui.appendLine("", "\x1b[2m", pending_notify_buf[0..pending_notify_len]));
         pending_notify_len = 0;
     }
-    // 斜杠补全:内置目录 + JS 扩展命令(有则合并一份长驻切片)。
-    if (jsrt.jsCommands().len > 0) {
-        const extra = jsrt.jsCommands();
-        if (alloc.alloc(tui_mod.SlashItem, SLASH_ITEMS.len + extra.len)) |merged| {
-            @memcpy(merged[0..SLASH_ITEMS.len], &SLASH_ITEMS);
-            for (extra, 0..) |jc, k| {
-                merged[SLASH_ITEMS.len + k] = .{
-                    .cmd = std.fmt.allocPrint(alloc, "/{s}", .{jc.name}) catch jc.name,
-                    .desc = jc.desc,
-                };
-            }
-            tui.slash_items = merged;
-        } else |_| tui.slash_items = &SLASH_ITEMS;
-    } else tui.slash_items = &SLASH_ITEMS;
-    // 声明在 tui.deinit 之后 → LIFO 下先执行:长驻 subagent 先收摊,
-    // 之后才还原终端,它们的收尾输出不会打在已经恢复的 shell 上。
-    defer pluginsmod.shutdownAgents();
+    tui.slash_items = &SLASH_ITEMS;
     try tui.enterRaw();
     defer tui.restoreTerminal();
 
@@ -866,9 +811,6 @@ pub fn main(init: std.process.Init) !void {
     var opts = RunOptions{};
     var dir: ?[]const u8 = null;
     var prompt_parts = std.array_list.Managed([]const u8).init(alloc);
-    var cli_plugins = std.array_list.Managed([]const u8).init(alloc);
-    var cli_no_plugins = std.array_list.Managed([]const u8).init(alloc);
-    var list_plugins = false;
 
     while (args.next()) |arg| {
         if (std.mem.eql(u8, arg, "-p") or std.mem.eql(u8, arg, "--print")) {
@@ -937,20 +879,6 @@ pub fn main(init: std.process.Init) !void {
             }
         } else if (std.mem.eql(u8, arg, "--models")) {
             printModels();
-        } else if (std.mem.eql(u8, arg, "--no-plugin")) {
-            try cli_no_plugins.append(args.next() orelse {
-                std.debug.print("piz: missing value for --no-plugin\n", .{});
-                std.process.exit(1);
-            });
-        } else if (std.mem.eql(u8, arg, "--plugin")) {
-            try cli_plugins.append(args.next() orelse {
-                std.debug.print("piz: missing value for --plugin\n", .{});
-                std.process.exit(1);
-            });
-        } else if (std.mem.eql(u8, arg, "--plugins")) {
-            // 延后到配置加载与 --plugin 应用之后再打印,否则显示的是编译期默认
-            // 而不是本次实际生效的状态,会误导用户。
-            list_plugins = true;
         } else if (std.mem.eql(u8, arg, "--trust-project") or std.mem.eql(u8, arg, "--trust")) {
             opts.trust_project = true;
         } else if (std.mem.eql(u8, arg, "-v") or std.mem.eql(u8, arg, "--version")) {
@@ -959,8 +887,6 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
             std.debug.print("{s}", .{HELP});
             std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "pkg")) {
-            cmd_pkg.runPkgCmd(alloc, &args); // 不返回
         } else if (std.mem.eql(u8, arg, "login")) {
             cmd_login.run(alloc, &args);
             return;
@@ -977,14 +903,6 @@ pub fn main(init: std.process.Init) !void {
             };
             const text = cfg.reloadSettings() catch {
                 std.debug.print("piz: reload failed\n", .{});
-                std.process.exit(1);
-            };
-            std.debug.print("{s}", .{text});
-            if (text.len == 0 or text[text.len - 1] != '\n') std.debug.print("\n", .{});
-            std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "mcp")) {
-            const text = mcpmod.formatStatus(alloc) catch {
-                std.debug.print("piz: mcp failed\n", .{});
                 std.process.exit(1);
             };
             std.debug.print("{s}", .{text});
@@ -1009,21 +927,6 @@ pub fn main(init: std.process.Init) !void {
             std.debug.print("{s}", .{text});
             if (text.len == 0 or text[text.len - 1] != '\n') std.debug.print("\n", .{});
             std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "commit")) {
-            var parts = std.array_list.Managed([]const u8).init(alloc);
-            while (args.next()) |a| parts.append(a) catch {};
-            const msg = if (parts.items.len == 0) "" else std.mem.join(alloc, " ", parts.items) catch "";
-            const here = std.process.currentPathAlloc(util.io, alloc) catch ".";
-            const text = cmd_commit.run(alloc, here, msg) catch {
-                std.debug.print("piz: commit failed\n", .{});
-                std.process.exit(1);
-            };
-            std.debug.print("{s}\n", .{text});
-            std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "evolve")) {
-            cmd_evolve.runEvolve(alloc, &args); // 不返回
-        } else if (std.mem.eql(u8, arg, "errors")) {
-            cmd_evolve.runErrors(alloc, &args); // 不返回
         } else if (std.mem.eql(u8, arg, "diff")) {
             const here = std.process.currentPathAlloc(util.io, alloc) catch ".";
             const text = cmd_diff.format(alloc, here) catch {
@@ -1031,14 +934,6 @@ pub fn main(init: std.process.Init) !void {
                 std.process.exit(1);
             };
             std.debug.print("{s}", .{text});
-            std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "init")) {
-            const here = std.process.currentPathAlloc(util.io, alloc) catch ".";
-            const text = cmd_init.writeAgents(alloc, here) catch {
-                std.debug.print("piz: init failed\n", .{});
-                std.process.exit(1);
-            };
-            std.debug.print("{s}\n", .{text});
             std.process.exit(0);
         } else if (std.mem.eql(u8, arg, "doctor")) {
             const here = std.process.currentPathAlloc(util.io, alloc) catch ".";
@@ -1087,23 +982,6 @@ pub fn main(init: std.process.Init) !void {
                 std.debug.print("{d}. {s}  {s}  {s}\n", .{ i + 1, head, meta, s.sessionId() });
             }
             std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "plugins")) {
-            const text = pluginsmod.listPlugins(alloc) catch {
-                std.debug.print("piz: plugins failed\n", .{});
-                std.process.exit(1);
-            };
-            std.debug.print("{s}", .{text});
-            if (text.len == 0 or text[text.len - 1] != '\n') std.debug.print("\n", .{});
-            std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "build-web")) {
-            // webui TS 构建:piz build-web [src_dir] [out] → sucrase 转译拼合出 webui.js
-            const src_dir = args.next() orelse "src/webui";
-            const out_path = args.next() orelse "src/webui.js";
-            const n = @import("build_web.zig").run(alloc, src_dir, out_path) catch {
-                std.process.exit(1);
-            };
-            std.debug.print("build-web: {s} → {s} ({d} bytes)\n", .{ src_dir, out_path, n });
-            std.process.exit(0);
         } else if (std.mem.eql(u8, arg, "memory")) {
             const mem_path = util.configDir(alloc) catch {
                 std.debug.print("piz: no config dir\n", .{});
@@ -1121,8 +999,6 @@ pub fn main(init: std.process.Init) !void {
             if (content.len > 4000) std.debug.print("\n…(truncated)", .{});
             if (content.len == 0 or content[@min(content.len, 4000) - 1] != '\n') std.debug.print("\n", .{});
             std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "web")) {
-            cmd_web.runWebCmd(alloc, &args); // 不返回
         } else if (std.mem.eql(u8, arg, "sandbox-exec")) {
             sandboxmod.runExec(&args);
         } else if (std.mem.eql(u8, arg, "--")) {
@@ -1195,38 +1071,6 @@ pub fn main(init: std.process.Init) !void {
         };
     }
 
-    // 插件启用:settings.json 的 plugins 数组,再叠加 --plugin 参数。
-    // settings 里的未知名字只警告(配置可能为更新版本写的);CLI 里的直接失败。
-    for (cfg.enabled_plugins) |name| {
-        if (!pluginsmod.enable(name)) {
-            std.debug.print("piz: unknown plugin '{s}' in settings.json (see piz --plugins)\n", .{name});
-        }
-    }
-    for (cli_plugins.items) |name| {
-        if (!pluginsmod.enable(name)) {
-            std.debug.print("piz: unknown plugin '{s}' (see piz --plugins)\n", .{name});
-            std.process.exit(1);
-        }
-    }
-    for (cfg.disabled_plugins) |name| {
-        if (!pluginsmod.disable(name)) {
-            std.debug.print("piz: unknown plugin '{s}' in settings.json disabled_plugins (see piz --plugins)\n", .{name});
-        }
-    }
-    for (cli_no_plugins.items) |name| {
-        if (!pluginsmod.disable(name)) {
-            std.debug.print("piz: unknown plugin '{s}' (see piz --plugins)\n", .{name});
-            std.process.exit(1);
-        }
-    }
-    // skills 插件按「是否装了技能」自动开启,与 agent 初始化里的逻辑一致,
-    // 这样 --plugins 显示的就是真实生效状态。
-    if (list_plugins) {
-        const idx = util.loadSkillsIndex(alloc) catch "";
-        if (idx.len > 0) _ = pluginsmod.enable("skills");
-        printPlugins(alloc);
-    }
-
     if (opts.async_run) {
         // 原始 argv(含 argv[0]),runAsync 重建用
         var all_args = std.array_list.Managed([]const u8).init(alloc);
@@ -1271,29 +1115,6 @@ fn explainAndExit(e: anyerror, cfg: *cfgmod.Config, opts: RunOptions) noreturn {
     std.process.exit(1);
 }
 
-/// 列出全部内置插件与启用状态(--plugins)。
-fn printPlugins(alloc: std.mem.Allocator) void {
-    var arena = util.Arena.init(alloc);
-    defer arena.deinit();
-    const body = pluginsmod.listPlugins(arena.allocator()) catch {
-        std.debug.print("piz: cannot list plugins\n", .{});
-        std.process.exit(1);
-    };
-    std.debug.print(
-        \\内置插件({d} 个;on = 默认启用或已开启):
-        \\{s}
-        \\开启方式:piz --plugin <name>  或  ~/.piz/settings.json 的 "plugins": ["name"]
-        \\
-    , .{ pluginsmod.builtin_plugins.len, body });
-    const cwd = std.process.currentPathAlloc(util.io, arena.allocator()) catch "";
-    const pkg_tools = pkgsmod.loadPkgTools(arena.allocator(), cwd) catch &.{};
-    if (pkg_tools.len > 0) {
-        std.debug.print("包声明工具:\n", .{});
-        for (pkg_tools) |t| std.debug.print("  [pkg] {s}\n", .{t.name});
-    }
-    std.process.exit(0);
-}
-
 /// 列出全部 provider 与模型(--models)。
 fn printModels() void {
     var cfg_arena = util.Arena.init(std.heap.page_allocator);
@@ -1322,20 +1143,10 @@ fn printModels() void {
 test {
     _ = @import("core");
     _ = @import("tui");
-    _ = @import("cmd_web.zig");
     _ = @import("cmd_doctor.zig");
-    _ = @import("cmd_init.zig");
     _ = @import("cmd_diff.zig");
-    _ = @import("cmd_commit.zig");
-    _ = @import("build_web.zig");
     _ = cmd_print;
     _ = cmd_login;
-    _ = cmd_pkg;
-    // webui 只被 main 引入(HTTP 服务属 app 层,不在 core 库里)。Zig 只收集
-    // 显式列出的测试 —— 少了这行,webui.zig 的 test 块一个都不会跑。
-    // 用已有的 webui_mod 别名,不能再 @import 一次:同一文件同时属于
-    // root 与 core 两个模块会编译失败。
-    _ = webui_mod;
 }
 
 test "gitBranch reads HEAD" {
@@ -1389,18 +1200,6 @@ test "e2e -- passes a dash-leading prompt through" {
     const exe = try std.fmt.allocPrint(a, "{s}/zig-out/bin/piz", .{cwd});
     std.Io.Dir.cwd().access(util.io, exe, .{}) catch return error.SkipZigTest;
     try @import("e2e.zig").testDashSeparator(exe);
-}
-
-test "e2e js extension blocks bash via tool_call" {
-    if (!jsrt.enabled) return error.SkipZigTest;
-    try util.testInit();
-    var arena = util.Arena.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const cwd = try std.process.currentPathAlloc(util.io, a);
-    const exe = try std.fmt.allocPrint(a, "{s}/zig-out/bin/piz", .{cwd});
-    std.Io.Dir.cwd().access(util.io, exe, .{}) catch return error.SkipZigTest;
-    try @import("e2e.zig").testJsExtBlocksBash(exe);
 }
 
 test "expandRefs" {

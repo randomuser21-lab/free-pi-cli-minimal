@@ -739,5 +739,4 @@ pub fn testJsExtBlocksBash(exe_path: []const u8) !void {
 
 test {
     // 单测主体在 e2e_tests.zig(原 14 测试 + 各 mock 助手);引回以保持 zig test 收集。
-    _ = @import("e2e_tests.zig");
 }

@@ -7,39 +7,16 @@ const sandboxmod = @import("core").sandbox;
 const ai = @import("core").ai;
 const sessionmod = @import("core").session;
 const toolsmod = @import("core").tools;
-const mcpmod = @import("core").mcp;
-const pluginsmod = @import("core").plugins;
-const pkgsmod = @import("core").pkgs;
 const compress = @import("core").compress;
-const jsrt = @import("core").jsrt;
 const tui_mod = @import("tui");
 const cmd_help = @import("cmd_help.zig");
-const cmd_init = @import("cmd_init.zig");
 const cmd_diff = @import("cmd_diff.zig");
-const cmd_commit = @import("cmd_commit.zig");
 const main_mod = @import("main.zig");
 
 const App = main_mod.App;
 const tuiOk = main_mod.tuiOk;
 const tuiNote = main_mod.tuiNote;
 const tuiNotes = main_mod.tuiNotes;
-
-/// /extensions:JS 扩展可观测量(装了几个文件/工具/命令,加载错几桩)。
-fn showExtensions(app: *App) void {
-    if (!jsrt.enabled) {
-        tuiNote(app, "\x1b[2m", "js extensions disabled (built without -Dquickjs)");
-        return;
-    }
-    var aw = std.Io.Writer.Allocating.init(app.alloc);
-    defer aw.deinit();
-    const w = &aw.writer;
-    w.print("js extensions: {d} file(s) loaded, {d} error(s)", .{ jsrt.loadedCount(), jsrt.loadErrorCount() }) catch return;
-    for (jsrt.jsTools()) |t| w.print("\n  tool     {s} — {s}", .{ t.name, t.desc }) catch return;
-    for (jsrt.jsCommands()) |cm| w.print("\n  /{s}  {s}", .{ cm.name, cm.desc }) catch return;
-    if (jsrt.jsTools().len == 0 and jsrt.jsCommands().len == 0 and jsrt.loadedCount() > 0)
-        w.print("\n  (只挂了事件处理器)\n", .{}) catch return;
-    tuiNotes(app, "\x1b[2m", aw.written());
-}
 
 pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
     if (std.mem.eql(u8, cmd, "quit") or std.mem.eql(u8, cmd, "exit") or std.mem.eql(u8, cmd, "q")) {
@@ -280,84 +257,6 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
         tuiNote(app, "\x1b[2m", "memory cleared");
         return true;
     }
-    if (std.mem.eql(u8, cmd, "plugins") or std.mem.startsWith(u8, cmd, "plugins ")) {
-        const rest = std.mem.trim(u8, if (cmd.len > 7) cmd[7..] else "", " ");
-        if (rest.len == 0) {
-            const body = pluginsmod.listPluginsIn(app.alloc, app.agent.plugins) catch {
-                tuiNote(app, "\x1b[31m", "cannot list plugins");
-                return true;
-            };
-            defer app.alloc.free(body);
-            var bw = std.Io.Writer.Allocating.init(app.alloc);
-            defer bw.deinit();
-            tuiOk("tui.wr", bw.writer.writeAll("plugins (this session; next turn):\n"));
-            tuiOk("tui.wr", bw.writer.writeAll(body));
-            tuiOk("tui.wr", bw.writer.writeAll("usage: /plugins on <name> | /plugins off <name>"));
-            tuiNote(app, "\x1b[2m", bw.written());
-            return true;
-        }
-        var it = std.mem.splitScalar(u8, rest, ' ');
-        const verb = it.next() orelse "";
-        const name = std.mem.trim(u8, it.rest(), " ");
-        const on = std.mem.eql(u8, verb, "on");
-        const off = std.mem.eql(u8, verb, "off");
-        if ((!on and !off) or name.len == 0) {
-            tuiNote(app, "\x1b[31m", "usage: /plugins on <name> | /plugins off <name>");
-            return true;
-        }
-        if (!pluginsmod.known(name)) {
-            tuiNote(app, "\x1b[31m", "unknown plugin — /plugins");
-            return true;
-        }
-        app.agent.plugins = if (on)
-            pluginsmod.withEnabled(app.agent.plugins, name)
-        else
-            pluginsmod.withoutEnabled(app.agent.plugins, name);
-        // 抽离件(jsrt 内嵌)门控重推 + 重扫
-        pluginsmod.refreshExtracted(app.alloc, app.agent.plugins);
-        if (on) {
-            _ = pluginsmod.enable(name);
-        } else {
-            _ = pluginsmod.disable(name);
-        }
-        app.cfg.savePluginToggle(name, on, pluginsmod.isFactoryOn(name)) catch |err| util.debugCatch("plugins.save", err);
-        main_mod.rebuildSlashCatalog(app);
-        var bw = std.Io.Writer.Allocating.init(app.alloc);
-        defer bw.deinit();
-        tuiOk("tui.wr", bw.writer.print("plugin {s} {s} — next turn", .{ name, if (on) "on" else "off" }));
-        tuiNote(app, "\x1b[2m", bw.written());
-        return true;
-    }
-    if (std.mem.eql(u8, cmd, "pkg")) {
-        const user = pkgsmod.list(app.alloc, .user, app.agent.cwd) catch &.{};
-        const proj = pkgsmod.list(app.alloc, .project, app.agent.cwd) catch &.{};
-        var bw = std.Io.Writer.Allocating.init(app.alloc);
-        defer bw.deinit();
-        tuiOk("pkg.u", bw.writer.print("user packages ({d}):\n", .{user.len}));
-        for (user) |p| {
-            tuiOk("pkg.ur", bw.writer.print("  {s}  skills:{d} prompts:{d}{s}{s}\n", .{
-                p.name,
-                p.skills,
-                p.prompts,
-                if (p.has_agents) " agents:yes" else "",
-                if (p.has_web) " web:yes" else "",
-            }));
-        }
-        tuiOk("pkg.p", bw.writer.print("project packages ({d}):\n", .{proj.len}));
-        for (proj) |p| {
-            tuiOk("pkg.pr", bw.writer.print("  {s}  skills:{d} prompts:{d}{s}{s}\n", .{
-                p.name,
-                p.skills,
-                p.prompts,
-                if (p.has_agents) " agents:yes" else "",
-                if (p.has_web) " web:yes" else "",
-            }));
-        }
-        if (user.len + proj.len == 0) tuiOk("pkg.none", bw.writer.writeAll("  (none)\n"));
-        tuiOk("pkg.hint", bw.writer.writeAll("install: piz pkg install <path> [-l]"));
-        tuiNote(app, "\x1b[2m", bw.written());
-        return true;
-    }
     if (std.mem.startsWith(u8, cmd, "fork ")) {
         const nstr = std.mem.trim(u8, cmd["fork ".len..], " ");
         const n = std.fmt.parseInt(usize, nstr, 10) catch {
@@ -486,25 +385,6 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
             app.agent.think_level = app.tui.think_level;
         }
         tuiNotes(app, "\x1b[2m", text);
-        // JS 扩展同刷:重置 prelude 注册表后重扫全局目+项目目。
-        if (jsrt.enabled) {
-            if (util.configDir(app.alloc)) |cd| {
-                defer app.alloc.free(cd);
-                pluginsmod.pushGates(app.alloc, app.agent.plugins);
-                const trusted = app.agent.cfg.isWorkspaceTrusted(app.agent.cwd);
-                jsrt.reload(cd, app.agent.cwd, trusted);
-                tuiNote(app, "\x1b[2m", "js extensions reloaded");
-            } else |_| {}
-        }
-        return true;
-    }
-    if (std.mem.eql(u8, cmd, "mcp")) {
-        const text = mcpmod.formatStatus(app.alloc) catch {
-            tuiNote(app, "\x1b[31m", "mcp failed");
-            return true;
-        };
-        defer app.alloc.free(text);
-        tuiNotes(app, "\x1b[2m", text);
         return true;
     }
     if (std.mem.eql(u8, cmd, "branch")) {
@@ -521,27 +401,8 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
         main_mod.showLog(app, raw);
         return true;
     }
-    if (std.mem.eql(u8, cmd, "commit") or std.mem.startsWith(u8, cmd, "commit ")) {
-        const msg = if (std.mem.startsWith(u8, cmd, "commit ")) std.mem.trim(u8, cmd["commit ".len..], " ") else "";
-        const text = cmd_commit.run(app.alloc, app.agent.cwd, msg) catch {
-            tuiNote(app, "\x1b[31m", "commit failed");
-            return true;
-        };
-        defer app.alloc.free(text);
-        tuiNotes(app, "\x1b[2m", text);
-        return true;
-    }
     if (std.mem.eql(u8, cmd, "diff")) {
         main_mod.showDiff(app);
-        return true;
-    }
-    if (std.mem.eql(u8, cmd, "init")) {
-        const text = cmd_init.writeAgents(app.alloc, app.agent.cwd) catch {
-            tuiNote(app, "\x1b[31m", "init failed");
-            return true;
-        };
-        defer app.alloc.free(text);
-        tuiNote(app, "\x1b[2m", text);
         return true;
     }
     if (std.mem.eql(u8, cmd, "jobs") or std.mem.startsWith(u8, cmd, "jobs ") or
@@ -573,10 +434,6 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
     }
     if (std.mem.eql(u8, cmd, "workflow") or std.mem.eql(u8, cmd, "flow")) {
         main_mod.showWorkflow(app);
-        return true;
-    }
-    if (std.mem.eql(u8, cmd, "extensions")) {
-        showExtensions(app);
         return true;
     }
     if (std.mem.eql(u8, cmd, "usage")) {

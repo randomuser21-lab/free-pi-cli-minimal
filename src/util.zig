@@ -1,6 +1,5 @@
 // util.zig — 小工具集:内存、路径、文件、环境。
 const std = @import("std");
-const pkgsmod = @import("pkgs.zig");
 
 pub const Arena = std.heap.ArenaAllocator;
 
@@ -499,8 +498,8 @@ pub fn loadTemplate(alloc: std.mem.Allocator, cwd: []const u8, name: []const u8)
 
 /// 全部资源包目录(用户级 + 项目级;失败返回空)。
 pub fn pkgDirsForRuntime(alloc: std.mem.Allocator) ![][]const u8 {
-    const cwd = std.process.currentPathAlloc(io, alloc) catch ".";
-    return @import("pkgs.zig").allPkgDirs(alloc, cwd);
+    _ = alloc;
+    return &.{};
 }
 
 /// 模板渲染:{{1}} {{2}} … 替换为参数;无参数时保留原文。
@@ -791,66 +790,6 @@ test "jsonString keeps invalid utf-8 as a JSON string" {
     defer t.allocator.free(j);
     try t.expect(j.len >= 1 and j[0] == '"');
     try t.expect(std.mem.indexOfScalar(u8, j, '[') == null);
-}
-
-test "pkg install/list/remove" {
-    const t = std.testing;
-    try testInit();
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var arena = Arena.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-
-    const cwd_abs = try std.process.currentPathAlloc(io, a);
-    const tmp_path = try std.fmt.allocPrint(a, "{s}/.zig-cache/tmp/{s}", .{ cwd_abs, tmp.sub_path });
-    try environ_map.?.put("PIZ_DIR", tmp_path);
-
-    // 构造一个包目录
-    const pkg_src = try std.fmt.allocPrint(a, "{s}/mypkg", .{tmp_path});
-    try std.Io.Dir.cwd().createDirPath(io, try std.fmt.allocPrint(a, "{s}/skills/rev", .{pkg_src}));
-    try std.Io.Dir.cwd().createDirPath(io, try std.fmt.allocPrint(a, "{s}/prompts", .{pkg_src}));
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}/skills/rev/SKILL.md", .{pkg_src}), .data = "name: rev\ndescription: from package\n" });
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}/prompts/review.md", .{pkg_src}), .data = "Pkg review {{1}}" });
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = try std.fmt.allocPrint(a, "{s}/AGENTS.md", .{pkg_src}), .data = "pkg rule\n" });
-
-    // install
-    const dest = try pkgsmod.install(a, pkg_src, .user, null);
-    try t.expect(std.mem.endsWith(u8, dest, "/packages/mypkg"));
-    // 重复安装报错
-    try t.expectError(error.AlreadyInstalled, pkgsmod.install(a, pkg_src, .user, null));
-    // 非法包
-    const bad = try std.fmt.allocPrint(a, "{s}/badpkg", .{tmp_path});
-    try std.Io.Dir.cwd().createDirPath(io, bad);
-    try t.expectError(error.NotAPackage, pkgsmod.install(a, bad, .user, null));
-
-    // list 统计
-    const infos = try pkgsmod.list(a, .user, null);
-    try t.expectEqual(@as(usize, 1), infos.len);
-    try t.expectEqualStrings("mypkg", infos[0].name);
-    try t.expectEqual(@as(usize, 1), infos[0].skills);
-    try t.expectEqual(@as(usize, 1), infos[0].prompts);
-    try t.expect(infos[0].has_agents);
-
-    // 运行时集成:skills 索引、模板、AGENTS.md 均可见
-    const idx = try loadSkillsIndex(a);
-    try t.expect(std.mem.indexOf(u8, idx, "rev: from package") != null);
-    const tpl = (try loadTemplate(a, "/tmp", "review")).?;
-    try t.expect(std.mem.indexOf(u8, tpl, "Pkg review") != null);
-    const agents = try loadAgentsMd(a);
-    try t.expect(std.mem.indexOf(u8, agents, "pkg rule") != null);
-
-    // remove
-    try pkgsmod.remove(a, "mypkg", .user, null);
-    try t.expectError(error.PackageNotFound, pkgsmod.remove(a, "mypkg", .user, null));
-    const infos2 = try pkgsmod.list(a, .user, null);
-    try t.expectEqual(@as(usize, 0), infos2.len);
-    // 移除后不可见
-    const idx2 = try loadSkillsIndex(a);
-    try t.expect(std.mem.indexOf(u8, idx2, "rev: from package") == null);
-
-    // 清理临时包源
-    std.Io.Dir.cwd().deleteTree(io, pkg_src) catch {};
 }
 
 test "template render" {
