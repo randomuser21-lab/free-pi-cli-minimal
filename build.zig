@@ -35,20 +35,6 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    // ---- lib 目标(core + tui 可独立链接) ----
-    const core_lib = b.addLibrary(.{
-        .name = "piz-core",
-        .root_module = core_mod,
-        .linkage = .static,
-    });
-    b.installArtifact(core_lib);
-    const tui_lib = b.addLibrary(.{
-        .name = "piz-tui",
-        .root_module = tui_mod,
-        .linkage = .static,
-    });
-    b.installArtifact(tui_lib);
-
     // ---- CLI ----
     const exe = b.addExecutable(.{
         .name = "piz",

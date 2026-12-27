@@ -4,6 +4,7 @@ pub const util = @import("util.zig");
 pub const ai = @import("ai.zig");
 pub const cfgmod = @import("config.zig");
 const toolsmod = @import("tools.zig");
+const sysprompt = @import("system_prompt.zig");
 const compress = @import("compress.zig");
 const seams = @import("seams.zig");
 const httpcmod = @import("httpc.zig");
@@ -454,115 +455,25 @@ pub const Agent = struct {
             cfgmod.metaFor(resolved.provider, resolved.model),
             opts.think_level orelse (cfg.default_think_level orelse .high),
         );
-        // 系统提示:环境 + AGENTS.md + memory.md + skills 索引
-        var spw = std.Io.Writer.Allocating.init(alloc);
-        defer spw.deinit();
-        try spw.writer.print(
-            \\You are piz, a minimal coding agent running in a terminal.
-            \\You do the work directly with your tools: read, write, edit, bash.
-            \\Be concise. Act, don't chat. When done, state what you did in one short line.
-            \\read() prefixes each line with a line number. Never copy those prefixes into edit oldText/newText.
-            \\Working directory: {s}
-            \\
-            \\
-        , .{cwd});
-        if (opts.read_only) {
-            // 光说 "no tools" 不够:紧随其后的 "Keep going" 会推着模型
-            // 自己想办法,于是它开始用**文本格式**伪造工具调用
-            // (实测 deepseek 吐 `<||DSML||tool_calls>` 标记),这些原样
-            // 打到 stdout,用户看到一堆标记而不是答复。必须明确禁止。
-            try spw.writer.writeAll(
-                \\READ-ONLY MODE: you have no tools at all. You cannot read files, run
-                \\commands, or search. Answer only from the conversation and your own knowledge.
-                \\Never emit tool calls in any form, including text or markup that imitates
-                \\a tool call. If answering needs information you were not given, say plainly
-                \\what you would need instead of pretending to look it up.
-                \\
-            );
-        }
-        // 推进准则:模型遇阻时的默认动作。没有这段它倾向于停下来问用户,
-        // 而用户想要的是「自己想办法往前走」。
-        try spw.writer.writeAll(
-            \\# Keep going
-            \\Work the problem to a finished state before you reply. When something blocks you,
-            \\try another angle instead of stopping: read more of the code, check the error text,
-            \\test a smaller case. Say you are stuck only after you have actually tried.
-            \\A tool failure is information, not a dead end — read the message and adjust.
-            \\
-            \\
-        );
+        // 系统提示 aligné FreePi/pi (preamble + tools + rules + addendum + project_context + cwd)
         const agents_md = util.loadAgentsMd(alloc) catch "";
-        if (agents_md.len > 0) {
-            try spw.writer.writeAll(agents_md);
-            try spw.writer.writeByte('\n');
-        }
-        const memory_md = util.loadMemoryMd(alloc) catch "";
-        if (memory_md.len > 0) {
-            try spw.writer.writeAll("# Persistent memory (memory.md)\n");
-            try spw.writer.writeAll(memory_md);
-            try spw.writer.writeByte('\n');
-        }
-        // --system 覆盖:直接用自定义提示(不含 AGENTS.md/memory/skills)
-        if (opts.system_override) |so| {
-            var spw2 = std.Io.Writer.Allocating.init(alloc);
-            defer spw2.deinit();
-            try spw2.writer.writeAll(so);
-            // APPEND_SYSTEM.md 仍追加
-            const append_md = util.appendSystemMd(alloc, cwd) catch "";
-            if (append_md.len > 0) {
-                try spw2.writer.writeByte('\n');
-                try spw2.writer.writeAll(append_md);
-            }
-            return .{
-                .alloc = alloc,
-                .cfg = cfg,
-                .provider = resolved.provider,
-                .model = resolved.model,
-                .key = resolved.key,
-                .url = url,
-                .cwd = cwd,
-                .messages = try newMsgList(alloc),
-                .system_prompt = try spw2.toOwnedSlice(),
-                .read_only = opts.read_only,
-                .tool_allow = opts.tool_allow,
-                .depth = opts.depth,
-                .think_level = think0,
-            };
-        }
-        // SYSTEM.md(项目 .pi/SYSTEM.md 优先,其次全局)替换默认提示
-        if (try util.systemMdPath(alloc, cwd)) |sys_path| {
-            if (std.Io.Dir.cwd().readFileAlloc(util.io, sys_path, alloc, .limited(512 * 1024))) |content| {
-                var spw2 = std.Io.Writer.Allocating.init(alloc);
-                defer spw2.deinit();
-                try spw2.writer.writeAll(content);
-                const append_md = util.appendSystemMd(alloc, cwd) catch "";
-                if (append_md.len > 0) {
-                    try spw2.writer.writeByte('\n');
-                    try spw2.writer.writeAll(append_md);
-                }
-                return .{
-                    .alloc = alloc,
-                    .cfg = cfg,
-                    .provider = resolved.provider,
-                    .model = resolved.model,
-                    .key = resolved.key,
-                    .url = url,
-                    .cwd = cwd,
-                    .messages = try newMsgList(alloc),
-                    .system_prompt = try spw2.toOwnedSlice(),
-                    .read_only = opts.read_only,
-                        .tool_allow = opts.tool_allow,
-                    .depth = opts.depth,
-                    .think_level = think0,
-                };
-            } else |_| {}
-        }
-        // 默认提示 + APPEND_SYSTEM.md 追加
         const append_md = util.appendSystemMd(alloc, cwd) catch "";
-        if (append_md.len > 0) {
-            try spw.writer.writeByte('\n');
-            try spw.writer.writeAll(append_md);
+        var system_md: ?[]const u8 = opts.system_override;
+        if (system_md == null) {
+            if (try util.systemMdPath(alloc, cwd)) |sys_path| {
+                if (std.Io.Dir.cwd().readFileAlloc(util.io, sys_path, alloc, .limited(512 * 1024))) |content| {
+                    system_md = content;
+                } else |_| {}
+            }
         }
+        const system_prompt = try sysprompt.build(alloc, .{
+            .cwd = cwd,
+            .read_only = opts.read_only,
+            .tool_allow = opts.tool_allow,
+            .system_md = system_md,
+            .append_md = append_md,
+            .agents_md = agents_md,
+        });
         return .{
             .alloc = alloc,
             .cfg = cfg,
@@ -572,7 +483,7 @@ pub const Agent = struct {
             .url = url,
             .cwd = cwd,
             .messages = try newMsgList(alloc),
-            .system_prompt = try spw.toOwnedSlice(),
+            .system_prompt = system_prompt,
             .read_only = opts.read_only,
             .tool_allow = opts.tool_allow,
             .depth = opts.depth,

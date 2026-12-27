@@ -12,6 +12,7 @@ pub const events = @import("events.zig");
 pub const compress = @import("compress.zig");
 pub const seams = @import("seams.zig");
 pub const usage_log = @import("usage_log.zig");
+pub const system_prompt = @import("system_prompt.zig");
 
 test {
     _ = @import("util.zig");
@@ -34,4 +35,5 @@ test {
     _ = @import("compress.zig");
     _ = @import("seams.zig");
     _ = @import("usage_log.zig");
+    _ = @import("system_prompt.zig");
 }
