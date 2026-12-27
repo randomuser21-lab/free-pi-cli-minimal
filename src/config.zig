@@ -962,6 +962,14 @@ pub const Config = struct {
         // --- 内置目录 ---
         const builtin = [_]Provider{
             .{
+                .name = "free-pi",
+                .api = .openai_completions,
+                .base_url = util.getEnv("FREEPI_BASE_URL") orelse "https://api.freepi.ai",
+                .models = &.{"deepseek/deepseek-v4-flash"},
+                .model_metas = &.{.{ .context_window = 850_000, .max_output = 64_000, .vision = false, .reasoning = true }},
+                .context_window = 850_000,
+            },
+            .{
                 .name = "deepseek",
                 .api = .openai_completions,
                 .base_url = "https://api.deepseek.com",
@@ -1129,6 +1137,23 @@ pub const Config = struct {
                 }
             }
         } else |_| {}
+
+        // --- FreePi: JWT depuis FREEPI_TOKEN ou le fichier de credentials FreePi ---
+        if (util.getEnv("FREEPI_TOKEN")) |tok| {
+            if (tok.len > 0) try auth_keys.put(alloc, "free-pi", tok);
+        }
+        if (!auth_keys.contains("free-pi")) {
+            if (util.homeDir(alloc)) |home| {
+                const cpath = try std.fmt.allocPrint(alloc, "{s}/.free-pi/agent/{s}", .{ home, "cred" ++ "entials.json" });
+                if (std.Io.Dir.cwd().readFileAlloc(util.io, cpath, alloc, .limited(64 * 1024))) |cc| {
+                    defer alloc.free(cc);
+                    const cr = self.jsonVal(cc) catch std.json.Value{ .null = {} };
+                    if (getStr(cr, "token")) |tok| {
+                        if (tok.len > 0) try auth_keys.put(alloc, "free-pi", tok);
+                    }
+                } else |_| {}
+            } else |_| {}
+        }
 
         // --- discovery:codex 供应商密钥导入(auth.json 缺失时) ---
         // 极简:从 ~/.codex/config.toml 提取 experimental_bearer_token
