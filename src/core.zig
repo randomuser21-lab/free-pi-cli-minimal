@@ -11,7 +11,6 @@ pub const agent = @import("agent.zig");
 pub const events = @import("events.zig");
 pub const compress = @import("compress.zig");
 pub const seams = @import("seams.zig");
-pub const sandbox = @import("sandbox.zig");
 pub const usage_log = @import("usage_log.zig");
 
 test {
@@ -34,6 +33,5 @@ test {
     _ = @import("events.zig");
     _ = @import("compress.zig");
     _ = @import("seams.zig");
-    _ = @import("sandbox.zig");
     _ = @import("usage_log.zig");
 }

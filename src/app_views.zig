@@ -6,7 +6,6 @@ const util = @import("core").util;
 const ai = @import("core").ai;
 const activity = @import("core").activity;
 const sessionmod = @import("core").session;
-const sandboxmod = @import("core").sandbox;
 const tui_mod = @import("tui");
 const cmd_diff = @import("cmd_diff.zig");
 const cmd_doctor = @import("cmd_doctor.zig");
@@ -107,7 +106,6 @@ pub fn showStatusCard(app: *App) void {
 
 pub fn showDoctor(app: *App) void {
     const plugs: []const u8 = "";
-    const sb = sandboxmod.describe(app.alloc, app.cfg.default_sandbox) catch app.cfg.default_sandbox.label();
     const key = app.agent.key orelse "";
     const text = cmd_doctor.format(app.alloc, .{
         .version = VERSION,
@@ -117,7 +115,6 @@ pub fn showDoctor(app: *App) void {
         .has_key = key.len > 0,
         .think = tui_mod.thinkLabel(app.tui.think_level),
         .approval = app.approval.label(),
-        .sandbox_mode = sb,
         .plugins = plugs,
     }) catch return;
     defer app.alloc.free(text);

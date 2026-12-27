@@ -2,7 +2,6 @@
 const std = @import("std");
 const util = @import("util.zig");
 const activity = @import("activity.zig");
-const sandboxmod = @import("sandbox.zig");
 const tjson = @import("tools_json.zig");
 const tpath = @import("tools_path.zig");
 
@@ -460,24 +459,7 @@ pub fn toolBash(arena: std.mem.Allocator, args: []const u8) !Result {
     // cwd 取工具根目录(或参数 cwd):命令里的相对路径必须相对**这个目录**。
     // resolvePath 对 bash 无能为力(命令是任意 shell 文本,不是路径参数),
     // 只能靠子进程自己的工作目录。空 = 继承进程 cwd(CLI 模式即如此)。
-    const extras = [_][]const u8{artifactDir(arena)};
-    const ws = absWorkspace(arena);
-    const sandbox_mode = tpath.currentSandbox();
-    const argv = blk: {
-        if (sandbox_mode == .off) break :blk try sandboxmod.buildArgv(arena, .off, "bwrap", ws, &extras, command, start_dir);
-        const art = extras[0];
-        if (art.len > 0) std.Io.Dir.cwd().createDirPath(util.io, art) catch |err| util.debugCatch("bash.art.mkdir", err);
-        if (sandboxmod.findBwrap()) |bw| {
-            break :blk try sandboxmod.buildArgv(arena, sandbox_mode, bw, ws, &extras, command, start_dir);
-        }
-        if (sandboxmod.landlockAbi() != null) {
-            const exe = std.process.executablePathAlloc(util.io, arena) catch {
-                return .{ .content = sandboxmod.missingSandboxMsg(arena, sandbox_mode), .is_error = true };
-            };
-            break :blk try sandboxmod.buildLandlockArgv(arena, exe, sandbox_mode, ws, &extras, command, start_dir);
-        }
-        return .{ .content = sandboxmod.missingSandboxMsg(arena, sandbox_mode), .is_error = true };
-    };
+    const argv = &[_][]const u8{ "sh", "-c", command };
     var clean_env = buildCleanBashEnv(arena);
     var child = try std.process.spawn(util.io, .{
         .argv = argv,

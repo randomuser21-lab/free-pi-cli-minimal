@@ -23,7 +23,6 @@ pub const USAGE =
     \\  -r, --read-only  只读:危险工具直接拒
     \\  -x, --execute    全权(默认):工具不询问
     \\      --ask        危险工具先问(Codex on-request)
-    \\      --sandbox M  bash OS 隔离:off|workspace|strict
     \\  -i, --input FILE 从文件读提示词(print 模式)
     \\  -s, --session ID  恢复指定会话(id 或 sessions 清单序号;id 见退出提示、/sessions、-a)
     \\  -a, --async       print 模式后台运行,立即返回会话 id 与日志路径
@@ -42,7 +41,6 @@ pub const USAGE =
     \\  login 子命令: piz login [provider] [api-key] | piz login --list
     \\    (写 ~/.piz/auth.json;只收 API key,无 OAuth 订阅登录)
     \\  doctor 子命令: piz doctor
-    \\    (体检:配置、沙箱后端、联网搜索、git、AGENTS.md)
     \\  init 子命令: piz init
     \\    (工作区没有 AGENTS.md 时写一份脚手架,已有则不覆盖)
     \\  diff 子命令: piz diff
@@ -64,7 +62,6 @@ pub const USAGE =
     \\  mcp 子命令: piz mcp
     \\    (列出已配置 MCP server 与工具)
     \\  reload 子命令: piz reload
-    \\    (重读 settings.json:主题/授权/沙箱;插件需重启)
     \\  evolve 子命令: piz evolve [task-id]
     \\    (自演化修复:按缺陷报告定位根因、修复,跑绿 build/test 后提交)
     \\  -v, --version    版本
@@ -102,7 +99,6 @@ pub const WELCOME_TIPS = [_][]const u8{
     "@./path 把文件嵌进提示词,输入 @ 后 Tab 补全路径",
     "/compact 快照压缩上下文,不耗 LLM;/undo 撤上一轮",
     "? 空输入时开快捷键浮层;Ctrl+T 折叠思考,Ctrl+O 折叠工具输出",
-    "--sandbox workspace 给 bash 套 OS 隔离;/sandbox 运行中随时切",
     "/export 把整段对话导出成 HTML;/copy 复制上条回复",
     "/resume 弹出本目录会话切换器;/title 给当前会话起名",
 };
@@ -175,7 +171,6 @@ pub const SLASH_ITEMS = [_]HelpItem{
     .{ .cmd = "/think [lvl]", .desc = "thinking level (picker if empty)" },
     .{ .cmd = "/theme [n]", .desc = "theme (dark|light|auto|name)" },
     .{ .cmd = "/permissions [m]", .desc = "approval (picker if empty)" },
-    .{ .cmd = "/sandbox [m]", .desc = "OS sandbox (picker if empty)" },
     .{ .cmd = "/model [m]", .desc = "switch model (picker if empty)" },
     .{ .cmd = "/new", .desc = "new session" },
     .{ .cmd = "/sessions", .desc = "sessions in this dir" },
@@ -209,7 +204,6 @@ pub const EDIT_ITEMS = [_]HelpItem{
     .{ .cmd = "g", .desc = "git diff when empty" },
     .{ .cmd = "l", .desc = "git log when empty" },
     .{ .cmd = "r", .desc = "redo last input when empty" },
-    .{ .cmd = "s", .desc = "sandbox picker when empty" },
     .{ .cmd = "j", .desc = "list jobs when empty" },
     .{ .cmd = "w", .desc = "workflow details when empty" },
     .{ .cmd = "u", .desc = "token ledger when empty" },

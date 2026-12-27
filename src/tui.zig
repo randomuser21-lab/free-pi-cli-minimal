@@ -1184,7 +1184,7 @@ pub const Tui = struct {
             try block_aw.writer.writeAll(ANSI_DIM);
             try writeTrunc(&block_aw.writer, "enter send   tab queue   esc abort   ctrl+c quit", w);
             try block_aw.writer.writeAll(ANSI_RESET ++ "\x1b[K\r\n" ++ ANSI_DIM);
-            try writeTrunc(&block_aw.writer, "c copy  d doctor  g diff  l log  r redo  s sandbox  j jobs  w flow  u usage  /help", w);
+            try writeTrunc(&block_aw.writer, "c copy  d doctor  g diff  l log  r redo  j jobs  w flow  u usage  /help", w);
             try block_aw.writer.writeAll(ANSI_RESET ++ "\x1b[K\r\n");
         }
         var out_e: usize = 0;

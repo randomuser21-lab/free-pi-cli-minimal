@@ -30,7 +30,6 @@ pub fn deriveTitle(alloc: std.mem.Allocator, text: []const u8) ?[]const u8 {
                 if (std.mem.eql(u8, cmd, "log")) return alloc.dupe(u8, "系统执行日志") catch null;
                 if (std.mem.eql(u8, cmd, "usage")) return alloc.dupe(u8, "Token开销统计") catch null;
                 if (std.mem.eql(u8, cmd, "jobs")) return alloc.dupe(u8, "后台任务列表") catch null;
-                if (std.mem.eql(u8, cmd, "sandbox")) return alloc.dupe(u8, "沙箱隔离状态") catch null;
                 return alloc.dupe(u8, cmd) catch null;
             }
         }

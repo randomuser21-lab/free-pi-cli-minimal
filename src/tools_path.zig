@@ -2,10 +2,8 @@
 const std = @import("std");
 const util = @import("util.zig");
 const seams = @import("seams.zig");
-const sandboxmod = @import("sandbox.zig");
 
 threadlocal var tool_root: []const u8 = "";
-threadlocal var sandbox_mode: sandboxmod.Mode = .off;
 
 pub fn setRoot(root: []const u8) void {
     tool_root = root;
@@ -15,20 +13,8 @@ pub fn clearRoot() void {
     tool_root = "";
 }
 
-pub fn setSandbox(mode: sandboxmod.Mode) void {
-    sandbox_mode = mode;
-}
-
-pub fn clearSandbox() void {
-    sandbox_mode = .off;
-}
-
 pub fn currentRoot() []const u8 {
     return tool_root;
-}
-
-pub fn currentSandbox() sandboxmod.Mode {
-    return sandbox_mode;
 }
 
 pub fn diskRead(arena: std.mem.Allocator, path: []const u8, limit: usize) ![]u8 {

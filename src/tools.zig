@@ -3,7 +3,6 @@ const std = @import("std");
 const util = @import("util.zig");
 const seams = @import("seams.zig");
 const cfgmod = @import("config.zig");
-const sandboxmod = @import("sandbox.zig");
 const tjson = @import("tools_json.zig");
 const tools_path = @import("tools_path.zig");
 const search = @import("tools_search.zig");
@@ -19,8 +18,6 @@ pub const jbool = tjson.jbool;
 pub const parseArgs = tjson.parseArgs;
 pub const setRoot = tools_path.setRoot;
 pub const clearRoot = tools_path.clearRoot;
-pub const setSandbox = tools_path.setSandbox;
-pub const clearSandbox = tools_path.clearSandbox;
 pub const diskRead = tools_path.diskRead;
 pub const resolvePath = tools_path.resolvePath;
 pub const rootForSpawn = tools_path.rootForSpawn;
@@ -197,7 +194,7 @@ pub const tools = [_]Tool{
     },
     .{
         .name = "bash",
-        .desc = "Run a shell command. May run inside an OS sandbox (workspace: writes only in the working directory; strict: also no network). RULE: do not use shell to modify source files — use the built-in write/edit tools instead; bash is for inspection, builds, and tests.",
+        .desc = "Run a shell command. RULE: do not use shell to modify source files — use the built-in write/edit tools instead; bash is for inspection, builds, and tests.",
         .schema =
         \\{"type":"object","properties":{"command":{"type":"string","description":"Shell command to run."},"timeout":{"type":"integer","description":"Timeout in seconds (default 30)."},"background":{"type":"boolean","description":"Return immediately; stream output to an artifact log. Use for servers and long builds."},"cwd":{"type":"string","description":"Working directory inside the workspace (default: agent root)."}},"required":["command"]}
         ,

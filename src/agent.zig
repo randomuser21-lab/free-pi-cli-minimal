@@ -165,10 +165,8 @@ pub fn runToolSlot(slot: *ToolSlot) void {
     // web 模式多 workspace 下这是实际的数据损坏:会话声明在 projB,
     // `write out.txt` 落进 projA(实测复现过)。
     toolsmod.setRoot(self.cwd);
-    toolsmod.setSandbox(self.cfg.default_sandbox);
     seams.setFs(self.fs);
     defer toolsmod.clearRoot();
-    defer toolsmod.clearSandbox();
     if (t.payload.len > 0) {
         slot.result = toolsmod.runPkgCommand(self.alloc, t.payload, slot.call.args) catch |err| toolsmod.crashResult(self.alloc, slot.call.name, err);
     } else if (t.ctx_handler) |h| {
@@ -468,14 +466,6 @@ pub const Agent = struct {
             \\
             \\
         , .{cwd});
-        if (cfg.default_sandbox != .off) {
-            try spw.writer.print(
-                \\OS sandbox: bash is confined to this working directory{s}.
-                \\Writes outside it via the shell will fail. Use write/edit for source files.
-                \\
-                \\
-            , .{if (cfg.default_sandbox == .strict) " and has no network" else ""});
-        }
         if (opts.read_only) {
             // 光说 "no tools" 不够:紧随其后的 "Keep going" 会推着模型
             // 自己想办法,于是它开始用**文本格式**伪造工具调用

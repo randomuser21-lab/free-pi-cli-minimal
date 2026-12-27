@@ -2,10 +2,8 @@
 // 目录:~/.piz(或 $PIZ_DIR)。刻意不与官方 pi 共用,见 util.configDir 注释。
 const std = @import("std");
 const util = @import("util.zig");
-const sandboxmod = @import("sandbox.zig");
 const httpc = @import("httpc.zig");
 
-pub const SandboxMode = sandboxmod.Mode;
 
 pub const Api = enum { openai_completions, anthropic_messages, openai_responses };
 
@@ -93,7 +91,6 @@ pub const ThinkLevel = enum {
 };
 
 /// 工具授权。对齐 Codex `/permissions` 能真正做到的三档
-/// 授权档(问不问)。OS 隔离是另一档,见 SandboxMode / sandboxMode。
 /// yolo = 不询问(Codex Full Access / `--yolo`);
 /// ask = 危险工具先问;
 /// read_only = 危险工具直接拒,读类放行。
@@ -884,8 +881,6 @@ pub const Config = struct {
     default_think_level: ?ThinkLevel = null,
     /// settings.json 的 `approvalMode`。缺省 yolo。
     default_approval: ApprovalMode = .yolo,
-    /// settings.json 的 `sandboxMode`。缺省 off(无 bwrap 的机器也能跑)。
-    default_sandbox: SandboxMode = .off,
     /// 自演化发布确认闸(settings.json `selfevolveConfirm`)。缺省 true = 必审。
     selfevolve_confirm: bool = true,
     /// settings.json 的 `thinkingBudgets`。未写用 pi 缺省。
@@ -1194,9 +1189,6 @@ pub const Config = struct {
                 if (getStr(root, "approvalMode")) |s| {
                     if (ApprovalMode.parse(s)) |m| self.default_approval = m;
                 }
-                if (getStr(root, "sandboxMode")) |s| {
-                    if (SandboxMode.parse(s)) |m| self.default_sandbox = m;
-                }
                 // 自演化发布闸:true = 每次发布前人工确认(evolve 跑
                 // --publish 只备好候选,不自动替换);false = 全自动。
                 if (getStr(root, "selfevolveConfirm")) |s| {
@@ -1413,9 +1405,6 @@ pub const Config = struct {
         if (getStr(root, "approvalMode")) |s| {
             if (ApprovalMode.parse(s)) |m| self.default_approval = m;
         }
-        if (getStr(root, "sandboxMode")) |s| {
-            if (SandboxMode.parse(s)) |m| self.default_sandbox = m;
-        }
         if (root.object.get("thinkingBudgets")) |raw| {
             if (raw == .object) self.thinking_budgets = parseThinkingBudgets(raw.object);
         }
@@ -1470,7 +1459,6 @@ pub const Config = struct {
         errdefer aw.deinit();
         try aw.writer.print("theme {s}\n", .{self.theme});
         try aw.writer.print("approval {s}\n", .{self.default_approval.label()});
-        try aw.writer.print("sandbox {s}\n", .{self.default_sandbox.label()});
         if (self.default_think_level) |lv| {
             try aw.writer.print("think {s}\n", .{lv.label()});
         }
@@ -1537,24 +1525,6 @@ pub const Config = struct {
         } else |_| {}
         try root.object.put(alloc, "approvalMode", .{ .string = mode.label() });
         self.default_approval = mode;
-        try writeJsonFile(alloc, path, root);
-    }
-
-    /// 写 settings.json 的 `sandboxMode`。
-    pub fn saveSandboxMode(self: *Config, mode: SandboxMode) !void {
-        const alloc = self.allocator();
-        const cfg_dir = try util.configDir(alloc);
-        defer alloc.free(cfg_dir);
-        const path = try util.joinPath(alloc, cfg_dir, "settings.json");
-        defer alloc.free(path);
-        var root = std.json.Value{ .object = .{} };
-        if (std.Io.Dir.cwd().readFileAlloc(util.io, path, alloc, .limited(2 * 1024 * 1024))) |content| {
-            defer alloc.free(content);
-            root = self.jsonVal(content) catch return error.ConfigUnparseable;
-            if (root != .object) return error.ConfigUnparseable;
-        } else |_| {}
-        try root.object.put(alloc, "sandboxMode", .{ .string = mode.label() });
-        self.default_sandbox = mode;
         try writeJsonFile(alloc, path, root);
     }
 

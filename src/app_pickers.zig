@@ -38,25 +38,6 @@ pub fn applyApproval(app: *App, mode: cfgmod.ApprovalMode) void {
     app.cfg.saveApprovalMode(mode) catch |err| util.debugCatch("saveApprovalMode", err);
 }
 
-pub fn applySandbox(app: *App, mode: cfgmod.SandboxMode) void {
-    app.cfg.default_sandbox = mode;
-    app.cfg.saveSandboxMode(mode) catch |err| util.debugCatch("saveSandboxMode", err);
-}
-
-pub fn openSandboxPicker(app: *App) void {
-    const items = [_]tui_mod.PickerItem{
-        .{ .label = "off", .hint = "no OS isolation", .value = "off" },
-        .{ .label = "workspace", .hint = "workspace RW, rest RO", .value = "workspace" },
-        .{ .label = "strict", .hint = "workspace + no network", .value = "strict" },
-    };
-    const sel: usize = switch (app.cfg.default_sandbox) {
-        .off => 0,
-        .workspace => 1,
-        .strict => 2,
-    };
-    app.tui.openPicker("sandbox", "沙箱", &items, sel) catch |err| util.debugCatch("openSandboxPicker", err);
-}
-
 pub fn openApprovalPicker(app: *App) void {
     const items = [_]tui_mod.PickerItem{
         .{ .label = "yolo", .hint = "never ask", .value = "yolo" },

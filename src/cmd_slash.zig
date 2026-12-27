@@ -3,7 +3,6 @@
 const std = @import("std");
 const util = @import("core").util;
 const cfgmod = @import("core").config;
-const sandboxmod = @import("core").sandbox;
 const ai = @import("core").ai;
 const sessionmod = @import("core").session;
 const toolsmod = @import("core").tools;
@@ -493,25 +492,6 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
         defer bw.deinit();
         tuiOk("tui.wr", bw.writer.print("permissions {s}", .{mode.uiLabel()}));
         tuiNote(app, "\x1b[2m", bw.written());
-        app.refreshFooter();
-        return true;
-    }
-    if (std.mem.eql(u8, cmd, "sandbox") or std.mem.startsWith(u8, cmd, "sandbox ")) {
-        const raw = if (std.mem.startsWith(u8, cmd, "sandbox "))
-            std.mem.trim(u8, cmd["sandbox ".len..], " ")
-        else
-            "";
-        if (raw.len == 0) {
-            main_mod.openSandboxPicker(app);
-            return true;
-        }
-        const mode = cfgmod.SandboxMode.parse(raw) orelse {
-            tuiNote(app, "\x1b[31m", "usage: /sandbox off|workspace|strict");
-            return true;
-        };
-        main_mod.applySandbox(app, mode);
-        const shown = sandboxmod.describe(app.alloc, mode) catch mode.uiLabel();
-        tuiNote(app, "\x1b[2m", shown);
         app.refreshFooter();
         return true;
     }

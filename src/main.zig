@@ -3,7 +3,6 @@ const std = @import("std");
 const util = @import("core").util;
 const activity = @import("core").activity;
 const cfgmod = @import("core").config;
-const sandboxmod = @import("core").sandbox;
 const httpc = @import("core").httpc;
 const ai = @import("core").ai;
 const agentmod = @import("core").agent;
@@ -217,10 +216,7 @@ pub const App = struct {
             .prompt = u.input,
             .pct = pct,
             .hot = pct > 85,
-            .sandbox = if (self.cfg.default_sandbox != .off)
-                (sandboxmod.describe(self.alloc, self.cfg.default_sandbox) catch self.cfg.default_sandbox.label())
-            else
-                "",
+            .sandbox = "",
         }) catch |err| util.debugCatch("footer.ident", err);
     }
 
@@ -236,8 +232,7 @@ pub const App = struct {
             .ask => "ask",
             .read_only => "read-only",
         };
-        const sb = sandboxmod.describe(self.alloc, self.cfg.default_sandbox) catch self.cfg.default_sandbox.label();
-        return std.fmt.allocPrint(self.alloc, "{s} · sandbox {s}", .{ a, sb }) catch a;
+        return a;
     }
 
     /// 读 .git/HEAD 取分支名(极简,无子进程)。
@@ -343,8 +338,6 @@ pub const persistTheme = app_pickers.persistTheme;
 pub const openThemePicker = app_pickers.openThemePicker;
 pub const persistThink = app_pickers.persistThink;
 pub const applyApproval = app_pickers.applyApproval;
-pub const applySandbox = app_pickers.applySandbox;
-pub const openSandboxPicker = app_pickers.openSandboxPicker;
 pub const openApprovalPicker = app_pickers.openApprovalPicker;
 pub const openThinkPicker = app_pickers.openThinkPicker;
 pub const refreshProviderModels = app_pickers.refreshProviderModels;
@@ -496,11 +489,6 @@ fn tuiOnThink(ctx: ?*anyopaque) void {
 fn tuiOnCopy(ctx: ?*anyopaque) void {
     const app: *App = @ptrCast(@alignCast(ctx orelse return));
     copyLastReply(app);
-}
-
-fn tuiOnSandbox(ctx: ?*anyopaque) void {
-    const app: *App = @ptrCast(@alignCast(ctx orelse return));
-    openSandboxPicker(app);
 }
 
 fn tuiOnJobs(ctx: ?*anyopaque) void {
@@ -740,7 +728,6 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
         .on_tick = tuiOnTick,
         .on_think = tuiOnThink,
         .on_copy = tuiOnCopy,
-        .on_sandbox = tuiOnSandbox,
         .on_jobs = tuiOnJobs,
         .on_workflow = tuiOnWorkflow,
         .on_usage = tuiOnUsage,
@@ -835,11 +822,6 @@ pub fn main(init: std.process.Init) !void {
             opts.execute = true;
         } else if (std.mem.eql(u8, arg, "--ask")) {
             opts.ask = true;
-        } else if (std.mem.eql(u8, arg, "--sandbox")) {
-            opts.sandbox = args.next() orelse {
-                std.debug.print("piz: missing value for --sandbox\n", .{});
-                std.process.exit(1);
-            };
         } else if (std.mem.eql(u8, arg, "-t") or std.mem.eql(u8, arg, "--title")) {
             opts.title = args.next() orelse {
                 std.debug.print("piz: missing value for {s}\n", .{arg});
@@ -999,8 +981,6 @@ pub fn main(init: std.process.Init) !void {
             if (content.len > 4000) std.debug.print("\n…(truncated)", .{});
             if (content.len == 0 or content[@min(content.len, 4000) - 1] != '\n') std.debug.print("\n", .{});
             std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "sandbox-exec")) {
-            sandboxmod.runExec(&args);
         } else if (std.mem.eql(u8, arg, "--")) {
             // 之后全部当字面量 —— 提示词以 '-' 开头时唯一的写法,
             // 比如 `piz -p -- "-rf 是什么意思"`。少了它这种提问无法输入。
@@ -1064,12 +1044,6 @@ pub fn main(init: std.process.Init) !void {
     defer cfg.deinit();
     try cfg.load();
     cfg.warnBroken();
-    if (opts.sandbox) |raw| {
-        cfg.default_sandbox = cfgmod.SandboxMode.parse(raw) orelse {
-            std.debug.print("piz: unknown --sandbox {s} (off|workspace|strict)\n", .{raw});
-            std.process.exit(1);
-        };
-    }
 
     if (opts.async_run) {
         // 原始 argv(含 argv[0]),runAsync 重建用
@@ -1253,7 +1227,7 @@ test "every slash command appears in /help" {
     //
     // 命令名取自 onSubmit 里的 `eql(u8, cmd, "…")` / `startsWith(u8, cmd, "… ")`。
     const dispatched = [_][]const u8{
-        "help",  "status", "doctor", "init", "diff", "commit", "log",    "branch",  "mcp", "reload",  "usage",         "jobs", "workflow", "find", "paste", "think",  "theme", "permissions", "sandbox", "model", "refresh", "new", "sessions", "resume",
+        "help",  "status", "doctor", "init", "diff", "commit", "log",    "branch",  "mcp", "reload",  "usage",         "jobs", "workflow", "find", "paste", "think",  "theme", "permissions", "model", "refresh", "new", "sessions", "resume",
         "title", "tree",   "fork",   "copy", "undo", "redo",   "memory", "plugins", "pkg", "compact", "fast-compress", "clear", "plan", "queue", "export", "dump",  "quit",
     };
     for (dispatched) |cmd| {

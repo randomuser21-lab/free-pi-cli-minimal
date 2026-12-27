@@ -1,7 +1,6 @@
 // cmd_doctor.zig — /doctor 与 `piz doctor`：环境体检，不调模型。
 const std = @import("std");
 const util = @import("core").util;
-const sandbox = @import("core").sandbox;
 
 pub const Info = struct {
     version: []const u8,
@@ -11,7 +10,6 @@ pub const Info = struct {
     has_key: bool = false,
     think: []const u8 = "",
     approval: []const u8 = "",
-    sandbox_mode: []const u8 = "",
     plugins: []const u8 = "",
 };
 
@@ -41,8 +39,6 @@ pub fn format(alloc: std.mem.Allocator, info: Info) ![]u8 {
     }
     if (info.think.len > 0) try w.print("think        {s}\n", .{info.think});
     if (info.approval.len > 0) try w.print("approval     {s}\n", .{info.approval});
-    const sb = if (info.sandbox_mode.len > 0) info.sandbox_mode else "off";
-    try w.print("sandbox      {s} (backend {s})\n", .{ sb, sandbox.backend().label() });
     const web = util.getEnv("PIZ_WEB_SEARCH_URL") orelse "";
     try w.print("web search   {s}\n", .{if (web.len > 0) "PIZ_WEB_SEARCH_URL set" else "unset"});
     try w.print("git          {s}\n", .{if (existsJoin(alloc, info.cwd, ".git")) "repo" else "no"});
@@ -51,7 +47,7 @@ pub fn format(alloc: std.mem.Allocator, info: Info) ![]u8 {
     return aw.toOwnedSlice();
 }
 
-test "format lists cwd and sandbox backend" {
+test "format lists cwd and web search" {
     const t = std.testing;
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
@@ -59,6 +55,5 @@ test "format lists cwd and sandbox backend" {
     const out = try format(a, .{ .version = "0.1.0", .cwd = "/tmp" });
     try t.expect(std.mem.indexOf(u8, out, "piz doctor v0.1.0") != null);
     try t.expect(std.mem.indexOf(u8, out, "cwd          /tmp") != null);
-    try t.expect(std.mem.indexOf(u8, out, "sandbox") != null);
     try t.expect(std.mem.indexOf(u8, out, "web search") != null);
 }
