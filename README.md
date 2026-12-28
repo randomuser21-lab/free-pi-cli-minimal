@@ -1,53 +1,21 @@
-<p align="center">
-  <img src="src/logo.svg" width="56" alt="piz">
-</p>
-<h1 align="center">piz</h1>
-<p align="center">
-  极简终端编码 agent。<a href="https://pi.dev">pi</a> 的 Zig 0.16 重写。<br>
-  <sub>6.3 MB 单静态二进制 · 冷启 0.63 ms · Linux · Apache-2.0</sub>
-</p>
+# free-pi-cli
 
-<p align="center">
-  <img src="docs/images/tui.png" width="720" alt="piz 交互模式：会话卡、对话、boxed composer">
-</p>
-<p align="center"><sub>交互模式。开场是欢迎卡，用户消息亮竖线 <code>▎</code>、工具可展开成盒，输入在底栏框。空框按 <code>?</code> 看快捷键。</sub></p>
-
-<p align="center">
-  <img src="docs/images/web.png" width="720" alt="piz Web UI：项目树侧栏、对话、输入栏模型与模式">
-</p>
-<p align="center"><sub><code>piz web</code> 本地界面。侧栏按项目树列会话，输入栏切模型、YOLO 档和沙箱；<code>/</code> 出命令，右侧可开工作台看 diff / 终端 / 文件。</sub></p>
-
-## 占用（同机实测，可复跑）
-
-| | piz | pi(node 24) | 倍差 |
-|---|---|---|---|
-| 磁盘 | **6.3 MB** 单二进制 | ≈268 MB(运行时+包) | 42× |
-| 冷启动 | **0.63 ms** | 471 ms | 746× |
-| 峰值内存(`--version`) | **3.5 MB** | 154 MB | 44× |
-| `piz web` 稳态 | **<9 MB**(200 并发后无泄漏) | — | |
-
-Web 首屏 3 请求共 283 KB(gzip 65 KB),DOMContentLoaded 21 ms。全表与机况见 [benchmarks](docs/benchmarks.md),`./scripts/bench.sh` 一键复跑。
-
-## 是什么
-
-核心只做一条链路:组消息 → 调模型 → 跑工具 → 压缩。其余是编译期插件表,随二进制发布;不用的工具不进请求——少付 schema,也不打乱 prompt 前缀缓存。
-
-| | |
-|---|---|
-| 工具 | 默认 8 个:`read` `write` `edit` `multi_edit` `grep` `find` `ls` `bash`。搜索认 `.gitignore`,`read` 带行号,写盘先 tmp 再 rename 且不得逃出工作区。其余 `--plugin` 才开 |
-| 界面 | 终端 TUI + 本地 Web UI(`piz web`,内嵌页,手机竖屏适配)。皆可贴图,续会话从图回放 |
-| 子 agent | 8 线程 worker 池,顶层排队 32、嵌套 4;孩子默认不带 `task`/`spawn_agent` |
-| 依赖 | Zig 标准库 + vendored [stb](https://github.com/nothings/stb)。正则和 glob 是自己的,无 node_modules |
-
-macOS 未验证。Windows 不做。
+FreePi terminal coding agent, written in Zig. Lightweight native binary, instant startup, low CPU/RAM.
 
 ## 安装
 
-需要 [Zig 0.16](https://ziglang.org/download/)。
+No Node, no Bun. The installer fetches this repo, builds the Zig binary and installs `free-pi-cli`:
 
-```bash
-git clone <repo> && cd pi-zig
-zig build                 # 默认 ReleaseFast;调试传 -Doptimize=Debug
+```sh
+curl -fsSL https://raw.githubusercontent.com/randomuser21-lab/free-pi-cli-minimal/main/install.sh | bash
+```
+
+Then run `free-pi-cli` (or `free-pi-cli login free-pi` for a GitHub device sign-in).
+The installer needs `git`, `curl`, `tar`; if Zig 0.16 is not installed it downloads Zig 0.16 into `~/.cache/free-pi-cli-zig`.
+The source is cached in `~/.cache/free-pi-cli-src`; rerun the same command to update.
+Install folder: `$FREEPI_INSTALL_DIR`, else the folder of an existing `free-pi-cli` on `PATH`, else `/usr/local/bin` if writable, else `~/.local/bin`.
+
+                # 默认 ReleaseFast;调试传 -Doptimize=Debug
 ./zig-out/bin/piz --help
 ```
 

@@ -37,7 +37,7 @@ pub fn build(b: *std.Build) void {
 
     // ---- CLI ----
     const exe = b.addExecutable(.{
-        .name = "piz",
+        .name = "free-pi-cli",
         .root_module = app_mod,
     });
     // Release 剥离调试信息,Debug 保留符号。
