@@ -112,8 +112,6 @@ pub const FooterIdent = struct {
     prompt: ?u64 = null,
     pct: usize = 0,
     hot: bool = false,
-    /// 非空才画,例如 workspace / strict。off 不占栏。
-    sandbox: []const u8 = "",
 };
 
 pub const FooterRows = struct {
@@ -168,17 +166,13 @@ pub fn writeComposerTopEdge(wr: *std.Io.Writer, ident: FooterIdent, box_w: usize
     }
     const budget = box_w - 2; // ╭ ╮ 之间
     const wide = box_w >= 59;
-    // 左段:model · think · sandbox(<60 列只 model)
+    // 左段:model · think(<60 列只 model)
     var left_b: [192]u8 = undefined;
     var ln: usize = 0;
     edgeAppend(&left_b, &ln, ident.model);
     if (wide and ident.think.len > 0) {
         edgeAppend(&left_b, &ln, " · ");
         edgeAppend(&left_b, &ln, ident.think);
-    }
-    if (wide and ident.sandbox.len > 0) {
-        edgeAppend(&left_b, &ln, " · ");
-        edgeAppend(&left_b, &ln, ident.sandbox);
     }
     var left: []const u8 = left_b[0..ln];
     // 中段:cwd ↳ branch(仅宽端)
@@ -234,7 +228,7 @@ pub fn writeComposerTopEdge(wr: *std.Io.Writer, ident: FooterIdent, box_w: usize
         mid = if (spare >= 12) truncateToVisible(mid, spare) else "";
     }
     if (edgeNeed(left, mid, right) > budget and mid.len > 0) mid = "";
-    // 2. 空间仍紧,去掉 think/sandbox,只留 model
+    // 2. 空间仍紧,去掉 think,只留 model
     if (edgeNeed(left, mid, right) > budget and !std.mem.eql(u8, left, ident.model)) left = ident.model;
     // 3. 空间仍紧,wide 下右侧全量 ctx 降级为简短百分比 ctx,同时尽量保留 cost
     if (edgeNeed(left, mid, right) > budget and wide and !std.mem.eql(u8, right, right_pct)) right = right_pct;
@@ -368,12 +362,8 @@ pub fn formatFooterPi(alloc: std.mem.Allocator, ident: FooterIdent, hint: ?[]con
     try stats_b.appendSlice(alloc, ctx_s);
     const stats = try stats_b.toOwnedSlice(alloc);
     defer alloc.free(stats);
-    const right = if (ident.think.len > 0 and ident.sandbox.len > 0)
-        try std.fmt.allocPrint(alloc, "{s}{s}{s}{s} · {s} · {s}", .{ ANSI_DIM, ident.model, ANSI_RESET, ANSI_DIM, ident.think, ident.sandbox })
-    else if (ident.think.len > 0)
+    const right = if (ident.think.len > 0)
         try std.fmt.allocPrint(alloc, "{s}{s}{s}{s} · {s}", .{ ANSI_DIM, ident.model, ANSI_RESET, ANSI_DIM, ident.think })
-    else if (ident.sandbox.len > 0)
-        try std.fmt.allocPrint(alloc, "{s}{s}{s}{s} · {s}", .{ ANSI_DIM, ident.model, ANSI_RESET, ANSI_DIM, ident.sandbox })
     else
         try std.fmt.allocPrint(alloc, "{s}{s}{s}", .{ ANSI_DIM, ident.model, ANSI_RESET });
     defer alloc.free(right);
@@ -805,15 +795,3 @@ fn writeCardEdge(wr: *std.Io.Writer, left: []const u8, right: []const u8, inner:
     try wr.writeAll(ANSI_RESET ++ "\n");
 }
 
-test "footer paints sandbox when set" {
-    const t = std.testing;
-    const rows = try formatFooterRows(t.allocator, .{
-        .model = "m",
-        .cwd = "~/p",
-        .sandbox = "workspace",
-        .used = 1,
-        .window = 100,
-    }, null, 80, true);
-    defer rows.deinit(t.allocator);
-    try t.expect(std.mem.indexOf(u8, rows.secondary, "workspace") != null);
-}

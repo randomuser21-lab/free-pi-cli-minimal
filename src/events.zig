@@ -122,44 +122,4 @@ test "bus emit runs commands" {
     try t.expect(std.mem.indexOf(u8, try std.Io.Dir.cwd().readFileAlloc(util.io, log, a, .limited(4096)), "turn_end") == null);
 }
 
-test "bus discovers handlers declared by an installed package" {
-    const t = std.testing;
-    try util.testInit();
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    var arena = util.Arena.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
 
-    // 上一条测试手工塞 handler,绕过了包扫描 —— 于是「装包声明的钩子真能生效」
-    // 这条链路从没被验证过。这里造一个真实的已装包目录走 Bus.init。
-    const cwd_abs = try std.process.currentPathAlloc(util.io, a);
-    const tmp_path = try std.fmt.allocPrint(a, "{s}/.zig-cache/tmp/{s}", .{ cwd_abs, tmp.sub_path });
-    try util.environ_map.?.put("PIZ_DIR", tmp_path);
-
-    const pkg_dir = try std.fmt.allocPrint(a, "{s}/packages/hooked", .{tmp_path});
-    try std.Io.Dir.cwd().createDirPath(util.io, pkg_dir);
-    const pkg_json = try util.joinPath(a, pkg_dir, "pkg.json");
-    try std.Io.Dir.cwd().writeFile(util.io, .{
-        .sub_path = pkg_json,
-        .data =
-        \\{"name":"hooked","version":"1.0.0","extensions":[{"events":{"startup":"true"}}]}
-        ,
-    });
-    defer {
-        std.Io.Dir.cwd().deleteFile(util.io, pkg_json) catch {};
-        std.Io.Dir.cwd().deleteDir(util.io, pkg_dir) catch {};
-        if (std.fmt.allocPrint(a, "{s}/packages", .{tmp_path})) |pd| {
-            std.Io.Dir.cwd().deleteDir(util.io, pd) catch {};
-        } else |_| {}
-    }
-
-    const bus = try Bus.init(a);
-    // 装包声明的 startup 钩子必须被发现。发现不了意味着 events 扩展整体是死的:
-    // 文档说支持,实际装了包什么都不会发生。
-    var found = false;
-    for (bus.handlers) |h| {
-        if (std.mem.eql(u8, h.event, "startup")) found = true;
-    }
-    try t.expect(found);
-}

@@ -1,4 +1,4 @@
-// tools_path.zig — per-thread tool root, sandbox, path resolve. Split from tools.zig.
+// tools_path.zig — per-thread tool root, path resolve. Split from tools.zig.
 const std = @import("std");
 const util = @import("util.zig");
 const seams = @import("seams.zig");

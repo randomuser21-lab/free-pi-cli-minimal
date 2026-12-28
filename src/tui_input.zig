@@ -12,7 +12,7 @@ const wrapMoveVertical = emit.wrapMoveVertical;
 
 const Tui = tui.Tui;
 pub const SecretSubmit = struct { provider: []const u8, key: []const u8 };
-pub const Action = union(enum) { none, quit, abort, detach, submit: []const u8, secret: SecretSubmit, think, copy, sandbox, jobs, usage, redo, doctor, diff, log, workflow };
+pub const Action = union(enum) { none, quit, abort, detach, submit: []const u8, secret: SecretSubmit, think, copy, jobs, usage, redo, doctor, diff, log, workflow };
 const WheelDir = keys.WheelDir;
 const SlashRank = slash.SlashRank;
 const slashName = slash.slashName;
@@ -358,12 +358,6 @@ pub fn handleInput(self: *Tui, bytes: []const u8) !Action {
                         i += 2;
                         return .workflow;
                     },
-                    's', 'S' => {
-                        self.disarmQuit();
-                        self.esc_armed = false;
-                        i += 2;
-                        return .sandbox;
-                    },
                     'c', 'C' => {
                         self.disarmQuit();
                         self.esc_armed = false;
@@ -601,15 +595,6 @@ pub fn handleInput(self: *Tui, bytes: []const u8) !Action {
                     self.shortcuts_open = false;
                     self.dirty.store(true, .release);
                     return .workflow;
-                } else {
-                    try insertByte(self, b);
-                }
-            },
-            's', 'S' => {
-                if (in_shortcuts and !streaming) {
-                    self.shortcuts_open = false;
-                    self.dirty.store(true, .release);
-                    return .sandbox;
                 } else {
                     try insertByte(self, b);
                 }

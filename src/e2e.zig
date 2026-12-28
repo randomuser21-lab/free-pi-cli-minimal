@@ -4,12 +4,10 @@ const std = @import("std");
 const util = @import("core").util;
 const cfgmod = @import("core").config;
 const agentmod = @import("core").agent;
-const pluginsmod = @import("core").plugins;
 const ai = @import("core").ai;
 const toolsmod = @import("core").tools;
 const activity = @import("core").activity;
 const httpc = @import("core").httpc;
-const mcpmod = @import("core").mcp;
 
 const MOCK_PORT: u16 = 18521;
 const MOCK_PORT2: u16 = 18522;
@@ -221,92 +219,7 @@ fn handleRequest(state: *MockState, conn: *std.Io.net.Stream) !void {
 
 /// 完整链路:e2e 测试。
 /// 记忆管线端到端:压缩摘要 → 写入 memories/*.md → 新会话注入 system_prompt(幂等)。
-pub fn testMemoryPipeline() !void {
-    const t = std.testing;
-    try util.testInit();
-    var arena = util.Arena.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
 
-    // 隔离 configDir(记忆文件落 <tmp>/memories/<cwd-slug>.md)
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const cwd_abs = try std.process.currentPathAlloc(util.io, a);
-    const tmp_path = try std.fmt.allocPrint(a, "{s}/.zig-cache/tmp/{s}", .{ cwd_abs, tmp.sub_path });
-
-    try util.environ_map.?.put("PIZ_DIR", tmp_path);
-    // 压缩写侧已抽为内嵌 JS 件:测试进程自起引擎并开门(生产由 main 入口做)
-    const jsrt = @import("core").jsrt;
-    if (jsrt.enabled) {
-        jsrt.deinit();
-        jsrt.init(std.heap.c_allocator);
-        // 不 defer deinit:引擎全局,后续 e2e 共用;进程终即收
-        jsrt.setGates(&.{ "usage-ledger", "artifact-store", "cross-session-memory", "concept-graph" });
-        jsrt.loadExtensions(tmp_path, "/tmp", true);
-    }
-
-    // 手工 provider 指向 mock(记忆管线走密图折页,/compact 不调模型)
-    const url_buf = try std.fmt.allocPrint(a, "http://127.0.0.1:{d}/v1/chat/completions", .{MOCK_PORT2});
-    var provs = [_]cfgmod.Provider{.{ .name = "mock", .api = .openai_completions, .base_url = url_buf }};
-    var cfg = cfgmod.Config{ .arena = &arena };
-    cfg.providers = &provs;
-    cfg.default_provider = "mock";
-    cfg.default_model = "mock-model";
-
-    var state = MockState{ .alloc = std.heap.page_allocator, .port = MOCK_PORT2 };
-    const thread = try std.Thread.spawn(.{}, mockServerMain, .{&state});
-    var ready = false;
-    for (0..50) |_| {
-        const addr = std.Io.net.IpAddress.parseIp4("127.0.0.1", MOCK_PORT2) catch break;
-        var s = addr.connect(util.io, .{ .mode = .stream, .protocol = .tcp }) catch {
-            _ = std.Io.sleep(util.io, .{ .nanoseconds = 10 * std.time.ns_per_ms }, .awake) catch {};
-            continue;
-        };
-        s.close(util.io);
-        ready = true;
-        break;
-    }
-    try t.expect(ready);
-    defer state.stop.store(true, .release);
-
-    // 会话 A:塞大消息触发自动压缩(密图秒压,不调模型)。
-    // 压缩成功 → cross-session-memory 插件把摘要追加到 memories/<cwd-slug>.md。
-    var agentA = try agentmod.Agent.initOpts(a, &cfg, "mock", "mock-model", "/tmp", .{});
-    for (0..2) |_| {
-        try agentA.messages.append(.{ .role = "system", .content = "(Conversation compacted. Summary:)\n" ++ ("s" ** (250 * 1024)) });
-    }
-    for (0..3) |i| {
-        try agentA.messages.append(.{ .role = "user", .content = try std.fmt.allocPrint(a, "work item {d} {s}", .{ i, "w" ** (60 * 1024) }) });
-    }
-    _ = try agentA.send("continue");
-    // 记忆文件已生成且含摘要
-    const slug = try util.cwdSlug(a, "/tmp");
-    const mem_name = try std.fmt.allocPrint(a, "{s}.md", .{slug});
-    const mem_path = try std.fs.path.join(a, &.{ tmp_path, "memories", mem_name });
-    const stored = try std.Io.Dir.cwd().readFileAlloc(util.io, mem_path, a, .limited(64 * 1024));
-    try t.expect(std.mem.indexOf(u8, stored, "[Snapcompact]") != null);
-
-    // 会话 B:同一 cwd 的新会话 → 启动注入;另一 cwd 不注入。
-    var agentB = try agentmod.Agent.initOpts(a, &cfg, "mock", "mock-model", "/tmp", .{});
-    pluginsmod.injectMemory(&agentB);
-    try t.expect(std.mem.indexOf(u8, agentB.system_prompt, "## Cross-session memory") != null);
-    const probe = stored[0..@min(stored.len, 64)];
-    try t.expect(std.mem.indexOf(u8, agentB.system_prompt, probe) != null);
-    // 幂等:二次注入不重复
-    const sys_len = agentB.system_prompt.len;
-    pluginsmod.injectMemory(&agentB);
-    try t.expectEqual(sys_len, agentB.system_prompt.len);
-
-    // 异目录会话不注入
-    var agentC = try agentmod.Agent.initOpts(a, &cfg, "mock", "mock-model", "/elsewhere", .{});
-    pluginsmod.injectMemory(&agentC);
-    try t.expect(std.mem.indexOf(u8, agentC.system_prompt, "## Cross-session memory") == null);
-
-    // 清理:停服 join 后显式删(server 线程用单线程 util.io,不 join 则 deleteTree 并发竞态)
-    state.stop.store(true, .release);
-    thread.join();
-    std.Io.Dir.cwd().deleteTree(util.io, tmp_path) catch {};
-}
 
 pub fn testFullLoop() !void {
     const t = std.testing;

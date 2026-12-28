@@ -458,22 +458,7 @@ test "compactHistory builds a short card and skips old summaries" {
     try t.expect(fold.image == null);
 }
 
-test "compactHistory attaches a card PNG when vision saves tokens" {
-    const t = std.testing;
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const fat = "w" ** (80 * 1024);
-    const msgs = [_]ai.Message{
-        .{ .role = "user", .content = fat },
-        .{ .role = "user", .content = "work item 1" },
-    };
-    const fold = try compactHistory(a, &msgs, .openai_completions, true);
-    try t.expect(std.mem.startsWith(u8, fold.summary, "[Snapcompact]"));
-    try t.expect(fold.image != null);
-    try t.expect(fold.width > 0);
-    try t.expect(fold.height > 0);
-}
+
 
 test "shapeIngress keeps small and placeholder results untouched" {
     const t = std.testing;

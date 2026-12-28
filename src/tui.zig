@@ -1240,7 +1240,6 @@ pub const Tui = struct {
         on_tick: ?*const fn (ctx: ?*anyopaque) void = null,
         on_think: ?*const fn (ctx: ?*anyopaque) void = null,
         on_copy: ?*const fn (ctx: ?*anyopaque) void = null,
-        on_sandbox: ?*const fn (ctx: ?*anyopaque) void = null,
         on_jobs: ?*const fn (ctx: ?*anyopaque) void = null,
         on_workflow: ?*const fn (ctx: ?*anyopaque) void = null,
         on_usage: ?*const fn (ctx: ?*anyopaque) void = null,
@@ -1263,7 +1262,6 @@ pub const Tui = struct {
         const on_tick = h.on_tick;
         const on_think = h.on_think;
         const on_copy = h.on_copy;
-        const on_sandbox = h.on_sandbox;
         const on_jobs = h.on_jobs;
         const on_workflow = h.on_workflow;
         const on_usage = h.on_usage;
@@ -1322,9 +1320,6 @@ pub const Tui = struct {
                             },
                             .copy => {
                                 if (on_copy) |f| f(ctx);
-                            },
-                            .sandbox => {
-                                if (on_sandbox) |f| f(ctx);
                             },
                             .jobs => {
                                 if (on_jobs) |f| f(ctx);

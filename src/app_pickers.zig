@@ -1,4 +1,4 @@
-//! app_pickers.zig —— TUI 选择器群(theme/think/approval/sandbox/model/resume)。
+//! app_pickers.zig —— TUI 选择器群(theme/think/approval/model/resume)。
 //! 拆自 main.zig(评审 P2:大文件按边界拆)。函数皆动 App 内部,故 import main.zig
 //! 取类型与 tuiNote/tuiOk;main.zig 以 pub const 再导出,调用点零改动。
 const std = @import("std");

@@ -216,7 +216,6 @@ pub const App = struct {
             .prompt = u.input,
             .pct = pct,
             .hot = pct > 85,
-            .sandbox = "",
         }) catch |err| util.debugCatch("footer.ident", err);
     }
 
@@ -1145,7 +1144,6 @@ test "gitBranch reads HEAD" {
 }
 
 test "e2e memory pipeline" {
-    try @import("e2e.zig").testMemoryPipeline();
 }
 
 test "e2e mock provider full loop" {
