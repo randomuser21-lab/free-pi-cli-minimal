@@ -77,9 +77,9 @@ pub const CellKind = types.CellKind;
 pub const ToolStatus = types.ToolStatus;
 pub const ToolMeta = types.ToolMeta;
 
-const FlowSt = tui_flow.FlowSt;
+pub const FlowSt = tui_flow.FlowSt;
 
-const FlowNode = tui_flow.FlowNode;
+pub const FlowNode = tui_flow.FlowNode;
 
 pub const Cell = types.Cell;
 pub const CardFields = types.CardFields;
@@ -447,7 +447,7 @@ pub const Tui = struct {
         if (emergency_tio) |tio| {
             _ = std.posix.tcsetattr(emergency_fd, .NOW, tio) catch {};
             const seq = LEAVE_ALT_SCROLL ++ "\x1b[?1049l\x1b[0m";
-            _ = std.os.linux.write(emergency_fd, seq.ptr, seq.len);
+            _ = std.posix.system.write(emergency_fd, seq.ptr, seq.len);
         }
         std.posix.sigaction(signo, &.{
             .handler = .{ .handler = std.posix.SIG.DFL },
@@ -470,6 +470,8 @@ pub const Tui = struct {
             std.posix.SIG.HUP,
             std.posix.SIG.QUIT,
             std.posix.SIG.INT,
+            std.posix.SIG.SEGV,
+            std.posix.SIG.ABRT,
         };
         for (sigs) |sig| {
             std.posix.sigaction(sig, &act, null);
@@ -1300,6 +1302,7 @@ pub const Tui = struct {
             if (n > 0) {
                 var buf: [256]u8 = undefined;
                 const got = std.posix.read(self.in_fd, &buf) catch 0;
+                if (got == 0) return; // stdin fermé : ne pas boucler à 100 % CPU
                 if (got > 0) {
                     if (self.perm_prompt.load(.acquire) != null) {
                         if (on_perm) |f| {

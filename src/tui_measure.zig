@@ -4,10 +4,22 @@ const std = @import("std");
 
 pub fn skipAnsi(s: []const u8, i: usize) usize {
     if (i >= s.len or s[i] != 0x1b) return i;
-    if (i + 1 < s.len and s[i + 1] == '[') {
+    if (i + 1 >= s.len) return i + 1;
+    if (s[i + 1] == '[') {
         var k = i + 2;
         while (k < s.len and !(s[k] >= '@' and s[k] <= '~')) k += 1;
         return if (k < s.len) k + 1 else s.len;
+    }
+    // OSC (ex. lien OSC 8 `ESC ] 8 ; ; url BEL texte ESC ] 8 ; ; BEL`):
+    // sauter jusqu'à BEL ou ST (`ESC \`).
+    if (s[i + 1] == ']') {
+        var k = i + 2;
+        while (k < s.len) {
+            if (s[k] == 0x07) return k + 1;
+            if (s[k] == 0x1b and k + 1 < s.len and s[k + 1] == '\\') return k + 2;
+            k += 1;
+        }
+        return s.len;
     }
     return i + 1;
 }

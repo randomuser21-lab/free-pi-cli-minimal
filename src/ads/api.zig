@@ -2,6 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const style = @import("style.zig");
 const credits = @import("credits.zig");
+const secret = @import("secret.zig");
 
 pub const GRAVITY_CONTEXT_HEADER = "x-gravity-context";
 pub const AD_TOKEN_HEADER = "x-freepi-ad-token";
@@ -373,32 +374,37 @@ pub const Redactor = struct {
     func: *const fn (ctx: ?*anyopaque, alloc: std.mem.Allocator, text: []const u8) anyerror![]u8,
 };
 
-fn prepareContextText(alloc: std.mem.Allocator, text: []const u8, redactor: ?Redactor) !?[]u8 {
+fn prepareContextText(alloc: std.mem.Allocator, text: []const u8, redactor: Redactor) !?[]u8 {
     if (std.mem.trim(u8, text, " \t\r\n").len == 0) return null;
-    const redacted = if (redactor) |r| try r.func(r.ctx, alloc, text) else try alloc.dupe(u8, text);
+    const redacted = try redactor.func(redactor.ctx, alloc, text);
     const cut = try cutContextText(alloc, redacted);
     if (cut.len == 0) return null;
     return cut;
 }
 
+fn redactDefault(_: ?*anyopaque, alloc: std.mem.Allocator, text: []const u8) anyerror![]u8 {
+    return secret.redactSecrets(alloc, text);
+}
+
 /// Base64url JSON of the latest user/assistant pair, capped so headers stay small.
+/// Secrets are always redacted before the 1000-character cap.
 pub fn encodeAdContext(
     alloc: std.mem.Allocator,
     user_text: ?[]const u8,
     assistant_text: ?[]const u8,
     gravity_context_len: usize,
 ) !?[]u8 {
-    return encodeAdContextWith(alloc, user_text, assistant_text, gravity_context_len, null);
+    return encodeAdContextWith(alloc, user_text, assistant_text, gravity_context_len, .{ .func = redactDefault });
 }
 
-/// Same as encodeAdContext, with an optional redactor applied before the
+/// Same as encodeAdContext, with an explicit redactor applied before the
 /// 1000-character cap (matching the TS `deps.adContext.redact` contract).
 pub fn encodeAdContextWith(
     alloc: std.mem.Allocator,
     user_text: ?[]const u8,
     assistant_text: ?[]const u8,
     gravity_context_len: usize,
-    redactor: ?Redactor,
+    redactor: Redactor,
 ) !?[]u8 {
     const user_owned: ?[]u8 = if (user_text) |u| try prepareContextText(alloc, u, redactor) else null;
     const assistant_owned: ?[]u8 = if (assistant_text) |a| try prepareContextText(alloc, a, redactor) else null;

@@ -32,6 +32,9 @@ pub const Message = struct {
     reasoning: ?[]const u8 = null,
     thinking_signature: ?[]const u8 = null,
     thinking_redacted: bool = false,
+    /// Fournisseur qui a produit ce message ("free-pi", "openai", …).
+    /// null = inconnu (anciennes sessions) → traité comme privé pour les pubs.
+    provider: ?[]const u8 = null,
 };
 
 pub const Usage = struct {

@@ -1159,16 +1159,23 @@ pub const Config = struct {
             if (tok.len > 0) try auth_keys.put(alloc, "free-pi", tok);
         }
         if (!auth_keys.contains("free-pi")) {
-            if (util.homeDir(alloc)) |home| {
-                const cpath = try std.fmt.allocPrint(alloc, "{s}/.free-pi/agent/{s}", .{ home, "cred" ++ "entials.json" });
-                if (std.Io.Dir.cwd().readFileAlloc(util.io, cpath, alloc, .limited(64 * 1024))) |cc| {
+            const env_dir = util.getEnv("FREEPI_AGENT_DIR");
+            var cpath: ?[]u8 = null;
+            if (env_dir) |d| {
+                if (d.len > 0) cpath = try std.fmt.allocPrint(alloc, "{s}/credentials.json", .{d});
+            } else if (util.homeDir(alloc)) |home| {
+                defer alloc.free(home);
+                cpath = try std.fmt.allocPrint(alloc, "{s}/.free-pi/agent/credentials.json", .{home});
+            } else |_| {}
+            if (cpath) |cp| {
+                if (std.Io.Dir.cwd().readFileAlloc(util.io, cp, alloc, .limited(64 * 1024))) |cc| {
                     defer alloc.free(cc);
                     const cr = self.jsonVal(cc) catch std.json.Value{ .null = {} };
                     if (getStr(cr, "token")) |tok| {
                         if (tok.len > 0) try auth_keys.put(alloc, "free-pi", tok);
                     }
                 } else |_| {}
-            } else |_| {}
+            }
         }
 
         // --- discovery:codex 供应商密钥导入(auth.json 缺失时) ---
@@ -1286,6 +1293,12 @@ pub const Config = struct {
             var replaced = false;
             for (all.items) |*ex| {
                 if (!std.mem.eql(u8, ex.name, p.name)) continue;
+                // Le JWT FreePi ne part que vers l'API FreePi : models.json ne peut pas
+                // redéfinir baseUrl/api du provider free-pi.
+                if (std.mem.eql(u8, p.name, "free-pi")) {
+                    merged.base_url = ex.base_url;
+                    merged.api = ex.api;
+                }
                 if (merged.api_key == null) merged.api_key = ex.api_key;
                 if (merged.models.len == 0) {
                     merged.models = ex.models;
@@ -1370,9 +1383,12 @@ pub const Config = struct {
 
     fn pickDefault(self: *Config) []const u8 {
         for (self.providers) |*p| {
+            if (std.mem.eql(u8, p.name, "free-pi") and p.api_key != null) return p.name;
+        }
+        for (self.providers) |*p| {
             if (p.api_key != null) return p.name;
         }
-        return "deepseek";
+        return "free-pi";
     }
 
     /// 原子地写 JSON 配置文件(util 内无现成 JSON 落盘)。
@@ -1641,9 +1657,9 @@ pub const Config = struct {
 
         var root: std.json.Value = .{ .object = .{} };
         if (std.Io.Dir.cwd().readFileAlloc(util.io, path, alloc, .limited(4 * 1024 * 1024))) |content| {
-            if (self.jsonVal(content)) |parsed| {
-                if (parsed == .object) root = parsed;
-            } else |_| {}
+            defer alloc.free(content);
+            root = self.jsonVal(content) catch return error.ConfigUnparseable;
+            if (root != .object) return error.ConfigUnparseable;
         } else |_| {}
 
         var entry: std.json.ObjectMap = .{};
@@ -1665,9 +1681,8 @@ pub const Config = struct {
         var existed = false;
         if (std.Io.Dir.cwd().readFileAlloc(util.io, path, alloc, .limited(4 * 1024 * 1024))) |content| {
             defer alloc.free(content);
-            if (self.jsonVal(content)) |parsed| {
-                if (parsed == .object) root = parsed;
-            } else |_| {}
+            root = self.jsonVal(content) catch return error.ConfigUnparseable;
+            if (root != .object) return error.ConfigUnparseable;
             existed = true;
         } else |_| {}
         _ = root.object.orderedRemove(provider);

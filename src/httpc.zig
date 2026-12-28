@@ -90,6 +90,7 @@ pub fn isRetryableError(err: anyerror) bool {
         error.BrokenPipe,
         error.WriteFailed,
         error.ReadFailed,
+        error.HttpConnectionClosing,
         => true,
         else => false,
     };
@@ -238,6 +239,8 @@ pub const Stream = struct {
     retry_after: ?[]u8 = null,
     /// body 接口的传输缓冲(必须非空,takeDelimiter 依赖它)
     transfer_buffer: [8192]u8 = undefined,
+    /// 行读取的剩余字节(支持超过 8 Ko 的 SSE 行)
+    pending: std.ArrayList(u8) = .empty,
 
     pub fn init(alloc: std.mem.Allocator, url: []const u8, headers: []const Header, body: []const u8) !*Stream {
         return initWith(alloc, url, headers, body, .POST);
@@ -256,7 +259,7 @@ pub const Stream = struct {
     pub fn initWithImpl(alloc: std.mem.Allocator, url: []const u8, headers: []const Header, body: []const u8, method: std.http.Method, on_conn: ?*const fn (ctx: ?*anyopaque, fd: std.posix.fd_t) void, on_conn_ctx: ?*anyopaque) !*Stream {
         const self = try alloc.create(Stream);
         errdefer alloc.destroy(self);
-        self.* = .{ .alloc = alloc, .req = undefined, .response = undefined, .content_type = null, .retry_after = null, .reader = undefined };
+        self.* = .{ .alloc = alloc, .req = undefined, .response = undefined, .content_type = null, .retry_after = null, .reader = undefined, .pending = .empty };
 
         // 共享 client:连接与 TLS 会话跨请求复用(见 ClientPool 注释)。
         // client 活在全局,不随 Stream 销毁 —— 故无需像从前那样把连接的 client
@@ -277,6 +280,8 @@ pub const Stream = struct {
             .extra_headers = headers,
             // 复用的前提。false 会让 std 在响应结束后关闭连接。
             .keep_alive = true,
+            // 绝不跟随重定向:le JWT / la clé API ne doit pas partir vers un autre hôte.
+            .redirect_behavior = .not_allowed,
         }) catch |e| {
             // 不再整池丢弃:std 的 ConnectionPool.release 是 threadsafe 的,
             // 且 connection.closing 时自己 destroy 坏连接。并发下 reset 会
@@ -285,11 +290,21 @@ pub const Stream = struct {
         };
         errdefer req.deinit();
 
-        req.transfer_encoding = .{ .content_length = body.len };
-        var bw = try req.sendBodyUnflushed(&.{});
-        try bw.writer.writeAll(body);
-        try bw.end();
-        try req.connection.?.flush();
+        // 不宣告 gzip/deflate:Stream 按原始字节读行,不解压。
+        req.headers.accept_encoding = .{ .override = "identity" };
+        req.accept_encoding = std.http.Client.Request.default_accept_encoding;
+        req.accept_encoding[@intFromEnum(std.http.ContentEncoding.gzip)] = false;
+        req.accept_encoding[@intFromEnum(std.http.ContentEncoding.deflate)] = false;
+
+        if (method.requestHasBody()) {
+            req.transfer_encoding = .{ .content_length = body.len };
+            var bw = try req.sendBodyUnflushed(&.{});
+            try bw.writer.writeAll(body);
+            try bw.end();
+            try req.connection.?.flush();
+        } else {
+            try req.sendBodiless();
+        }
 
         // 连接已建、请求已发:此时就通知中断方(fd 登记),而非等响应头 ——
         // 响应头可能永远不来(服务器挂/代理黑洞),等头阶段 Esc 必须能打断。
@@ -343,15 +358,29 @@ pub const Stream = struct {
         return conn.stream_reader.stream.socket.handle;
     }
 
-    /// 读一行(不含换行符),EOF 返回 null。
+    /// 读一行(不含换行符),EOF 返回 null。行长度不受 8 Ko 缓冲限制。
     pub fn readLine(self: *Stream) !?[]u8 {
-
-        // 注意:takeDelimiterExclusive 不消费 delimiter(0.15.2 std 坑),
-        // 遇连续 \n 会死循环。改用 takeDelimiter(inclusive, 消费 \n)。
-        const raw = (try self.reader.takeDelimiter('\n')) orelse return null;
-        const line = if (raw.len > 0 and raw[raw.len - 1] == '\n') raw[0 .. raw.len - 1] else raw;
-        const trimmed = if (line.len > 0 and line[line.len - 1] == '\r') line[0 .. line.len - 1] else line;
-        return @as(?[]u8, try self.alloc.dupe(u8, trimmed));
+        while (true) {
+            if (std.mem.indexOfScalar(u8, self.pending.items, '\n')) |nl| {
+                const raw = self.pending.items[0..nl];
+                const line = if (raw.len > 0 and raw[raw.len - 1] == '\r') raw[0 .. raw.len - 1] else raw;
+                const out = try self.alloc.dupe(u8, line);
+                const rest = self.pending.items.len - (nl + 1);
+                if (rest > 0) std.mem.copyForwards(u8, self.pending.items[0..rest], self.pending.items[nl + 1 ..]);
+                self.pending.shrinkRetainingCapacity(rest);
+                return out;
+            }
+            var tmp: [4096]u8 = undefined;
+            const n = try self.reader.readSliceShort(&tmp);
+            if (n == 0) {
+                if (self.pending.items.len == 0) return null;
+                const out = try self.alloc.dupe(u8, self.pending.items);
+                self.pending.clearRetainingCapacity();
+                return out;
+            }
+            try self.pending.appendSlice(self.alloc, tmp[0..n]);
+            if (self.pending.items.len > 16 * 1024 * 1024) return error.StreamTooLong;
+        }
     }
 
     /// 读取全部响应体。
@@ -362,6 +391,7 @@ pub const Stream = struct {
     pub fn deinit(self: *Stream) void {
         if (self.content_type) |ct| self.alloc.free(ct);
         if (self.retry_after) |ra| self.alloc.free(ra);
+        self.pending.deinit(self.alloc);
         // req.deinit 把连接还给共享池(keep_alive=true 且响应读完时),
         // 或在连接已不可复用时关掉它。client 本身不销毁 —— 它是进程级的。
         self.req.deinit();

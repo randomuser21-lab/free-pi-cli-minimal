@@ -84,6 +84,21 @@ pub const WorkerCtx = struct {
     done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
 };
 
+/// Persistance immédiate de chaque message ajouté par l'agent (worker thread).
+pub fn tuiOnMessage(ctx: ?*anyopaque, msg: *const ai.Message) void {
+    const app: *App = @ptrCast(@alignCast(ctx orelse return));
+    app.sess.saveMessage(msg) catch |e| {
+        if (app.save_warned) return;
+        app.save_warned = true;
+        var wbuf = std.array_list.Managed(u8).init(app.alloc);
+        defer wbuf.deinit();
+        tuiOk("tui.wbuf", wbuf.appendSlice("⚠ 会话保存失败("));
+        tuiOk("tui.wbuf", wbuf.appendSlice(@errorName(e)));
+        tuiOk("tui.wbuf", wbuf.appendSlice("),重启后可能丢失 —— 检查磁盘空间与 ~/.piz/sessions 权限"));
+        tuiNote(app, "\x1b[31m", wbuf.items);
+    };
+}
+
 pub fn workerMain(wctx: *WorkerCtx) void {
     const app = wctx.app;
     // 上一轮可能被 Esc 打断:abort 标志是 onAbort 置的,若不清,新 worker
@@ -116,7 +131,7 @@ pub fn workerMain(wctx: *WorkerCtx) void {
             if (!isBangMessage(line.?)) tuiOk("tui.user", app.tui.appendUser(line.?)); // 显示排队消息
         }
         const msg = line.?;
-        const n_before = app.agent.messages.items.len;
+        const compacts_before = app.agent.compacts;
         var err_msg: ?[]const u8 = null;
         if (is_compact) {
             const summary = app.agent.compact() catch |err| blk: {
@@ -160,22 +175,17 @@ pub fn workerMain(wctx: *WorkerCtx) void {
             tuiOk("tui.buf", buf.appendSlice("⚠ "));
             tuiOk("tui.buf", buf.appendSlice(emsg));
             tuiNote(app, "\x1b[31m", buf.items);
-        } else {
-            // 保存会话增量。失败要提醒(只一次,防刷屏):磁盘满/权限错时
-            // 静默吞掉会让用户在重启后丢历史而不自知。
-            var save_warned = false;
-            for (app.agent.messages.items[n_before..]) |*m| {
-                app.sess.saveMessage(m) catch |e| {
-                    if (save_warned) continue;
-                    save_warned = true;
-                    var wbuf = std.array_list.Managed(u8).init(app.alloc);
-                    defer wbuf.deinit();
-                    tuiOk("tui.wbuf", wbuf.appendSlice("⚠ 会话保存失败("));
-                    tuiOk("tui.wbuf", wbuf.appendSlice(@errorName(e)));
-                    tuiOk("tui.wbuf", wbuf.appendSlice("),重启后可能丢失 —— 检查磁盘空间与 ~/.piz/sessions 权限"));
-                    tuiNote(app, "\x1b[31m", wbuf.items);
-                };
-            }
+        }
+        // Compaction remplace l'historique en mémoire : réécrire le fichier de session.
+        if (app.agent.compacts != compacts_before) {
+            app.sess.rewriteAll(app.agent.messages.items) catch |e| {
+                var wbuf = std.array_list.Managed(u8).init(app.alloc);
+                defer wbuf.deinit();
+                tuiOk("tui.wbuf", wbuf.appendSlice("⚠ 会话保存失败("));
+                tuiOk("tui.wbuf", wbuf.appendSlice(@errorName(e)));
+                tuiOk("tui.wbuf", wbuf.appendSlice("),重启后可能丢失 —— 检查磁盘空间与 ~/.piz/sessions 权限"));
+                tuiNote(app, "\x1b[31m", wbuf.items);
+            };
         }
         app.agent.aborted.store(false, .release);
         // 发布本轮后的上下文占用:主线程状态栏经它读,不碰活 messages
@@ -257,7 +267,10 @@ pub fn onSubmit(tui: *tui_mod.Tui, line: []const u8) anyerror!void {
     tuiOk("tui.user", app.tui.appendUser(shownUser(app.alloc, expanded, keep_img)));
     maybeAutoTitle(app, expanded);
     _ = app.agent.turn_state.startTurn(util.io);
-    app.spawnAds(.banner, .user_message, expanded);
+    const is_freepi = std.mem.eql(u8, app.agent.provider.name, "free-pi");
+    app.agent.turn_state.setByoRun(!is_freepi);
+    // Le contexte publicitaire reçoit le message saisi, avant insertion des fichiers (@./.env).
+    app.spawnAds(.banner, .user_message, line);
     {
         var ea = util.Arena.init(app.alloc);
         defer ea.deinit();
@@ -297,11 +310,21 @@ fn shownUser(alloc: std.mem.Allocator, text: []const u8, has_img: bool) []const 
 }
 
 pub fn spawnWorker(app: *App, line: []const u8, is_compact: bool) void {
+    // Réserver worker_active avant de lancer le thread : deux Entrées
+    // rapprochées (ou /compact + /redo) ne doivent pas lancer deux tours.
+    if (app.worker_active.swap(true, .acq_rel)) {
+        tuiNote(app, "\x1b[31m", "a turn is already running — wait or press Esc");
+        return;
+    }
     app.agent.think_level = app.tui.think_level;
-    const wctx = app.alloc.create(WorkerCtx) catch return;
+    const wctx = app.alloc.create(WorkerCtx) catch {
+        app.worker_active.store(false, .release);
+        return;
+    };
     wctx.* = .{ .app = app, .line = line, .is_compact = is_compact };
     const thread = std.Thread.spawn(.{}, workerMain, .{wctx}) catch {
         app.alloc.destroy(wctx);
+        app.worker_active.store(false, .release);
         tuiNote(app, "\x1b[31m", "failed to spawn worker thread");
         return;
     };

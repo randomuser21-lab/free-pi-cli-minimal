@@ -23,6 +23,10 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
         return true;
     }
     if (std.mem.eql(u8, cmd, "clear")) {
+        if (app.worker_active.load(.acquire)) {
+            tuiNote(app, "\x1b[31m", "cannot clear while a turn is running");
+            return true;
+        }
         main_mod.replaceSession(app) catch {
             tuiNote(app, "\x1b[31m", "cannot start new session");
             return true;
@@ -31,6 +35,10 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
         return true;
     }
     if (std.mem.eql(u8, cmd, "new")) {
+        if (app.worker_active.load(.acquire)) {
+            tuiNote(app, "\x1b[31m", "cannot start a new session while a turn is running");
+            return true;
+        }
         main_mod.replaceSession(app) catch {
             tuiNote(app, "\x1b[31m", "cannot start new session");
             return true;
@@ -82,6 +90,10 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
         return true;
     }
     if (std.mem.eql(u8, cmd, "resume") or std.mem.startsWith(u8, cmd, "resume ")) {
+        if (app.worker_active.load(.acquire)) {
+            tuiNote(app, "\x1b[31m", "cannot resume while a turn is running");
+            return true;
+        }
         const nstr = if (std.mem.startsWith(u8, cmd, "resume "))
             std.mem.trim(u8, cmd["resume ".len..], " ")
         else
@@ -132,15 +144,21 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
             tuiNote(app, "\x1b[31m", "cannot undo while a turn is running");
             return true;
         }
+        const before_len = app.agent.messages.items.len;
         if (!app.agent.undo()) {
             tuiNote(app, "\x1b[2m", "nothing to undo");
             return true;
         }
-        app.sess.truncate(app.agent.messages.items.len) catch |err| util.debugCatch("sess.truncate", err);
+        const removed = before_len - app.agent.messages.items.len;
+        app.sess.truncateTail(removed) catch |err| util.debugCatch("sess.truncate", err);
         tuiNote(app, "\x1b[2m", "undone last turn");
         return true;
     }
     if (std.mem.eql(u8, cmd, "model") or std.mem.startsWith(u8, cmd, "model ")) {
+        if (app.worker_active.load(.acquire)) {
+            tuiNote(app, "\x1b[31m", "cannot switch model while a turn is running");
+            return true;
+        }
         const spec = if (std.mem.startsWith(u8, cmd, "model "))
             std.mem.trim(u8, cmd["model ".len..], " ")
         else
@@ -257,6 +275,10 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
         return true;
     }
     if (std.mem.startsWith(u8, cmd, "fork ")) {
+        if (app.worker_active.load(.acquire)) {
+            tuiNote(app, "\x1b[31m", "cannot fork while a turn is running");
+            return true;
+        }
         const nstr = std.mem.trim(u8, cmd["fork ".len..], " ");
         const n = std.fmt.parseInt(usize, nstr, 10) catch {
             tuiNote(app, "\x1b[31m", "usage: /fork <n>  (see /tree)");
@@ -300,6 +322,10 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
         return true;
     }
     if (std.mem.startsWith(u8, cmd, "plan")) {
+        if (app.worker_active.load(.acquire)) {
+            tuiNote(app, "\x1b[31m", "cannot start a plan while a turn is running");
+            return true;
+        }
         // 计划模式:让模型制定计划写入 PLAN.md,随后按计划执行。
         // startsWith:既匹配 /plan(显示用法)也匹配 /plan <goal>。
         const goal = std.mem.trim(u8, cmd["plan".len..], " ");
@@ -383,7 +409,7 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
             return true;
         };
         tui_mod.applyTheme(app.cfg.theme);
-        app.approval = app.cfg.default_approval;
+        app.approval = app.approval_override orelse app.cfg.default_approval;
         if (app.cfg.default_think_level) |lv| {
             app.tui.think_level = cfgmod.clampThinkLevel(app.agent.modelMeta(), lv);
             app.agent.think_level = app.tui.think_level;

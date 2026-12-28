@@ -83,6 +83,8 @@ pub const App = struct {
     read_only: bool = false,
     /// 当前授权档。默认 yolo;Ask 才弹 TUI 确认。
     approval: cfgmod.ApprovalMode = .yolo,
+    /// 启动参数(--ask/-x/-r)强制的授权档;/reload 不得覆盖。
+    approval_override: ?cfgmod.ApprovalMode = null,
     /// 权限状态:worker 询问,主循环应答。
     perm: struct {
         pending: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -97,6 +99,8 @@ pub const App = struct {
     },
     /// 上一条普通消息(/redo 用)
     last_line: []const u8 = "",
+    /// 会话保存失败已提醒过(防刷屏)
+    save_warned: bool = false,
     /// steering 队列:worker 忙时提交的消息排队,轮次间自动投递
     queue: std.array_list.Managed([]const u8),
     queue_mutex: std.Io.Mutex = .init,
@@ -229,31 +233,19 @@ pub const App = struct {
     pub fn buildAdContext(self: *App, alloc: std.mem.Allocator, prompt: ?[]const u8) ?[]const u8 {
         const adsmod = @import("core").ads;
         if (!self.ads_consent_ok) return adsmod.api.AD_CONTEXT_OPT_OUT;
-        var user: ?[]const u8 = null;
-        var assistant: ?[]const u8 = null;
-        if (prompt) |p| {
-            if (std.mem.trim(u8, p, " \t\r\n").len > 0) user = p;
-        }
-        var i: usize = self.agent.messages.items.len;
-        while (i > 0) : (i -= 1) {
-            const m = self.agent.messages.items[i - 1];
-            if (m.role.len == 0) continue;
-            if (user != null and assistant != null) break;
-            if (user == null and std.mem.eql(u8, m.role, "user")) {
-                if (std.mem.trim(u8, m.content, " \t\r\n").len > 0) user = m.content;
-            } else if (assistant == null and std.mem.eql(u8, m.role, "assistant")) {
-                if (std.mem.trim(u8, m.content, " \t\r\n").len > 0) assistant = m.content;
-            }
-            if (user != null and assistant != null) break;
-        }
         const gctx_len: usize = if (self.ads_gravity) |*gp| blk: {
             var ga = util.Arena.init(alloc);
             defer ga.deinit();
             const gc = gp.context(ga.allocator()) catch null;
             break :blk if (gc) |s| s.len else 0;
         } else 0;
-        const enc = adsmod.api.encodeAdContext(alloc, user, assistant, gctx_len) catch null;
-        return enc orelse adsmod.api.AD_CONTEXT_OPT_OUT;
+        return @import("core").ad_context.buildForAds(
+            alloc,
+            self.agent.messages.items,
+            prompt,
+            gctx_len,
+            self.agent.turn_state.byo_run,
+        ) orelse adsmod.api.AD_CONTEXT_OPT_OUT;
     }
 
     pub fn spawnAds(self: *App, slot: @import("core").ads.api.AdSlot, trigger: ?@import("core").ads.api.AdTrigger, prompt: ?[]const u8) void {
@@ -367,6 +359,7 @@ pub const App = struct {
     }
 
     pub fn switchModel(self: *App, spec: []const u8) !void {
+        if (self.worker_active.load(.acquire)) return error.TurnActive;
         // 支持 provider/model 与 model 两种写法
         const ro = self.read_only;
         const saved_cbs = self.agent.cbs; // 流式/工具卡/权限回调——重建 agent 不带过则切换后全失声(「TUI 不显示任何输出」之根)
@@ -776,10 +769,18 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
             if (opts.read_only) mode = .read_only;
             break :blk mode;
         },
+        .approval_override = blk: {
+            if (opts.execute) break :blk cfgmod.ApprovalMode.yolo;
+            if (opts.ask) break :blk cfgmod.ApprovalMode.ask;
+            if (opts.read_only) break :blk cfgmod.ApprovalMode.read_only;
+            break :blk null;
+        },
         .perm = .{ .buf = std.array_list.Managed(u8).init(alloc) },
         .queue = std.array_list.Managed([]const u8).init(alloc),
     };
     tui.ctx = &app;
+    agent.on_message = app_worker.tuiOnMessage;
+    agent.on_message_ctx = &app;
     if (cfg.default_think_level) |lv| app.tui.think_level = lv;
     app.syncThink();
     rebuildSlashCatalog(&app);
@@ -872,6 +873,9 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
     if (app.worker) |th| {
         app.abort.store(true, .release);
         app.agent.aborted.store(true, .release);
+        _ = activity.cancelAll();
+        const fd = app.agent.cur_stream_fd.load(.acquire);
+        if (fd >= 0) _ = std.posix.system.shutdown(@intCast(fd), 0);
         th.join();
     }
 
@@ -926,6 +930,7 @@ pub fn main(init: std.process.Init) !void {
     var opts = RunOptions{};
     var dir: ?[]const u8 = null;
     var prompt_parts = std.array_list.Managed([]const u8).init(alloc);
+    var seen_positional = false;
 
     while (args.next()) |arg| {
         if (std.mem.eql(u8, arg, "-p") or std.mem.eql(u8, arg, "--print")) {
@@ -997,13 +1002,13 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
             std.debug.print("{s}", .{HELP});
             std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "login")) {
+        } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "login")) {
             cmd_login.run(alloc, &args);
             return;
-        } else if (std.mem.eql(u8, arg, "logout")) {
+        } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "logout")) {
             cmd_login.runLogout(alloc, &args);
             return;
-        } else if (std.mem.eql(u8, arg, "reload")) {
+        } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "reload")) {
             var arena = util.Arena.init(alloc);
             defer arena.deinit();
             var cfg = cfgmod.Config{ .arena = &arena };
@@ -1018,7 +1023,7 @@ pub fn main(init: std.process.Init) !void {
             std.debug.print("{s}", .{text});
             if (text.len == 0 or text[text.len - 1] != '\n') std.debug.print("\n", .{});
             std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "branch")) {
+        } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "branch")) {
             const here = std.process.currentPathAlloc(util.io, alloc) catch ".";
             const text = cmd_diff.formatBranch(alloc, here) catch {
                 std.debug.print("piz: branch failed\n", .{});
@@ -1027,7 +1032,7 @@ pub fn main(init: std.process.Init) !void {
             std.debug.print("{s}", .{text});
             if (text.len == 0 or text[text.len - 1] != '\n') std.debug.print("\n", .{});
             std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "log")) {
+        } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "log")) {
             const narg = args.next() orelse "";
             const here = std.process.currentPathAlloc(util.io, alloc) catch ".";
             const text = cmd_diff.formatLog(alloc, here, cmd_diff.parseLogCount(narg)) catch {
@@ -1037,7 +1042,7 @@ pub fn main(init: std.process.Init) !void {
             std.debug.print("{s}", .{text});
             if (text.len == 0 or text[text.len - 1] != '\n') std.debug.print("\n", .{});
             std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "diff")) {
+        } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "diff")) {
             const here = std.process.currentPathAlloc(util.io, alloc) catch ".";
             const text = cmd_diff.format(alloc, here) catch {
                 std.debug.print("piz: diff failed\n", .{});
@@ -1045,7 +1050,7 @@ pub fn main(init: std.process.Init) !void {
             };
             std.debug.print("{s}", .{text});
             std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "doctor")) {
+        } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "doctor")) {
             const here = std.process.currentPathAlloc(util.io, alloc) catch ".";
             const text = cmd_doctor.format(alloc, .{ .version = VERSION, .cwd = here }) catch {
                 std.debug.print("piz: doctor failed\n", .{});
@@ -1053,7 +1058,7 @@ pub fn main(init: std.process.Init) !void {
             };
             std.debug.print("{s}", .{text});
             std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "usage")) {
+        } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "usage")) {
             // 与 TUI /usage 同源:usage-ledger 插件落的 ~/.piz/usage.jsonl。
             const uselog = @import("core").usage_log;
             const sum = uselog.summarize(alloc, 8) catch {
@@ -1069,7 +1074,7 @@ pub fn main(init: std.process.Init) !void {
             }
             if (sum.tail.len > 0) std.debug.print("{s}\n", .{sum.tail});
             std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "sessions")) {
+        } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "sessions")) {
             // 与 TUI /sessions 同源:本目录的会话清单。
             const here = std.process.currentPathAlloc(util.io, alloc) catch ".";
             const list = sessionmod.Session.list(alloc, here) catch &.{};
@@ -1092,7 +1097,7 @@ pub fn main(init: std.process.Init) !void {
                 std.debug.print("{d}. {s}  {s}  {s}\n", .{ i + 1, head, meta, s.sessionId() });
             }
             std.process.exit(0);
-        } else if (std.mem.eql(u8, arg, "memory")) {
+        } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "memory")) {
             const mem_path = util.configDir(alloc) catch {
                 std.debug.print("piz: no config dir\n", .{});
                 std.process.exit(1);
@@ -1126,8 +1131,10 @@ pub fn main(init: std.process.Init) !void {
             std.debug.print("piz: unknown option {s}\n{s}", .{ arg, HELP });
             std.process.exit(1);
         } else if (print_mode) {
+            seen_positional = true;
             try prompt_parts.append(arg);
         } else if (dir == null) {
+            seen_positional = true;
             dir = arg;
         } else {
             std.debug.print("piz: unexpected argument {s}\n", .{arg});

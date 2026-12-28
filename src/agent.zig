@@ -370,7 +370,7 @@ fn stubToolResults(self: *Agent, calls: []const ai.ToolCall) !void {
     const hint = "(this tool call was not executed — see the notice above; use the earlier result or answer directly)";
     for (calls) |tc| {
         if (tc.id.len == 0) continue;
-        try self.messages.append(.{ .role = "tool", .content = hint, .tool_call_id = tc.id });
+        try self.appendMsg(.{ .role = "tool", .content = hint, .tool_call_id = tc.id, .provider = self.provider.name });
     }
 }
 
@@ -436,6 +436,9 @@ pub const Agent = struct {
     /// 自动任务(piz evolve)设上限防烧钱。
     turn_cap: usize = 0,
     cbs: AgentCallbacks = .{},
+    /// Appelé pour chaque message ajouté à l'historique (persistance immédiate).
+    on_message: ?*const fn (ctx: ?*anyopaque, msg: *const ai.Message) void = null,
+    on_message_ctx: ?*anyopaque = null,
     /// 思考强度。TUI /think 与 Alt+,/. 改它,下一轮请求带上。
     think_level: ai.ThinkLevel = .high,
     /// 流被取消(如 Ctrl+C)
@@ -605,20 +608,11 @@ pub const Agent = struct {
         o.turn_id = self.turn_state.currentTurnId() orelse self.turn_state.startTurn(util.io);
         o.ad_token = self.turn_state.takeRenderedAdToken();
         if (self.ad_context_enabled) {
-            if (self.ad_ctx_buf) |old| self.alloc.free(old);
-            var user: ?[]const u8 = null;
-            var assistant: ?[]const u8 = null;
-            var i: usize = self.messages.items.len;
-            while (i > 0) : (i -= 1) {
-                const m = self.messages.items[i - 1];
-                if (user == null and std.mem.eql(u8, m.role, "user") and std.mem.trim(u8, m.content, " \t\r\n").len > 0) user = m.content;
-                if (assistant == null and std.mem.eql(u8, m.role, "assistant") and std.mem.trim(u8, m.content, " \t\r\n").len > 0) assistant = m.content;
-                if (user != null and assistant != null) break;
-            }
-            self.ad_ctx_buf = @import("ads/api.zig").encodeAdContext(self.alloc, user, assistant, 0) catch null;
-            o.ad_context = self.ad_ctx_buf;
+            // Completions carry no conversation text: only `none` when the run
+            // is on the user's own key or the latest pair is private, else omit.
+            o.ad_context = @import("ad_context.zig").completionHeader(self.messages.items, self.turn_state.byo_run);
         } else {
-            o.ad_context = null;
+            o.ad_context = @import("ads/api.zig").AD_CONTEXT_OPT_OUT;
         }
         // 环境变量优先于 settings(对齐上游 PI_CACHE_RETENTION)。
         if (util.getEnv("PIZ_CACHE_RETENTION")) |s| {
@@ -710,7 +704,7 @@ pub const Agent = struct {
                 const hint = "(this tool call was not executed — see the notice above; use the earlier result or answer directly)";
                 var k: usize = 0;
                 for (stub.items) |tc| {
-                    try self.messages.insert(i + 1 + k, .{ .role = "tool", .content = hint, .tool_call_id = tc.id });
+                    try self.insertMsg(i + 1 + k, .{ .role = "tool", .content = hint, .tool_call_id = tc.id, .provider = self.provider.name });
                     k += 1;
                 }
             }
@@ -734,7 +728,7 @@ pub const Agent = struct {
     fn flushPendingImgs(self: *Agent) void {
         const l = self.pending_imgs orelse return;
         for (l.items) |m| {
-            self.messages.append(m) catch break;
+            self.appendMsg(m) catch break;
         }
         self.pending_imgs = null;
         l.deinit();
@@ -749,6 +743,16 @@ pub const Agent = struct {
         try queuePending(agent, m);
     }
 
+    fn appendMsg(self: *Agent, m: ai.Message) !void {
+        try self.messages.append(m);
+        if (self.on_message) |f| f(self.on_message_ctx, &self.messages.items[self.messages.items.len - 1]);
+    }
+
+    fn insertMsg(self: *Agent, idx: usize, m: ai.Message) !void {
+        try self.messages.insert(idx, m);
+        if (self.on_message) |f| f(self.on_message_ctx, &self.messages.items[idx]);
+    }
+
     pub fn send(self: *Agent, user_text: []const u8) !ai.RunResult {
         return self.sendWithImage(user_text, null, "");
     }
@@ -760,8 +764,20 @@ pub const Agent = struct {
         defer self.flushPendingImgs();
         const text0 = user_text;
         const text = if (text0.len > 0) text0 else if (image != null) "(image)" else text0;
-        _ = mime_hint;
-        try self.messages.append(.{ .role = "user", .content = text });
+        if (image) |img| {
+            const owned = try self.alloc.dupe(u8, img);
+            const mime = if (mime_hint.len > 0) mime_hint else "image/png";
+            try self.appendMsg(.{
+                .role = "user",
+                .content = text,
+                .image = owned,
+                .image_mime = mime,
+                .image_file = sessionmod.persistImageFile(self.alloc, owned, mime),
+                .provider = self.provider.name,
+            });
+        } else {
+            try self.appendMsg(.{ .role = "user", .content = text, .provider = self.provider.name });
+        }
         return self.continueTurn();
     }
 
@@ -886,12 +902,13 @@ pub const Agent = struct {
             if (result.aborted) {
                 // 中断:保留已生成 partial 文本,结束本轮(不再执行工具)
                 if (result.text.len > 0) {
-                    try self.messages.append(.{
+                    try self.appendMsg(.{
                         .role = "assistant",
                         .content = result.text,
                         .reasoning = if (result.reasoning.len > 0) result.reasoning else null,
                         .thinking_signature = if (result.thinking_signature.len > 0) result.thinking_signature else null,
                         .thinking_redacted = result.thinking_redacted,
+                        .provider = self.provider.name,
                     });
                 }
                 self.cur_stream_fd.store(-1, .release);
@@ -910,13 +927,14 @@ pub const Agent = struct {
                 result.text = try self.alloc.dupe(u8, "(empty reply — try again or /model)");
             }
             // 记录 assistant 消息
-            try self.messages.append(.{
+            try self.appendMsg(.{
                 .role = "assistant",
                 .content = result.text,
                 .tool_calls = if (result.tool_calls.len > 0) result.tool_calls else null,
                 .reasoning = if (result.reasoning.len > 0) result.reasoning else null,
                 .thinking_signature = if (result.thinking_signature.len > 0) result.thinking_signature else null,
                 .thinking_redacted = result.thinking_redacted,
+                .provider = self.provider.name,
             });
 
             // 流中途断了(网络抖动,非用户中止)。partial 已经存进历史,
@@ -936,9 +954,10 @@ pub const Agent = struct {
                         const msg = std.fmt.bufPrint(&nb, "connection dropped mid-reply ({s}) — resuming ({d}/{d})", .{ why, stream_retries, MAX_STREAM_RESUMES }) catch "connection dropped — resuming";
                         f(self.cbs.ctx, msg) catch |err| util.debugCatch("on_notice.resume", err);
                     }
-                    try self.messages.append(.{
+                    try self.appendMsg(.{
                         .role = "user",
                         .content = "(Your previous reply was cut off by a network interruption. Continue from exactly where it stopped. Do not repeat what you already said, do not apologize, do not restart.)",
+                        .provider = self.provider.name,
                     });
                     continue;
                 }
@@ -967,12 +986,13 @@ pub const Agent = struct {
                         const msg = std.fmt.bufPrint(&nb, "the model wrote a tool call as text instead of calling a tool — asking it to answer directly ({d}/{d})", .{ fake_call_retries, MAX_FAKE_CALL_RETRIES }) catch "the model faked a tool call as text — retrying";
                         f(self.cbs.ctx, msg) catch |err| util.debugCatch("on_notice.fake_call", err);
                     }
-                    try self.messages.append(.{
+                    try self.appendMsg(.{
                         .role = "user",
                         .content = if (self.read_only)
                             "(That was not a tool call — it printed as literal text. You have no tools in this mode. Answer directly from what you already know, or say what information you would need.)"
                         else
                             "(That was not a tool call — it printed as literal text. Use the real tool-calling interface, or answer directly.)",
+                        .provider = self.provider.name,
                     });
                     continue;
                 }
@@ -1011,9 +1031,10 @@ pub const Agent = struct {
                         const msg = std.fmt.bufPrint(&nb, "the model called {s} with identical arguments {d} times — telling it to use the result it already has", .{ result.tool_calls[0].name, repeat_rounds + 1 }) catch "the model kept repeating one tool call — nudging it to answer";
                         f(self.cbs.ctx, msg) catch |err| util.debugCatch("on_notice.repeat", err);
                     }
-                    try self.messages.append(.{
+                    try self.appendMsg(.{
                         .role = "user",
                         .content = "(You have called the same tool with the same arguments several times and the result has not changed. Stop calling tools. Answer now using the results already above.)",
+                        .provider = self.provider.name,
                     });
                     repeat_rounds = 0;
                     last_calls = &.{};
@@ -1048,7 +1069,7 @@ pub const Agent = struct {
                     _ = f(self.cbs.ctx, tc.name, tc.args) catch |err| util.debugCatch("on_tool_start", err);
                 }
                 if (self.cbs.on_require_permission) |perm| {
-                    const allowed = perm(self.cbs.ctx, tc.name, tc.args) catch true;
+                    const allowed = perm(self.cbs.ctx, tc.name, tc.args) catch false;
                     if (!allowed) {
                         slots[i].done = true;
                         slots[i].result = .{
@@ -1172,10 +1193,11 @@ pub const Agent = struct {
                     // 全量 content 给回调(web diff 卡/JSONL 需要完整输出;各调用方自行截断)
                     _ = f(self.cbs.ctx, slot.call.name, tres.is_error, content) catch |err| util.debugCatch("on_tool_end", err);
                 }
-                try self.messages.append(.{
+                try self.appendMsg(.{
                     .role = "tool",
                     .content = content,
                     .tool_call_id = slot.call.id,
+                    .provider = self.provider.name,
                 });
                 // 入境密图与工具产出图片一样挂成 user 消息(协议:image block 只能在
                 // user/assistant 消息上;tool 消息是纯文本)。
@@ -1192,6 +1214,7 @@ pub const Agent = struct {
                             .image_w = snap_w,
                             .image_h = snap_h,
                             .image_file = sessionmod.persistImageFile(self.alloc, img, "image/png"),
+                            .provider = self.provider.name,
                         };
                         try self.queuePending(m);
                     }
@@ -1210,6 +1233,7 @@ pub const Agent = struct {
                             .image_w = im.w,
                             .image_h = im.h,
                             .image_file = sessionmod.persistImageFile(self.alloc, im.data, im.mime),
+                            .provider = self.provider.name,
                         };
                         try self.queuePending(m);
                     }
@@ -1253,9 +1277,10 @@ pub const Agent = struct {
                     if (self.cbs.on_notice) |f| {
                         f(self.cbs.ctx, "the same tool output came back 3 times — telling the model to answer from what it has") catch |err| util.debugCatch("on_notice.same_output", err);
                     }
-                    try self.messages.append(.{
+                    try self.appendMsg(.{
                         .role = "user",
                         .content = "(You have run different variants of the same command and received identical output every time. The output above is the answer. Stop calling tools and reply now.)",
+                        .provider = self.provider.name,
                     });
                     continue;
                 }

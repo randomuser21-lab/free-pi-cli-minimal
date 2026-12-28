@@ -57,16 +57,45 @@ else
     Darwin) os_slug="macos" ;;
   esac
   echo "Installing Zig $ZIG_VERSION..."
-  mkdir -p "$ZIG_CACHE"
+  # Official SHA-256 of ziglang.org release tarballs (see https://ziglang.org/download/index.json).
+  case "${arch}-${os_slug}" in
+    x86_64-linux)  zig_sha256="70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00" ;;
+    aarch64-linux) zig_sha256="ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17" ;;
+    x86_64-macos)  zig_sha256="0387557ed1877bc6a2e1802c8391953baddba76081876301c522f52977b52ba7" ;;
+    aarch64-macos) zig_sha256="b23d70deaa879b5c2d486ed3316f7eaa53e84acf6fc9cc747de152450d401489" ;;
+    *) die "no pinned SHA-256 for ${arch}-${os_slug} (set FREEPI_ZIG_DIR to an existing Zig $ZIG_VERSION install)" ;;
+  esac
+  if [ "$ZIG_VERSION" != "0.16.0" ]; then
+    die "no pinned SHA-256 for Zig $ZIG_VERSION (only 0.16.0 is pinned)"
+  fi
+  if [ -z "$ZIG_CACHE" ] || [ "$ZIG_CACHE" = "/" ] || [ "$ZIG_CACHE" = "$HOME" ]; then
+    die "refusing to use $ZIG_CACHE as FREEPI_ZIG_DIR"
+  fi
+  if [ -e "$ZIG_CACHE" ] && [ ! -f "$ZIG_CACHE/.free-pi-cli-zig" ] && [ ! -x "$ZIG_CACHE/zig" ]; then
+    die "refusing to remove $ZIG_CACHE: not a free-pi-cli Zig install (set FREEPI_ZIG_DIR to another folder)"
+  fi
   tmp_zig="$(mktemp -d "${TMPDIR:-/tmp}/zig.XXXXXX")"
   url="https://ziglang.org/download/${ZIG_VERSION}/zig-${arch}-${os_slug}-${ZIG_VERSION}.tar.xz"
   curl -fsSL "$url" -o "$tmp_zig/zig.tar.xz" || die "could not download Zig from $url"
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual_sha256="$(sha256sum "$tmp_zig/zig.tar.xz" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    actual_sha256="$(shasum -a 256 "$tmp_zig/zig.tar.xz" | awk '{print $1}')"
+  else
+    rm -rf "$tmp_zig"
+    die "sha256sum or shasum is required to verify the Zig download"
+  fi
+  if [ "$actual_sha256" != "$zig_sha256" ]; then
+    rm -rf "$tmp_zig"
+    die "Zig archive SHA-256 mismatch (expected $zig_sha256, got $actual_sha256)"
+  fi
   tar -xJf "$tmp_zig/zig.tar.xz" -C "$tmp_zig" || die "could not extract Zig archive"
   rm -rf "$ZIG_CACHE"
   mkdir -p "$ZIG_CACHE"
   cp -R "$tmp_zig"/zig-*/. "$ZIG_CACHE"/
   rm -rf "$tmp_zig"
   chmod +x "$ZIG_CACHE/zig"
+  printf '%s\n' "$ZIG_VERSION" > "$ZIG_CACHE/.free-pi-cli-zig"
   zig_bin="$ZIG_CACHE/zig"
 fi
 [ -x "$zig_bin" ] || die "zig not available"

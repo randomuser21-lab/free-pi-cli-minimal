@@ -25,7 +25,7 @@ pub fn toolWrite(arena: std.mem.Allocator, args: []const u8) !Result {
     const v = try parseArgs(arena, args);
     const path = resolvePath(arena, jstr(v, "path") orelse return .{ .content = "error: missing 'path' argument", .is_error = true });
     if (outsideWorkspace(arena, path)) |err| return err;
-    const content = jstr(v, "content") orelse "";
+    const content = jstr(v, "content") orelse return .{ .content = "error: missing 'content' argument (use \"\" to write an empty file)", .is_error = true };
     const create_only = jbool(v, "createOnly") orelse false;
     const dry = jbool(v, "dryRun") orelse false;
     if (create_only) {
@@ -40,6 +40,7 @@ pub fn toolWrite(arena: std.mem.Allocator, args: []const u8) !Result {
         diskWrite(path, content) catch |err| {
             return .{ .content = try std.fmt.allocPrint(arena, "error writing {s}: {s}", .{ path, @errorName(err) }), .is_error = true };
         };
+        @import("fff.zig").invalidate();
     }
     var diff = std.array_list.Managed(u8).init(arena);
     const head = if (dry)

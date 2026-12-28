@@ -20,6 +20,7 @@ pub const errors = @import("errors.zig");
 pub const gravity = @import("gravity.zig");
 pub const api = @import("api.zig");
 pub const notice = @import("notice.zig");
+pub const secret = @import("secret.zig");
 
 pub const Config = config.Config;
 pub const AdCreative = style.AdCreative;
@@ -86,6 +87,7 @@ test {
     _ = gravity;
     _ = api;
     _ = notice;
+    _ = secret;
 }
 
 test "init defaults and turn state" {

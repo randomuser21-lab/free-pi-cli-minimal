@@ -122,6 +122,21 @@ test "result json serialization" {
     try t.expect(std.mem.indexOf(u8, je, "\"error\":\"boom\"") != null);
 }
 
+var print_save_warned: std.atomic.Value(bool) = std.atomic.Value(bool).init(false);
+
+fn printOnMessage(ctx: ?*anyopaque, msg: *const ai.Message) void {
+    const sess: *sessionmod.Session = @ptrCast(@alignCast(ctx orelse return));
+    sess.saveMessage(msg) catch |e| {
+        if (print_save_warned.swap(true, .acq_rel)) return;
+        std.debug.print("piz: session save failed ({s})\n", .{@errorName(e)});
+    };
+}
+
+/// En mode -p, « demander » vaut refus : seuls les outils en lecture passent.
+fn printDenyAsk(_: ?*anyopaque, name: []const u8, _: []const u8) anyerror!bool {
+    return !@import("core").tools.needsConfirm(name);
+}
+
 pub fn runPrint(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []const u8, prompt: []const u8, opts: RunOptions) !void {
     const abs_cwd = std.process.currentPathAlloc(util.io, alloc) catch cwd;
     // 与交互模式同一语义:默认新会话(一次性问答);-c 续载,-s 指定,-t 起名
@@ -139,6 +154,16 @@ pub fn runPrint(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []const u8, 
     else
         (try sessionmod.Session.fresh(alloc, abs_cwd));
     var agent = try agentmod.Agent.initOpts(alloc, cfg, opts.provider_name, opts.model_name, abs_cwd, .{ .read_only = opts.read_only, .system_override = opts.system_override,  });
+    // Même gate de permissions qu'en interactif : --ask / read-only / approvalMode.
+    const approval: cfgmod.ApprovalMode = blk: {
+        var mode = cfg.default_approval;
+        if (opts.execute) mode = .yolo;
+        if (opts.ask) mode = .ask;
+        if (opts.read_only) mode = .read_only;
+        break :blk mode;
+    };
+    if (approval == .read_only) agent.read_only = true;
+    if (approval == .ask) agent.cbs.on_require_permission = printDenyAsk;
     if (agent.key == null) {
         std.debug.print("piz: no API key for provider '{s}'. Set ~/.piz/auth.json, models.json apiKey, or env.\n", .{agent.provider.name});
         std.process.exit(1);
@@ -176,10 +201,13 @@ pub fn runPrint(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []const u8, 
         const ealloc = ea.allocator();
         bus.emit("startup", std.fmt.allocPrint(ealloc, "\"cwd\":{s}", .{try util.jsonString(ealloc, abs_cwd)}) catch "");
     }
-    const n_before = agent.messages.items.len;
+    agent.on_message = printOnMessage;
+    agent.on_message_ctx = &sess;
+    const compacts_before = agent.compacts;
     const result = try agent.send(prompt);
-    // 保存增量
-    for (agent.messages.items[n_before..]) |*m| try sess.saveMessage(m);
+    if (agent.compacts != compacts_before) {
+        sess.rewriteAll(agent.messages.items) catch |e| util.debugCatch("print.sess.rewrite", e);
+    }
     bus.emit("turn_end", "");
 
     if (opts.output_format != .text) {
@@ -432,7 +460,9 @@ pub fn runAsync(alloc: std.mem.Allocator, cwd: []const u8, prompt: []const u8, o
         std.process.exit(1);
     }
     const abs_cwd = std.process.currentPathAlloc(util.io, alloc) catch cwd;
-    const sess = try sessionmod.Session.fresh(alloc, abs_cwd);
+    var sess = try sessionmod.Session.fresh(alloc, abs_cwd);
+    // Le fils cherche la session par id : le fichier doit déjà contenir sa ligne meta.
+    try sess.ensureMeta();
     const base = std.fs.path.basename(sess.path);
     const id = base[0 .. base.len - ".jsonl".len];
 

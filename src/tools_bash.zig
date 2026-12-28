@@ -38,6 +38,24 @@ pub fn isSensitiveEnv(key: []const u8) bool {
         std.mem.indexOf(u8, upper, "ACCESS_TOKEN") != null or
         std.mem.indexOf(u8, upper, "BEARER_TOKEN") != null or
         std.mem.indexOf(u8, upper, "PRIVATE_KEY") != null or
+        std.mem.indexOf(u8, upper, "ACCESS_KEY") != null or
+        std.mem.indexOf(u8, upper, "PASSWORD") != null or
+        std.mem.indexOf(u8, upper, "PASSWD") != null or
+        std.mem.indexOf(u8, upper, "PGPASS") != null or
+        std.mem.indexOf(u8, upper, "CREDENTIAL") != null or
+        std.mem.indexOf(u8, upper, "DATABASE_URL") != null or
+        std.mem.indexOf(u8, upper, "CONNECTION_STRING") != null or
+        std.mem.indexOf(u8, upper, "POSTGRES_URL") != null or
+        std.mem.indexOf(u8, upper, "MYSQL_URL") != null or
+        std.mem.indexOf(u8, upper, "REDIS_URL") != null or
+        std.mem.indexOf(u8, upper, "MONGO_URL") != null or
+        std.mem.indexOf(u8, upper, "MONGODB_URI") != null or
+        std.mem.indexOf(u8, upper, "AMQP_URL") != null or
+        std.mem.indexOf(u8, upper, "SENTRY_DSN") != null or
+        std.mem.indexOf(u8, upper, "WEBHOOK") != null or
+        std.mem.indexOf(u8, upper, "COOKIE") != null or
+        std.mem.endsWith(u8, upper, "_DSN") or
+        std.mem.endsWith(u8, upper, "_PWD") or
         std.mem.endsWith(u8, upper, "_TOKEN") or
         std.mem.indexOf(u8, upper, "TOKEN") != null)
     {
@@ -101,6 +119,7 @@ const BgJob = struct {
 };
 
 fn finishBg(job: *BgJob) void {
+    @import("fff.zig").invalidate();
     job.act.release();
     job.buf.deinit();
     std.heap.page_allocator.free(job.spill_path);
@@ -320,6 +339,8 @@ pub fn pumpPipes(state: *PipeState, timeout_ms: i64, act: activity.Handle) !bool
         // 取消优先于超时:用户按了 Ctrl+C 就不该再等命令自己结束。
         // 已转后台的活动不受取消影响 —— 那正是「转后台」的意思。
         if (act.cancelled() and !act.isDetached()) return true;
+        // 命令持续输出时 poll 不会超时:每轮都检查墙钟上限。
+        if (!act.isDetached() and std.Io.Clock.now(.awake, util.io).nanoseconds - start > timeout_ms * std.time.ns_per_ms) return true;
         act.progress(state.buf.items.len);
         var pfds = fds;
         const n = std.posix.poll(&pfds, 100) catch |err| switch (err) {
@@ -562,5 +583,6 @@ pub fn toolBash(arena: std.mem.Allocator, args: []const u8) !Result {
     else
         try std.fmt.allocPrint(arena, "\n[exit code {d}]", .{code});
     const full = try std.fmt.allocPrint(arena, "{s}{s}", .{ content, exit_note });
+    @import("fff.zig").invalidate();
     return .{ .content = full, .is_error = code != 0 };
 }

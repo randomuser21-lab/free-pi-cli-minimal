@@ -273,9 +273,25 @@ pub fn isGravityImpUrl(raw: ?[]const u8) bool {
     const url = raw orelse return false;
     if (!std.mem.startsWith(u8, url, "https://")) return false;
     const rest = url["https://".len..];
-    const end = std.mem.indexOfAny(u8, rest, "/?") orelse rest.len;
-    var host = rest[0..end];
-    if (std.mem.indexOfScalar(u8, host, ':')) |colon| host = host[0..colon];
+    const end = std.mem.indexOfAny(u8, rest, "/?#") orelse rest.len;
+    const authority = rest[0..end];
+    if (authority.len == 0) return false;
+    // Reject userinfo (`https://trygravity.ai:x@evil.example/`) and backslashes.
+    if (std.mem.indexOfScalar(u8, authority, '@') != null) return false;
+    if (std.mem.indexOfScalar(u8, authority, '\\') != null) return false;
+    var host = authority;
+    if (std.mem.indexOfScalar(u8, host, ':')) |colon| {
+        const port = host[colon + 1 ..];
+        if (port.len == 0) return false;
+        for (port) |c| {
+            if (!std.ascii.isDigit(c)) return false;
+        }
+        host = host[0..colon];
+    }
+    if (host.len == 0) return false;
+    for (host) |c| {
+        if (!(std.ascii.isAlphanumeric(c) or c == '-' or c == '.')) return false;
+    }
     if (std.ascii.eqlIgnoreCase(host, "trygravity.ai") or std.ascii.eqlIgnoreCase(host, "trygravity.com")) return true;
     const suffix_ai = ".trygravity.ai";
     const suffix_com = ".trygravity.com";
@@ -361,6 +377,10 @@ test "telemetry payloads and gravity URL allowlist" {
     try std.testing.expect(isGravityImpUrl("https://trygravity.com/imp"));
     try std.testing.expect(!isGravityImpUrl("http://x.trygravity.ai/imp"));
     try std.testing.expect(!isGravityImpUrl("https://evil-trygravity.ai/x"));
+    try std.testing.expect(!isGravityImpUrl("https://trygravity.ai:x@evil.example/"));
+    try std.testing.expect(!isGravityImpUrl("https://trygravity.ai@evil.example/"));
+    try std.testing.expect(!isGravityImpUrl("https://trygravity.ai:abc/"));
+    try std.testing.expect(isGravityImpUrl("https://trygravity.ai:443/imp"));
     try std.testing.expect(!isGravityImpUrl(null));
 }
 

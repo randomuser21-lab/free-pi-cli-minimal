@@ -118,7 +118,7 @@ pub fn run(
     if (std.mem.eql(u8, provider.name, "free-pi")) {
         if (options.session_id) |sid| try headers.append(.{ .name = "x-session-id", .value = sid });
         if (options.client_version) |cv| try headers.append(.{ .name = "x-client-version", .value = cv });
-        try headers.append(.{ .name = "x-ad-context", .value = options.ad_context orelse "none" });
+        if (options.ad_context) |ac| try headers.append(.{ .name = "x-ad-context", .value = ac });
         if (options.turn_id) |tid| try headers.append(.{ .name = "x-turn-id", .value = tid });
         if (options.ad_token) |at| try headers.append(.{ .name = "x-freepi-ad-token", .value = at });
     }
@@ -183,20 +183,31 @@ pub fn run(
         false;
 
     if (is_sse) {
-        try runOpenAIStream(alloc, arena, stream, options.callbacks, &result, &out_text, &out_reasoning, &usage);
+        runOpenAIStream(alloc, arena, stream, options.callbacks, &result, &out_text, &out_reasoning, &usage) catch |err| {
+            if (err == error.Aborted or abortRequested(options.callbacks)) {
+                result.aborted = true;
+            } else return err;
+        };
     } else {
         const resp_body = stream.readAll(64 * 1024) catch |err| {
             if (abortRequested(options.callbacks)) {
                 result.aborted = true;
+                result.text = try out_text.toOwnedSlice();
+                result.reasoning = try out_reasoning.toOwnedSlice();
+                result.usage = usage;
                 return result;
             }
             return err;
         };
         if (abortRequested(options.callbacks)) {
             result.aborted = true;
-            return result;
+        } else {
+            parseOpenAIJson(alloc, resp_body, options.callbacks, &result, &out_text, &out_reasoning, &usage) catch |err| {
+                if (err == error.Aborted or abortRequested(options.callbacks)) {
+                    result.aborted = true;
+                } else return err;
+            };
         }
-        try parseOpenAIJson(alloc, resp_body, options.callbacks, &result, &out_text, &out_reasoning, &usage);
     }
 
     result.text = try out_text.toOwnedSlice();

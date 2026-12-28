@@ -35,6 +35,7 @@ pub fn persistThink(app: *App) void {
 
 pub fn applyApproval(app: *App, mode: cfgmod.ApprovalMode) void {
     app.approval = mode;
+    app.approval_override = null;
     app.perm.always.store(mode == .yolo, .release);
     app.cfg.saveApprovalMode(mode) catch |err| util.debugCatch("saveApprovalMode", err);
 }

@@ -249,6 +249,7 @@ pub const Regex = struct {
                     const close = findClassEnd(pattern, i) orelse return error.UnclosedCharClass;
                     i = close;
                 },
+                '|', '(', ')', '{', '}' => return error.UnsupportedSyntax,
                 else => {},
             }
         }

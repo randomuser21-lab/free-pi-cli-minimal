@@ -99,17 +99,19 @@ pub fn realInsideRoot(arena: std.mem.Allocator, path: []const u8) bool {
     var root_buf: [std.fs.max_path_bytes]u8 = undefined;
     const root_n = std.Io.Dir.cwd().realPathFile(util.io, tool_root, &root_buf) catch return true;
     const root_real = root_buf[0..root_n];
+    // Remonter jusqu'au premier ancêtre existant (création dans un nouveau dossier).
+    var cur: []const u8 = resolved;
     var dest_buf: [std.fs.max_path_bytes]u8 = undefined;
-    if (std.Io.Dir.cwd().realPathFile(util.io, resolved, &dest_buf)) |n| {
-        return pathUnder(dest_buf[0..n], root_real);
-    } else |_| {
-        const parent = std.fs.path.dirname(resolved) orelse ".";
-        if (std.Io.Dir.cwd().realPathFile(util.io, parent, &dest_buf)) |n| {
+    var depth: usize = 0;
+    while (depth < 64) : (depth += 1) {
+        if (std.Io.Dir.cwd().realPathFile(util.io, cur, &dest_buf)) |n| {
             return pathUnder(dest_buf[0..n], root_real);
-        } else |_| {
-            return false;
-        }
+        } else |_| {}
+        const parent = std.fs.path.dirname(cur) orelse return false;
+        if (std.mem.eql(u8, parent, cur)) return false;
+        cur = parent;
     }
+    return false;
 }
 
 pub fn absWorkspace(arena: std.mem.Allocator) []const u8 {
@@ -128,15 +130,27 @@ pub fn artifactDir(arena: std.mem.Allocator) []const u8 {
 
 pub fn diskWrite(path: []const u8, data: []const u8) !void {
     const f = seams.fs();
+    // Suivre un lien symbolique : écrire la cible, pas remplacer le lien.
+    var target_buf: [std.fs.max_path_bytes]u8 = undefined;
+    var target: []const u8 = path;
+    if (std.Io.Dir.cwd().realPathFile(util.io, path, &target_buf)) |n| {
+        target = target_buf[0..n];
+    } else |_| {}
+    // Conserver le mode existant (0600, bit exécutable…).
+    var perms: ?std.Io.File.Permissions = null;
+    if (std.Io.Dir.cwd().statFile(util.io, target, .{})) |st| {
+        perms = st.permissions;
+    } else |_| {}
     var tmp_buf: [4096]u8 = undefined;
-    if (path.len + 16 < tmp_buf.len) {
-        const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.piz.tmp", .{path}) catch null;
+    if (target.len + 16 < tmp_buf.len) {
+        const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.piz.tmp", .{target}) catch null;
         if (tmp) |tpath| {
             // 先摘掉同名项(含指向工作区外的 symlink),再 exclusive 创建:
             // writeFile 会跟随链接,固定 `{path}.piz.tmp` 否则可绕过 realInsideRoot。
             std.Io.Dir.cwd().deleteFile(util.io, tpath) catch {};
-            if (std.Io.Dir.cwd().createFile(util.io, tpath, .{ .exclusive = true, .truncate = true })) |file| {
+            if (std.Io.Dir.cwd().createFile(util.io, tpath, .{ .exclusive = true, .truncate = true, .permissions = perms orelse @enumFromInt(0o644) })) |file| {
                 defer file.close(util.io);
+                if (perms) |pm| file.setPermissions(util.io, pm) catch {};
                 var wbuf: [8192]u8 = undefined;
                 var w = file.writer(util.io, &wbuf);
                 const wrote = blk: {
@@ -145,7 +159,7 @@ pub fn diskWrite(path: []const u8, data: []const u8) !void {
                     break :blk true;
                 };
                 if (wrote) {
-                    if (std.Io.Dir.rename(std.Io.Dir.cwd(), tpath, std.Io.Dir.cwd(), path, util.io)) {
+                    if (std.Io.Dir.rename(std.Io.Dir.cwd(), tpath, std.Io.Dir.cwd(), target, util.io)) {
                         return;
                     } else |_| {
                         std.Io.Dir.cwd().deleteFile(util.io, tpath) catch |err| util.debugCatch("diskWrite.tmp", err);
@@ -156,7 +170,7 @@ pub fn diskWrite(path: []const u8, data: []const u8) !void {
             } else |_| {}
         }
     }
-    return f.writeFile(f.ctx, path, data);
+    return f.writeFile(f.ctx, target, data);
 }
 
 pub fn diskMkdir(path: []const u8) void {

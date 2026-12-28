@@ -198,6 +198,7 @@ pub fn toolEdit(arena: std.mem.Allocator, args: []const u8) !Result {
         diskWrite(path, buf.items) catch |err| {
             return .{ .content = try std.fmt.allocPrint(arena, "error writing {s}: {s}", .{ path, @errorName(err) }), .is_error = true };
         };
+        @import("fff.zig").invalidate();
     }
     var diff = std.array_list.Managed(u8).init(arena);
     const head = try std.fmt.allocPrint(arena, "{s}edited {s}: {d} replacements\n--- {s}\n+++ {s}\n", .{ if (dry) "dry-run " else "", path, edits.array.items.len, path, path });
@@ -251,14 +252,26 @@ pub fn toolMultiEdit(arena: std.mem.Allocator, args: []const u8) !Result {
             .content = try std.fmt.allocPrint(arena, "error: {s}: 'edits' must be a non-empty array", .{path}),
             .is_error = true,
         };
-        const orig = diskRead(arena, disk_path, 64 * 1024 * 1024) catch |err| {
-            return .{
-                .content = try std.fmt.allocPrint(arena, "error reading {s}: {s} — nothing was written", .{ path, @errorName(err) }),
-                .is_error = true,
-            };
-        };
+        // Même fichier listé deux fois : cumuler les éditions au lieu d'écraser.
+        var existing_idx: ?usize = null;
+        for (pending.items, 0..) |p, pi| {
+            if (std.mem.eql(u8, p.disk_path, disk_path)) {
+                existing_idx = pi;
+                break;
+            }
+        }
         var buf = std.array_list.Managed(u8).init(arena);
-        try buf.appendSlice(orig);
+        if (existing_idx) |pi| {
+            try buf.appendSlice(pending.items[pi].content);
+        } else {
+            const orig = diskRead(arena, disk_path, 64 * 1024 * 1024) catch |err| {
+                return .{
+                    .content = try std.fmt.allocPrint(arena, "error reading {s}: {s} — nothing was written", .{ path, @errorName(err) }),
+                    .is_error = true,
+                };
+            };
+            try buf.appendSlice(orig);
+        }
         for (edits.array.items, 0..) |e, ei| {
             if (e != .object) return .{
                 .content = try std.fmt.allocPrint(arena, "error: {s} edit[{d}]: must be an object — nothing was written", .{ path, ei }),
@@ -281,7 +294,12 @@ pub fn toolMultiEdit(arena: std.mem.Allocator, args: []const u8) !Result {
                 else => return err,
             };
         }
-        try pending.append(.{ .path = path, .disk_path = disk_path, .content = buf.items, .n_edits = edits.array.items.len });
+        if (existing_idx) |pi| {
+            pending.items[pi].content = buf.items;
+            pending.items[pi].n_edits += edits.array.items.len;
+        } else {
+            try pending.append(.{ .path = path, .disk_path = disk_path, .content = buf.items, .n_edits = edits.array.items.len });
+        }
     }
 
     if (!dry) {
@@ -293,6 +311,7 @@ pub fn toolMultiEdit(arena: std.mem.Allocator, args: []const u8) !Result {
                 };
             };
         }
+        @import("fff.zig").invalidate();
     }
 
     var aw = std.Io.Writer.Allocating.init(arena);

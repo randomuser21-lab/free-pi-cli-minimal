@@ -98,7 +98,7 @@ pub fn toolGrep(arena: std.mem.Allocator, args: []const u8) !Result {
     if (single) {
         try files.append(root);
     } else if (max_depth >= 32) {
-        if (fff.getFiles(root)) |idx| {
+        if (fff.getFiles(arena, root)) |idx| {
             for (idx) |rel| {
                 if (std.mem.endsWith(u8, rel, "/")) continue;
                 try files.append(rel);
@@ -272,7 +272,7 @@ pub fn toolFind(arena: std.mem.Allocator, args: []const u8) !Result {
 
     var files = std.array_list.Managed([]const u8).init(arena);
     if (max_depth >= 32) {
-        if (fff.getFiles(root)) |idx| {
+        if (fff.getFiles(arena, root)) |idx| {
             for (idx) |rel| {
                 const is_dir = std.mem.endsWith(u8, rel, "/");
                 if (walk == .files and is_dir) continue;

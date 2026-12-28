@@ -12,6 +12,13 @@ const State = struct {
 };
 
 var state: State = .{};
+var mu: std.Io.Mutex = .init;
+var stale: std.atomic.Value(bool) = std.atomic.Value(bool).init(false);
+
+/// Invalide l'index (après write/edit/bash) : reconstruit à la prochaine recherche.
+pub fn invalidate() void {
+    stale.store(true, .release);
+}
 
 fn enabled() bool {
     if (util.getEnv("FREEPI_FFF")) |raw| {
@@ -64,14 +71,25 @@ fn build(root: []const u8) void {
     state = .{ .root = root_copy, .files = stored.toOwnedSlice() catch &.{} };
 }
 
-/// Liste résidente des fichiers (relatifs) pour ce root, ou null si non éligible.
-pub fn getFiles(root: []const u8) ?[]const []const u8 {
+/// Copie de la liste résidente des fichiers (relatifs) pour ce root, ou null
+/// si non éligible. Copie sous verrou : un rebuild concurrent ne libère pas
+/// les chaînes pendant que l'appelant les parcourt.
+pub fn getFiles(alloc: std.mem.Allocator, root: []const u8) ?[][]const u8 {
     if (!enabled()) return null;
-    if (state.root.len > 0 and std.mem.eql(u8, state.root, root)) return state.files;
-    if (!isGitRoot(root)) return null;
-    build(root);
-    if (state.root.len == 0) return null;
-    return state.files;
+    mu.lockUncancelable(util.io);
+    defer mu.unlock(util.io);
+    const need_build = stale.swap(false, .acq_rel) or state.root.len == 0 or !std.mem.eql(u8, state.root, root);
+    if (need_build) {
+        if (!isGitRoot(root)) return null;
+        build(root);
+        if (state.root.len == 0) return null;
+    }
+    var out = std.array_list.Managed([]const u8).init(alloc);
+    for (state.files) |f| {
+        const copy = alloc.dupe(u8, f) catch continue;
+        out.append(copy) catch continue;
+    }
+    return out.toOwnedSlice() catch null;
 }
 
 pub fn reset() void {

@@ -127,9 +127,21 @@ pub fn saveJwt(alloc: std.mem.Allocator, token: []const u8, issuer: ?[]const u8)
     } else {
         body = try std.fmt.allocPrint(alloc, "{{\"token\":{s}}}", .{tok_json});
     }
-    var f = try std.Io.Dir.cwd().createFile(util.io, path, .{ .truncate = true, .permissions = @enumFromInt(0o600) });
-    defer f.close(util.io);
-    try f.writeStreamingAll(util.io, body);
+    // Écriture atomique en 0600 (même si le fichier existait déjà en 0644).
+    const tmp = try std.fmt.allocPrint(alloc, "{s}.tmp", .{path});
+    defer alloc.free(tmp);
+    errdefer std.Io.Dir.cwd().deleteFile(util.io, tmp) catch {};
+    {
+        var f = try std.Io.Dir.cwd().createFile(util.io, tmp, .{ .truncate = true, .permissions = @enumFromInt(0o600) });
+        defer f.close(util.io);
+        f.setPermissions(util.io, @enumFromInt(0o600)) catch {};
+        try f.writeStreamingAll(util.io, body);
+    }
+    try std.Io.Dir.rename(std.Io.Dir.cwd(), tmp, std.Io.Dir.cwd(), path, util.io);
+    if (std.Io.Dir.cwd().openFile(util.io, path, .{ .mode = .read_write })) |f| {
+        defer f.close(util.io);
+        f.setPermissions(util.io, @enumFromInt(0o600)) catch {};
+    } else |_| {}
 }
 
 pub fn clearCredentials(alloc: std.mem.Allocator) !bool {
@@ -208,6 +220,11 @@ fn doReq(alloc: std.mem.Allocator, method: std.http.Method, url: []const u8, aut
     }
     var st = httpc.Stream.initWith(alloc, url, headers.items, body, method) catch return AuthError.Network;
     defer st.deinit();
+    const status = st.status();
+    // 204/304/1xx n'ont pas de corps: ne pas bloquer en lecture.
+    if (status == 204 or status == 304 or (status >= 100 and status < 200)) {
+        return .{ .status = status, .body = try alloc.dupe(u8, "") };
+    }
     var aw = std.Io.Writer.Allocating.init(alloc);
     errdefer aw.deinit();
     var tmp: [4096]u8 = undefined;
@@ -216,7 +233,7 @@ fn doReq(alloc: std.mem.Allocator, method: std.http.Method, url: []const u8, aut
         if (n == 0) break;
         try aw.writer.writeAll(tmp[0..n]);
     }
-    return .{ .status = st.status(), .body = try aw.toOwnedSlice() };
+    return .{ .status = status, .body = try aw.toOwnedSlice() };
 }
 
 fn jsonStr(alloc: std.mem.Allocator, s: []const u8) ![]u8 {
@@ -478,12 +495,12 @@ pub fn logout(alloc: std.mem.Allocator) !void {
         std.debug.print("Already logged out — no stored sign-in token.\n", .{});
         return;
     }
-    if (order) {
+    if (!cleared) {
+        std.debug.print("Could not remove stored credentials.\n", .{});
+    } else if (order) {
         std.debug.print("Logged out: removed credentials and signed you out everywhere.\n", .{});
     } else if (std.mem.eql(u8, remote, "failed")) {
         std.debug.print("Logged out locally, but Freepi could not confirm remote sign-out.\n", .{});
-    } else if (!cleared) {
-        std.debug.print("Could not remove stored credentials.\n", .{});
     } else {
         std.debug.print("Logged out locally. The next run signs in again.\n", .{});
     }

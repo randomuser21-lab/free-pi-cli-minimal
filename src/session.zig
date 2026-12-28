@@ -390,6 +390,9 @@ fn webMessageLine(alloc: std.mem.Allocator, m: ai.Message) ![]u8 {
             jwtr.print(",\"thinking_signature\":{s}", .{util.jsonString(alloc, s) catch "\"\""}) catch return error.WriteFailed;
     }
     if (m.thinking_redacted) jwtr.writeAll(",\"thinking_redacted\":true") catch return error.WriteFailed;
+    if (m.provider) |p| {
+        if (p.len > 0) jwtr.print(",\"provider\":{s}", .{util.jsonString(alloc, p) catch "\"\""}) catch return error.WriteFailed;
+    }
     writeImageFields(jwtr, alloc, m);
     jwtr.writeAll("}\n") catch return error.WriteFailed;
     return jw.toOwnedSlice() catch return error.WriteFailed;
@@ -534,6 +537,9 @@ pub fn loadWeb(alloc: std.mem.Allocator, cwd: []const u8, name: []const u8) !?st
         }
         if (v.object.get("thinking_redacted")) |r| {
             if (r == .bool) m.thinking_redacted = r.bool;
+        }
+        if (v.object.get("provider")) |pv| {
+            if (pv == .string and pv.string.len > 0) m.provider = alloc.dupe(u8, pv.string) catch null;
         }
         applyImageFields(alloc, v, &m);
         list.append(m) catch continue;
@@ -991,6 +997,10 @@ pub const Session = struct {
         return out.toOwnedSlice();
     }
 
+    pub fn ensureMeta(self: *Session) !void {
+        if (!self.meta_written) try self.writeMeta();
+    }
+
     fn writeMeta(self: *Session) !void {
         var ww = std.Io.Writer.Allocating.init(self.alloc);
         defer ww.deinit();
@@ -1063,7 +1073,71 @@ pub const Session = struct {
         try std.Io.Dir.rename(std.Io.Dir.cwd(), tmp, std.Io.Dir.cwd(), path, util.io);
     }
 
-    /// 截断会话文件至前 msg_count 条消息(保留元信息行)。撤销后保持文件与内存一致。
+    /// 截断会话文件:retire les `remove_count` dernières lignes de messages.
+    /// Coupe à partir de la fin (les sessions > 8 Mo ne sont chargées que par
+    /// leur fenêtre de queue : garder les N premières lignes effaçait la fin).
+    pub fn truncateTail(self: *Session, remove_count: usize) !void {
+        if (remove_count == 0) return;
+        var f = try std.Io.Dir.cwd().openFile(util.io, self.path, .{ .mode = .read_write });
+        defer f.close(util.io);
+        const len = try f.length(util.io);
+        if (len == 0) return;
+        var pos: u64 = len;
+        var chunk: [8192]u8 = undefined;
+        var removed: usize = 0;
+        var first = true;
+        var cut: ?u64 = null;
+        outer: while (pos > 0) {
+            const n: usize = @intCast(@min(@as(u64, chunk.len), pos));
+            pos -= n;
+            _ = try f.readPositionalAll(util.io, chunk[0..n], pos);
+            var k: usize = n;
+            while (k > 0) {
+                k -= 1;
+                const c = chunk[k];
+                if (first) {
+                    first = false;
+                    if (c == '\n') continue;
+                }
+                if (c == '\n') {
+                    removed += 1;
+                    if (removed == remove_count) {
+                        cut = pos + k + 1;
+                        break :outer;
+                    }
+                }
+            }
+        }
+        const new_len: u64 = cut orelse blk: {
+            // Pas assez de lignes: ne garder que la ligne meta.
+            var hbuf: [8192]u8 = undefined;
+            const got = try f.readPositionalAll(util.io, &hbuf, 0);
+            if (std.mem.indexOfScalar(u8, hbuf[0..got], '\n')) |nl| break :blk @as(u64, nl + 1);
+            break :blk 0;
+        };
+        try f.setLength(util.io, new_len);
+        // last_id = id de la dernière ligne restante (chaînage correct).
+        if (self.last_id) |old| self.alloc.free(old);
+        self.last_id = null;
+        if (new_len > 1) {
+            const tail_start: u64 = if (new_len > 8192) new_len - 8192 else 0;
+            var tbuf: [8192]u8 = undefined;
+            const tn: usize = @intCast(new_len - tail_start);
+            _ = try f.readPositionalAll(util.io, tbuf[0..tn], tail_start);
+            var slice = tbuf[0..tn];
+            if (slice.len > 0 and slice[slice.len - 1] == '\n') slice = slice[0 .. slice.len - 1];
+            if (std.mem.lastIndexOfScalar(u8, slice, '\n')) |nl| slice = slice[nl + 1 ..];
+            if (std.json.parseFromSliceLeaky(std.json.Value, self.alloc, slice, .{})) |m| {
+                if (m == .object) {
+                    if (m.object.get("id")) |mid| {
+                        if (mid == .string) self.last_id = try self.alloc.dupe(u8, mid.string);
+                    }
+                }
+            } else |_| {}
+        }
+    }
+
+    /// 截断会话文件至前 msg_count 条消息(保留元信息行)。
     pub fn truncate(self: *Session, msg_count: usize) !void {
         const content = std.Io.Dir.cwd().readFileAlloc(util.io, self.path, self.alloc, .limited(16 * 1024 * 1024)) catch return error.InvalidSession;
         defer self.alloc.free(content);
@@ -1081,9 +1155,7 @@ pub const Session = struct {
         try self.writeAtomic(self.path, try outw.toOwnedSlice());
     }
 
-    /// 追加一条消息(带会话树 id/parent_id)。
-    pub fn saveMessage(self: *Session, msg: *const ai.Message) !void {
-        if (!self.meta_written) try self.writeMeta();
+    fn serializeMessage(self: *Session, msg: *const ai.Message) ![]u8 {
         var ww = std.Io.Writer.Allocating.init(self.alloc);
         defer ww.deinit();
         try ww.writer.writeByte('{');
@@ -1121,26 +1193,70 @@ pub const Session = struct {
             if (r.len > 0)
                 try ww.writer.print(",\"reasoning\":{s}", .{try util.jsonString(self.alloc, r)});
         }
-        if (msg.thinking_signature) |s| {
-            if (s.len > 0)
-                try ww.writer.print(",\"thinking_signature\":{s}", .{try util.jsonString(self.alloc, s)});
+        if (msg.thinking_signature) |sig| {
+            if (sig.len > 0)
+                try ww.writer.print(",\"thinking_signature\":{s}", .{try util.jsonString(self.alloc, sig)});
         }
         if (msg.thinking_redacted) try ww.writer.writeAll(",\"thinking_redacted\":true");
+        if (msg.provider) |p| {
+            if (p.len > 0) try ww.writer.print(",\"provider\":{s}", .{try util.jsonString(self.alloc, p)});
+        }
         writeImageFields(&ww.writer, self.alloc, msg.*);
         try ww.writer.writeAll("}\n");
-        const line = try ww.toOwnedSlice();
+        return ww.toOwnedSlice();
+    }
+
+    fn noteUserForMirror(self: *Session, msg: *const ai.Message) !void {
+        if (!std.mem.eql(u8, msg.role, "user")) return;
+        if (self.preview == null and msg.content.len > 0) {
+            var pb: [64]u8 = undefined;
+            const p = cleanPreview(msg.content, &pb);
+            if (p.len > 0) self.preview = try self.alloc.dupe(u8, p);
+        }
+        self.turns += 1;
+    }
+
+    /// 追加一条消息(带会话树 id/parent_id)。
+    pub fn saveMessage(self: *Session, msg: *const ai.Message) !void {
+        if (!self.meta_written) try self.writeMeta();
+        const line = try self.serializeMessage(msg);
         defer self.alloc.free(line);
         try self.append(line);
         // v2:user 消息维护镜像(preview/turns) —— 列表/描述零正文读
         if (std.mem.eql(u8, msg.role, "user")) {
-            if (self.preview == null and msg.content.len > 0) {
-                var pb: [64]u8 = undefined;
-                const p = cleanPreview(msg.content, &pb);
-                if (p.len > 0) self.preview = try self.alloc.dupe(u8, p);
-            }
-            self.turns += 1;
+            try self.noteUserForMirror(msg);
             try self.writeMirror();
         }
+    }
+
+    /// Réécrit tout le fichier de session (après compaction) : meta + messages.
+    pub fn rewriteAll(self: *Session, msgs: []const ai.Message) !void {
+        var out = std.ArrayList(u8).empty;
+        defer out.deinit(self.alloc);
+        var mw = std.Io.Writer.Allocating.init(self.alloc);
+        defer mw.deinit();
+        try mw.writer.print("{{\"cwd\":{s},\"started\":{d}", .{
+            try util.jsonString(self.alloc, self.cwd),
+            @divTrunc(std.Io.Clock.now(.real, util.io).nanoseconds, std.time.ns_per_s),
+        });
+        if (self.title) |t| try mw.writer.print(",\"title\":{s}", .{try util.jsonString(self.alloc, t)});
+        try mw.writer.writeAll("}\n");
+        try out.appendSlice(self.alloc, mw.written());
+        self.seq = 0;
+        if (self.last_id) |old| self.alloc.free(old);
+        self.last_id = null;
+        if (self.preview) |old| self.alloc.free(old);
+        self.preview = null;
+        self.turns = 0;
+        for (msgs) |*m| {
+            const line = try self.serializeMessage(m);
+            defer self.alloc.free(line);
+            try out.appendSlice(self.alloc, line);
+            try self.noteUserForMirror(m);
+        }
+        try self.writeAtomic(self.path, out.items);
+        self.meta_written = true;
+        try self.writeMirror();
     }
 
     /// 会话 id:文件名去掉 .jsonl,与 `-s` / findById 同一套。
@@ -1301,6 +1417,9 @@ pub const Session = struct {
             }
             if (v.object.get("thinking_redacted")) |r| {
                 if (r == .bool) msg.thinking_redacted = r.bool;
+            }
+            if (v.object.get("provider")) |pv| {
+                if (pv == .string and pv.string.len > 0) msg.provider = try self.alloc.dupe(u8, pv.string);
             }
             applyImageFields(self.alloc, v, &msg);
             // preview/turns 统计(镜像兜底)

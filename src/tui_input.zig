@@ -401,7 +401,9 @@ pub fn handleInput(self: *Tui, bytes: []const u8) !Action {
                 continue;
             }
             if (self.scroll_off > 0) {
-                self.clearScroll();
+                // Revenir en bas sans effacer la conversation affichée.
+                self.scroll_off = 0;
+                self.dirty.store(true, .release);
                 i += 1;
                 continue;
             }
