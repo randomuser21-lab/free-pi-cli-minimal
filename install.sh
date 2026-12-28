@@ -104,7 +104,10 @@ echo "Fetching source ($REPO_URL)..."
 SRC_MARKER="$SRC_DIR/.free-pi-cli-src"
 if [ -e "$SRC_DIR" ] || [ -L "$SRC_DIR" ]; then
   [ -d "$SRC_DIR/.git" ] || die "refusing to use $SRC_DIR: it exists but is not a free-pi-cli git checkout (set FREEPI_SRC_DIR to another folder)"
-  if ! status_out="$(git -C "$SRC_DIR" status --porcelain -- . ':(exclude).free-pi-cli-src' 2>/dev/null)"; then
+  # Only tracked modifications block the reset: `git reset --hard` leaves
+  # untracked files (node_modules, build output) alone, so they must not
+  # prevent an update.
+  if ! status_out="$(git -C "$SRC_DIR" status --porcelain --untracked-files=no -- . ':(exclude).free-pi-cli-src' 2>/dev/null)"; then
     die "refusing to reset $SRC_DIR: git status failed"
   fi
   if [ -n "$status_out" ]; then
