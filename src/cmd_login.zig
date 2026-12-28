@@ -6,6 +6,7 @@
 const std = @import("std");
 const util = @import("core").util;
 const cfgmod = @import("core").config;
+const freepi_auth = @import("core").freepi_auth;
 
 const usage =
     \\piz login                      选择 provider(列表)并保存凭据
@@ -210,7 +211,12 @@ fn listKeys(cfg: *cfgmod.Config) void {
         const mark: []const u8 = if (p.api_key != null) "key set" else "no key";
         std.debug.print("{s:<18} {s}\n", .{ p.name, mark });
     }
-    std.debug.print("\n订阅/OAuth 状态: piz web → Settings → Account\n", .{});
+    var arena = util.Arena.init(std.heap.page_allocator);
+    defer arena.deinit();
+    if (freepi_auth.loadCredentials(arena.allocator()) catch null) |_| {
+        std.debug.print("{s:<18} {s}\n", .{ "free-pi", "signed in" });
+    }
+    std.debug.print("\nFreePi: piz login free-pi (device GitHub) | piz logout free-pi\n", .{});
 }
 
 /// piz login / piz logout 主入口。
@@ -266,6 +272,13 @@ pub fn run(alloc: std.mem.Allocator, args: *std.process.Args.Iterator) void {
         std.debug.print("piz login: bad provider name '{s}'\n", .{name});
         std.process.exit(2);
     }
+    if (std.mem.eql(u8, name, "free-pi")) {
+        freepi_auth.runLogin(a) catch |e| {
+            std.debug.print("piz login free-pi: {s}\n", .{@errorName(e)});
+            std.process.exit(1);
+        };
+        return;
+    }
 
     if (key_arg) |k| {
         saveKey(&cfg, name, k);
@@ -290,6 +303,13 @@ pub fn runLogout(alloc: std.mem.Allocator, args: *std.process.Args.Iterator) voi
     }
     var arena = util.Arena.init(alloc);
     defer arena.deinit();
+    if (provider != null and std.mem.eql(u8, provider.?, "free-pi")) {
+        freepi_auth.logout(arena.allocator()) catch |e| {
+            std.debug.print("piz logout free-pi: {s}\n", .{@errorName(e)});
+            std.process.exit(1);
+        };
+        return;
+    }
     var cfg = cfgmod.Config{ .arena = &arena };
     cfg.load() catch |e| {
         std.debug.print("piz logout: load config failed: {s}\n", .{@errorName(e)});
