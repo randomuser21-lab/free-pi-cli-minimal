@@ -181,12 +181,12 @@ fn isNonRetryableErrorBody(body: []const u8) bool {
     }
     const c = code orelse return false;
     const terminal = [_][]const u8{
-        "daily_cap",                 "guest_allowance",       "guest_unavailable",
-        "guest_login_required",      "region_unavailable",    "account_review",
-        "upgrade_required",          "ads_required",          "consent_required",
-        "model_requires_credits",    "premium_allowance",     "reward_required",
-        "first_prompt_too_long",     "context_too_long",      "context_ceiling",
-        "context_too_long_for_fallback", "hourly_ceiling",    "global_cap",
+        "daily_cap",                     "guest_allowance",    "guest_unavailable",
+        "guest_login_required",          "region_unavailable", "account_review",
+        "upgrade_required",              "ads_required",       "consent_required",
+        "model_requires_credits",        "premium_allowance",  "reward_required",
+        "first_prompt_too_long",         "context_too_long",   "context_ceiling",
+        "context_too_long_for_fallback", "hourly_ceiling",     "global_cap",
     };
     for (terminal) |t| {
         if (std.mem.eql(u8, c, t)) return true;

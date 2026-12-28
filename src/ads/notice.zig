@@ -545,7 +545,6 @@ test "multi-message dedupe, URL ports and upgrade scanner" {
     try std.testing.expect(!isUnreachableResponse(503, "application/json"));
 }
 
-
 test "refill stats read return_bonus from MeResponse and ipv6 urls compare" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

@@ -660,7 +660,10 @@ pub const Agent = struct {
                 if (self.tool_allow.len > 0) {
                     var ok = false;
                     for (self.tool_allow) |an| {
-                        if (std.mem.eql(u8, an, t.name)) { ok = true; break; }
+                        if (std.mem.eql(u8, an, t.name)) {
+                            ok = true;
+                            break;
+                        }
                     }
                     if (!ok) continue;
                 }
@@ -1288,7 +1291,7 @@ pub const Agent = struct {
                 return result;
             }
             // 工具批次结束后跑一次 before_turn 钩子(它会改 messages,不能在并行区跑)
-                // 会话可在此落盘,但 after_turn 只在整轮结束时跑,免得用量记两遍。
+            // 会话可在此落盘,但 after_turn 只在整轮结束时跑,免得用量记两遍。
             if (self.cbs.on_turn_end) |f| try f(self.cbs.ctx);
 
             // 输出空转:同一份成功输出被拿到第 MAX_SAME_OUTPUT 次。
@@ -1413,4 +1416,3 @@ pub const Agent = struct {
         return fold.summary;
     }
 };
-

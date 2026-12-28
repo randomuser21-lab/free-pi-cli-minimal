@@ -463,8 +463,6 @@ test "compactHistory builds a short card and skips old summaries" {
     try t.expect(fold.image == null);
 }
 
-
-
 test "shapeIngress keeps small and placeholder results untouched" {
     const t = std.testing;
     try util.testInit();

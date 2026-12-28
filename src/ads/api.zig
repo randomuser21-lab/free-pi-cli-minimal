@@ -807,7 +807,6 @@ test "encodeAdContext cuts at codepoints and redacts" {
     try std.testing.expect(std.mem.indexOf(u8, sdec, "[redacted]") != null);
 }
 
-
 test "parseMe keeps missing remaining_usd_today unset and reads return_bonus" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

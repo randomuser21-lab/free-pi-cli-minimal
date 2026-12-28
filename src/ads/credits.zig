@@ -515,7 +515,6 @@ test "time zone offsets and unknown limit label" {
     try std.testing.expectEqualStrings("some new limit, 5 credits left today", unknown);
 }
 
-
 test "minInt comma formatting, invalid dates and Pacific local clock" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

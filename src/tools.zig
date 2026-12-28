@@ -167,7 +167,6 @@ pub fn toolMultiEdit(arena: std.mem.Allocator, args: []const u8) !Result {
     return .{ .content = r.content, .is_error = r.is_error };
 }
 
-
 /// skill: {name?} — liste les skills ou charge le SKILL.md demandé.
 pub fn toolSkill(arena: std.mem.Allocator, args: []const u8) !Result {
     const v = parseArgs(arena, args) catch return .{ .content = "error: invalid json", .is_error = true };
@@ -292,6 +291,27 @@ pub fn toolGate(mode: cfgmod.ApprovalMode, name: []const u8) ToolGate {
     };
 }
 
-test {
-    // 单测主体在 tools_tests.zig(占近八成);引回以保持 zig test 收集。
+test "write requires content and multi_edit merges duplicate paths" {
+    const t = std.testing;
+    try util.testInit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = util.Arena.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cwd_abs = try std.process.currentPathAlloc(util.io, a);
+    const root = try std.fmt.allocPrint(a, "{s}/.zig-cache/tmp/{s}", .{ cwd_abs, tmp.sub_path });
+    setRoot(root);
+    defer clearRoot();
+    try tmp.dir.writeFile(util.io, .{ .sub_path = "keep.txt", .data = "original" });
+    const w = try toolWrite(a, "{\"path\":\"keep.txt\"}");
+    try t.expect(w.is_error);
+    const kept = try std.Io.Dir.cwd().readFileAlloc(util.io, try util.joinPath(a, root, "keep.txt"), a, .limited(64));
+    try t.expectEqualStrings("original", kept);
+    try tmp.dir.writeFile(util.io, .{ .sub_path = "m.txt", .data = "one two three" });
+    const args = "{\"files\":[{\"path\":\"m.txt\",\"edits\":[{\"oldText\":\"one\",\"newText\":\"1\"}]},{\"path\":\"./m.txt\",\"edits\":[{\"oldText\":\"two\",\"newText\":\"2\"}]}]}";
+    const r = try toolMultiEdit(a, args);
+    try t.expect(!r.is_error);
+    const got = try std.Io.Dir.cwd().readFileAlloc(util.io, try util.joinPath(a, root, "m.txt"), a, .limited(64));
+    try t.expectEqualStrings("1 2 three", got);
 }

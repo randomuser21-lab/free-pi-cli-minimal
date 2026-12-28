@@ -84,7 +84,7 @@ pub fn build(b: *std.Build) void {
     const run_core_tests = b.addRunArtifact(core_tests);
     const run_tui_tests = b.addRunArtifact(tui_tests);
     const run_app_tests = b.addRunArtifact(app_tests);
-    // 委托的 e2e 测试要 spawn 真实 piz 子进程(zig-out/bin/piz)。
+    // 委托的 e2e 测试要 spawn 真实子进程(zig-out/bin/free-pi-cli)。
     // 依赖 install:否则首次 `zig build test` 时产物不存在,那条测试静默
     // SkipZigTest —— 整条委托链路等于没测,却仍报「全部通过」。
     run_app_tests.step.dependOn(b.getInstallStep());

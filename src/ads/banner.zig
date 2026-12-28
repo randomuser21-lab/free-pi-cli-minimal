@@ -13,7 +13,6 @@ pub const BannerCallback = struct {
     func: *const fn (ctx: ?*anyopaque, click_url: ?[]const u8) void,
 };
 
-
 const PaintedBridge = struct {
     token: []const u8,
     user: ?style.PaintedCallback,

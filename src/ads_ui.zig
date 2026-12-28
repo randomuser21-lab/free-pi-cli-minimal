@@ -300,3 +300,180 @@ pub fn clientLocale(alloc: std.mem.Allocator) ?[]const u8 {
     }
     return out;
 }
+
+const AdFlowState = struct {
+    stop: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    next_count: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
+    imp_count: std.atomic.Value(usize) = std.atomic.Value(usize).init(0),
+    saw_turn_id: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    saw_tz: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    saw_locale: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    saw_ad_context: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    imp_body_ok: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+};
+
+fn adFlowServerMain(state: *AdFlowState) void {
+    const addr = std.Io.net.IpAddress.parseIp4("127.0.0.1", 18531) catch return;
+    var server = addr.listen(util.io, .{ .reuse_address = true }) catch return;
+    defer server.deinit(util.io);
+    util.setNonBlock(server.socket.handle);
+    var pfds = [_]std.posix.pollfd{.{ .fd = server.socket.handle, .events = std.posix.POLL.IN, .revents = 0 }};
+    while (!state.stop.load(.acquire)) {
+        const n = std.posix.poll(&pfds, 10) catch continue;
+        if (n == 0) continue;
+        const raw = std.os.linux.accept4(server.socket.handle, null, null, 0o2000000);
+        const rc = @as(isize, @bitCast(raw));
+        if (rc < 0) continue;
+        var conn = std.Io.net.Stream{ .socket = .{ .handle = @intCast(rc), .address = undefined } };
+        defer conn.close(util.io);
+        adFlowHandle(state, &conn) catch {};
+    }
+}
+
+fn adFlowHandle(state: *AdFlowState, conn: *std.Io.net.Stream) !void {
+    const alloc = std.heap.page_allocator;
+    var rbuf: [4096]u8 = undefined;
+    var wbuf: [4096]u8 = undefined;
+    var fin = conn.reader(util.io, &rbuf);
+    var fout = conn.writer(util.io, &wbuf);
+    var server = std.http.Server.init(&fin.interface, &fout.interface);
+    var req = try server.receiveHead();
+    const target = try alloc.dupe(u8, req.head.target);
+    defer alloc.free(target);
+    const is_next = std.mem.startsWith(u8, target, "/ads/next");
+    if (is_next) {
+        var it = req.iterateHeaders();
+        while (it.next()) |h| {
+            if (std.ascii.eqlIgnoreCase(h.name, "x-turn-id") and std.mem.eql(u8, h.value, "turn-123")) state.saw_turn_id.store(true, .release);
+            if (std.ascii.eqlIgnoreCase(h.name, "x-client-timezone") and std.mem.eql(u8, h.value, "Europe/Paris")) state.saw_tz.store(true, .release);
+            if (std.ascii.eqlIgnoreCase(h.name, "x-client-locale") and std.mem.eql(u8, h.value, "fr-FR")) state.saw_locale.store(true, .release);
+            if (std.ascii.eqlIgnoreCase(h.name, "x-ad-context") and std.mem.eql(u8, h.value, "ctx-abc")) state.saw_ad_context.store(true, .release);
+        }
+    }
+    var tbuf: [8192]u8 = undefined;
+    const reader = try req.readerExpectContinue(&tbuf);
+    const body = try reader.allocRemaining(alloc, .limited(64 * 1024));
+    defer alloc.free(body);
+    var resp: []const u8 = "{}";
+    if (is_next) {
+        const n = state.next_count.fetchAdd(1, .monotonic) + 1;
+        resp = if (n % 2 == 1)
+            "{\"ad_id\":\"ad-1\",\"click_token\":\"tok-1\",\"click_url\":\"https://example.com/1\",\"creative\":{\"headline\":\"H1\",\"body\":\"B1\",\"cta\":\"C1\",\"accent\":\"#fff\"},\"source\":\"own\"}"
+        else
+            "{\"ad_id\":\"ad-2\",\"click_token\":\"tok-2\",\"click_url\":\"https://example.com/2\",\"creative\":{\"headline\":\"H2\",\"body\":\"B2\",\"cta\":\"C2\",\"accent\":\"#000\"},\"source\":\"own\"}";
+    } else if (std.mem.startsWith(u8, target, "/ads/impression")) {
+        if (std.mem.indexOf(u8, body, "\"ad_id\":\"ad-2\"") != null and std.mem.indexOf(u8, body, "\"click_token\":\"tok-2\"") != null) {
+            state.imp_body_ok.store(true, .release);
+        }
+        _ = state.imp_count.fetchAdd(1, .monotonic);
+    }
+    try req.respond(resp, .{
+        .extra_headers = &.{.{ .name = "content-type", .value = "application/json" }},
+        .keep_alive = false,
+    });
+}
+
+fn waitFlag(flag: *const std.atomic.Value(bool), ms: usize) bool {
+    for (0..ms / 10) |_| {
+        if (flag.load(.acquire)) return true;
+        std.Io.sleep(util.io, .{ .nanoseconds = 10 * std.time.ns_per_ms }, .awake) catch {};
+    }
+    return flag.load(.acquire);
+}
+
+fn waitCount(counter: *const std.atomic.Value(usize), want: usize, ms: usize) bool {
+    for (0..ms / 10) |_| {
+        if (counter.load(.acquire) >= want) return true;
+        std.Io.sleep(util.io, .{ .nanoseconds = 10 * std.time.ns_per_ms }, .awake) catch {};
+    }
+    return counter.load(.acquire) >= want;
+}
+
+test "full ad flow: fetch numbering, headers, latest wins and impression after paint" {
+    const t = std.testing;
+    try util.testInit();
+    var state = AdFlowState{};
+    const th = try std.Thread.spawn(.{}, adFlowServerMain, .{&state});
+    defer {
+        state.stop.store(true, .release);
+        th.join();
+    }
+    var ready = false;
+    for (0..100) |_| {
+        const addr = std.Io.net.IpAddress.parseIp4("127.0.0.1", 18531) catch break;
+        var s = addr.connect(util.io, .{ .mode = .stream, .protocol = .tcp }) catch {
+            std.Io.sleep(util.io, .{ .nanoseconds = 10 * std.time.ns_per_ms }, .awake) catch {};
+            continue;
+        };
+        s.close(util.io);
+        ready = true;
+        break;
+    }
+    try t.expect(ready);
+
+    const base = "http://127.0.0.1:18531";
+    var pending = Pending{};
+    var dirty = std.atomic.Value(bool).init(false);
+
+    spawnFetch(&pending, &dirty, base, "tok", "sess", "0.1.0", null, "ctx-abc", .@"inline", null, true, "turn-123", "Europe/Paris", "fr-FR");
+    try t.expect(waitFlag(&pending.done, 3000));
+    {
+        pending.mu.lock(util.io) catch {};
+        defer pending.mu.unlock(util.io);
+        try t.expect(pending.ad != null);
+        try t.expectEqualStrings("ad-1", pending.ad.?.ad_id);
+        try t.expectEqualStrings("turn-123", pending.ad_turn_id.?);
+        try t.expect(pending.is_inline);
+        try t.expectEqual(@as(u64, 1), pending.applied_seq);
+    }
+    try t.expect(dirty.load(.acquire));
+    try t.expect(state.saw_turn_id.load(.acquire));
+    try t.expect(state.saw_tz.load(.acquire));
+    try t.expect(state.saw_locale.load(.acquire));
+    try t.expect(state.saw_ad_context.load(.acquire));
+    try t.expectEqual(@as(usize, 0), state.imp_count.load(.acquire));
+
+    pending.done.store(false, .release);
+    spawnFetch(&pending, &dirty, base, "tok", "sess", "0.1.0", null, "ctx-abc", .@"inline", null, false, "turn-456", "Europe/Paris", "fr-FR");
+    try t.expect(waitFlag(&pending.done, 3000));
+    {
+        pending.mu.lock(util.io) catch {};
+        defer pending.mu.unlock(util.io);
+        try t.expect(pending.ad != null);
+        try t.expectEqualStrings("ad-2", pending.ad.?.ad_id);
+        try t.expectEqual(@as(u64, 2), pending.applied_seq);
+    }
+
+    // A stale response (seq 1) arriving after seq 2 must be discarded.
+    const stale = std.heap.page_allocator.create(Args) catch return error.OutOfMemory;
+    stale.* = .{
+        .pending = &pending,
+        .dirty = &dirty,
+        .base_url = try dupePage(base),
+        .token = try dupePage("tok"),
+        .session_id = try dupePage("sess"),
+        .client_version = try dupePage("0.1.0"),
+        .gravity_context = null,
+        .ad_context = try dupePage("ctx-abc"),
+        .slot = .@"inline",
+        .trigger = null,
+        .is_inline = false,
+        .seq = 1,
+        .turn_id = try dupePage("turn-stale"),
+        .timezone = null,
+        .locale = null,
+    };
+    threadMain(stale);
+    {
+        pending.mu.lock(util.io) catch {};
+        defer pending.mu.unlock(util.io);
+        try t.expectEqualStrings("ad-2", pending.ad.?.ad_id);
+        try t.expectEqual(@as(u64, 2), pending.applied_seq);
+    }
+    try t.expectEqual(@as(usize, 0), state.imp_count.load(.acquire));
+
+    spawnImpression(base, "tok", "sess", "0.1.0", "ad-2", "tok-2", false, null, false);
+    try t.expect(waitCount(&state.imp_count, 1, 3000));
+    try t.expect(state.imp_body_ok.load(.acquire));
+    try t.expectEqual(@as(usize, 1), state.imp_count.load(.acquire));
+}

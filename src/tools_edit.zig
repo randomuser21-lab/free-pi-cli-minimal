@@ -237,12 +237,13 @@ pub fn toolMultiEdit(arena: std.mem.Allocator, args: []const u8) !Result {
         return .{ .content = "error: 'files' must be a non-empty array", .is_error = true };
     }
 
-    const Pending = struct { path: []const u8, disk_path: []const u8, content: []const u8, n_edits: usize };
+    const Pending = struct { path: []const u8, disk_path: []const u8, key: []const u8, content: []const u8, n_edits: usize };
     var pending = std.array_list.Managed(Pending).init(arena);
     for (files.array.items) |f| {
         if (f != .object) return .{ .content = "error: files entry must be an object", .is_error = true };
         const path = jstr(f, "path") orelse return .{ .content = "error: files entry missing 'path'", .is_error = true };
         const disk_path = resolvePath(arena, path);
+        const key = tpath.lexNorm(arena, disk_path);
         if (outsideWorkspace(arena, disk_path)) |err| return err;
         const edits = f.object.get("edits") orelse return .{
             .content = try std.fmt.allocPrint(arena, "error: {s}: missing 'edits' array", .{path}),
@@ -255,7 +256,7 @@ pub fn toolMultiEdit(arena: std.mem.Allocator, args: []const u8) !Result {
         // Même fichier listé deux fois : cumuler les éditions au lieu d'écraser.
         var existing_idx: ?usize = null;
         for (pending.items, 0..) |p, pi| {
-            if (std.mem.eql(u8, p.disk_path, disk_path)) {
+            if (std.mem.eql(u8, p.key, key)) {
                 existing_idx = pi;
                 break;
             }
@@ -298,7 +299,7 @@ pub fn toolMultiEdit(arena: std.mem.Allocator, args: []const u8) !Result {
             pending.items[pi].content = buf.items;
             pending.items[pi].n_edits += edits.array.items.len;
         } else {
-            try pending.append(.{ .path = path, .disk_path = disk_path, .content = buf.items, .n_edits = edits.array.items.len });
+            try pending.append(.{ .path = path, .disk_path = disk_path, .key = key, .content = buf.items, .n_edits = edits.array.items.len });
         }
     }
 

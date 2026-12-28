@@ -121,5 +121,3 @@ test "bus emit runs commands" {
     // 不匹配事件不执行
     try t.expect(std.mem.indexOf(u8, try std.Io.Dir.cwd().readFileAlloc(util.io, log, a, .limited(4096)), "turn_end") == null);
 }
-
-

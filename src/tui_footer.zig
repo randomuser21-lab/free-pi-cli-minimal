@@ -806,4 +806,3 @@ fn writeCardEdge(wr: *std.Io.Writer, left: []const u8, right: []const u8, inner:
     try wr.writeAll(right);
     try wr.writeAll(ANSI_RESET ++ "\n");
 }
-

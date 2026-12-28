@@ -2,7 +2,7 @@
 
 FreePi terminal coding agent, written in Zig. Lightweight native binary, instant startup, low CPU/RAM.
 
-## 安装
+## Install
 
 No Node, no Bun. The installer fetches this repo, builds the Zig binary and installs `free-pi-cli`:
 
@@ -11,87 +11,74 @@ curl -fsSL https://raw.githubusercontent.com/randomuser21-lab/free-pi-cli-minima
 ```
 
 Then run `free-pi-cli` (or `free-pi-cli login free-pi` for a GitHub device sign-in).
-The installer needs `git`, `curl`, `tar`; if Zig 0.16 is not installed it downloads Zig 0.16 into `~/.cache/free-pi-cli-zig`.
+The installer needs `git`, `curl`, `tar`; if Zig 0.16 is not installed it downloads Zig 0.16 into `~/.cache/free-pi-cli-zig` and verifies its SHA-256.
 The source is cached in `~/.cache/free-pi-cli-src`; rerun the same command to update.
 Install folder: `$FREEPI_INSTALL_DIR`, else the folder of an existing `free-pi-cli` on `PATH`, else `/usr/local/bin` if writable, else `~/.local/bin`.
 
-                # 默认 ReleaseFast;调试传 -Doptimize=Debug
-./zig-out/bin/piz --help
+Build from source:
+
+```sh
+zig build                       # ReleaseFast by default
+zig build -Doptimize=Debug      # debug build
+./zig-out/bin/free-pi-cli --help
 ```
 
-## 快速开始
+## Quick start
 
-密钥写 `~/.piz/auth.json`,或 `DEEPSEEK_API_KEY` / `ANTHROPIC_API_KEY` / `<PROVIDER>_API_KEY`:
+FreePi is the default provider. On the first run in a terminal, `free-pi-cli` asks for consent and starts a guest session automatically; `free-pi-cli login free-pi` signs in with GitHub for the larger daily allowance.
+
+Other providers use `~/.piz/auth.json`, `~/.piz/models.json`, or `<PROVIDER>_API_KEY`:
 
 ```json
 { "deepseek": { "type": "api_key", "key": "sk-..." } }
 ```
 
-```bash
+```sh
 cd ~/your-project
-piz                       # 交互,默认新会话
-piz -c                    # 续载该目录最近一次会话
-piz -p "解释构建流程"     # 一次性问答
-echo "总结这个文件" | piz -p
-piz web                   # 本地 Web UI
-piz doctor                # 体检:配置、沙箱、联网、git
+free-pi-cli                 # interactive, new session
+free-pi-cli -c              # continue the latest session in this directory
+free-pi-cli -p "explain the build"   # one-shot print mode
+echo "summarize this file" | free-pi-cli -p
+free-pi-cli doctor          # check config, network, git
 ```
 
-权限三档:默认全权(`-x`)、`--ask` 逐项问、`-r` 只读。`--sandbox workspace` 把 bash 关进 bwrap。`--plugin lsp` 本次开启可选插件;持久写 `~/.piz/settings.json` 的 `plugins` 数组。
+Permissions: `-x` (default, full access), `--ask` (ask before mutating/shell tools), `-r` (read-only). In print mode, `--ask` refuses tools that need confirmation.
 
-## 生态与扩展
+## Ads and credits
 
-三面机制,皆可免编译:
+On FreePi, the CLI shows a fixed ad banner above the editor and a credits line in the footer. Ad context is only sent after consent, is redacted for secrets, and is never sent for conversations on your own API key. `FREEPI_NO_GRAVITY_PIXEL=1` disables the Gravity pixel and ad context.
 
-- **JS/TS 扩展**:内嵌 QuickJS-ng,`~/.piz/extensions/` 与项目 `.piz/extensions/` 启动即装,pi 式写法直跑(见下)。
-- **资源包**:`piz pkg install <目录|git-url|name@marketplace>` 装 skills/prompts/AGENTS.md/前端插件,Git 仓库即 registry。
-- **Web 前端插件**:SDK v1——slots、`renderTool`、storage、事件总线。
+## Slash commands
 
-```ts
-// ~/.piz/extensions/hello.js
-export default function (pi: any) {
-  pi.registerCommand("hello", { handler: (a: string) => "hi " + a });
-  pi.registerTool({ name: "rand", description: "随机数", schema: {},
-    execute: async () => String(Math.random()) });
-  pi.on("agent_end", (e: any) => console.log?.(e.text));
-}
-```
+`/help` lists everything. Main ones: `/login`, `/logout`, `/model`, `/permissions`, `/think`, `/theme`, `/new`, `/sessions`, `/resume`, `/fork`, `/tree`, `/undo`, `/redo`, `/compact`, `/fast-compress`, `/plan`, `/queue`, `/memory`, `/usage`, `/status`, `/doctor`, `/diff`, `/log`, `/branch`, `/reload`, `/jobs`, `/workflow`, `/find`, `/paste`, `/refresh`, `/copy`, `/export`, `/dump`, `/clear`, `/quit`.
 
-ESM `import "./dep.mjs"`、TS 类型剥离、async handler、`pi.readFile/exec/fetch` 同步原语、TUI `/reload` 热重载。示例:[hello-tool.js](examples/extensions/)、[skill-pack](examples/skill-pack/)、[web-plugin](examples/web-plugin/)。全貌见 [生态](docs/ecosystem.md)。
+## Documentation
 
-## 文档
-
-从 [docs/index.md](docs/index.md) 开始。
+Start at [docs/index.md](docs/index.md).
 
 | | |
 |---|---|
-| [Usage](docs/usage.md) | 交互、斜杠命令、CLI、键位 |
-| [Tools](docs/tools.md) | 核心工具与可选扩展 |
-| [Configuration](docs/configuration.md) | 配置、provider、认证 |
-| [Web UI](docs/web-ui.md) | `piz web`、鉴权、HTTP、前端架构 |
-| [Plugins](docs/plugins.md) | 内置插件、钩子 |
-| [Packages](docs/packages.md) / [生态](docs/ecosystem.md) | 资源包规约 / 装包、写包、分发 |
-| [JS 扩展](docs/extensions-js.md) | QuickJS 窄桥:ESM/import/TS/async、fs/fetch、热重载 |
-| [Benchmarks](docs/benchmarks.md) | 占用实测全表 |
-| [Architecture](docs/architecture.md) | 模块、主链路、并发、Zig 0.16 |
+| [Usage](docs/usage.md) | Interactive mode, print mode, CLI, slash commands, keys |
+| [Tools](docs/tools.md) | Core tools and workspace confinement |
+| [Configuration](docs/configuration.md) | Config files, providers, FreePi auth, environment |
+| [Sessions](docs/sessions.md) | Session files, resume/fork/undo, compaction |
+| [Architecture](docs/architecture.md) | Modules, threads, main loop, ads pipeline |
+| [Modules](docs/modules.md) | Module rules and test layout |
+| [Benchmarks](docs/benchmarks.md) | Measured footprint and startup |
 
-## 与 pi 的关系
+## Relationship to pi
 
-配置目录是 `~/.piz`,不与 pi 共用。`settings.json` / `auth.json` / `models.json` / `AGENTS.md` 格式兼容,可以从 `~/.pi/agent` 拷过来;会话文件格式不兼容(见 [Sessions](docs/sessions.md#会话格式与-pi-的差异))。
+The config directory is `~/.piz` and is not shared with pi. `settings.json`, `auth.json`, `models.json` and `AGENTS.md` formats are compatible with pi and can be copied from `~/.pi/agent`; session files are not (see [Sessions](docs/sessions.md)).
 
-piz 做了 pi 明确不做的事:权限门、`/plan`、todo、任务委托、LSP、本地 Web UI。认 API key,也接 OpenRouter PKCE 与 Codex/xAI device-code;Claude Pro / ChatGPT Plus 订阅 OAuth 未接。
+## Development
 
-## 开发
-
-```bash
-zig build test            # 389 测试
-zig fmt src build.zig
+```sh
+zig build test                  # unit + e2e tests
+zig fmt build.zig src/
 ```
 
-改并发或委派前读 [Architecture](docs/architecture.md) 的约束;各模块禁则见 [modules.md](docs/modules.md)。改前端只动 `src/webui/*.ts`,`zig build web` 重产 `webui.js` 后再全量构建(嵌件陷阱,详见 web-ui.md#前端架构)。
+## License
 
-## 许可证
+[Apache-2.0](LICENSE). Copyright 2026 telagod.
 
-[Apache-2.0](LICENSE)。Copyright 2026 telagod。
-
-重写自 [pi](https://github.com/earendil-works/pi)(MIT,Copyright (c) 2025 Mario Zechner)。上游声明在 [NOTICE](NOTICE)。独立实现,没有逐字拷贝的代码。
+Rewritten from [pi](https://github.com/earendil-works/pi) (MIT, Copyright (c) 2025 Mario Zechner). Upstream notice in [NOTICE](NOTICE). Independent implementation, no verbatim copied code.

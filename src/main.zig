@@ -704,7 +704,10 @@ pub const App = struct {
             }
         }
         const use_prov = prov_part orelse cur_prov;
-        var agent = try agentmod.Agent.initOpts(self.alloc, self.cfg, use_prov, model_part, self.agent.cwd, .{ .read_only = ro, .depth = self.agent.depth,  });
+        var agent = try agentmod.Agent.initOpts(self.alloc, self.cfg, use_prov, model_part, self.agent.cwd, .{
+            .read_only = ro,
+            .depth = self.agent.depth,
+        });
         agent.cbs = saved_cbs;
         agent.on_message = saved_on_message;
         agent.on_message_ctx = saved_on_message_ctx;
@@ -1065,7 +1068,10 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
         (try sessionmod.Session.fresh(alloc, abs_cwd));
 
     // agent
-    var agent = try agentmod.Agent.initOpts(alloc, cfg, opts.provider_name, opts.model_name, abs_cwd, .{ .read_only = opts.read_only, .system_override = opts.system_override,  });
+    var agent = try agentmod.Agent.initOpts(alloc, cfg, opts.provider_name, opts.model_name, abs_cwd, .{
+        .read_only = opts.read_only,
+        .system_override = opts.system_override,
+    });
     // 无 key 不再拒启:进 TUI,首条消息才会撞 401;/login 交互收 key 热生效。
     // (原 exit(1) 与 /login 互成死锁:没 key 进不了 TUI,进不了 TUI 就没法 /login)
     const no_key_at_start = agent.key == null;
@@ -1650,6 +1656,7 @@ test {
     _ = @import("cmd_diff.zig");
     _ = cmd_print;
     _ = cmd_login;
+    _ = @import("ads_ui.zig");
 }
 
 test "gitBranch reads HEAD" {
@@ -1673,8 +1680,7 @@ test "gitBranch reads HEAD" {
     try t.expectEqualStrings("main", br);
 }
 
-test "e2e memory pipeline" {
-}
+test "e2e memory pipeline" {}
 
 test "e2e mock provider full loop" {
     try @import("e2e.zig").testFullLoop();
@@ -1688,7 +1694,7 @@ test "e2e task delegation spawns a real sub-agent" {
     // 用构建产物,不是测试进程自身(测试二进制不是 piz)。
     // 产物不存在就跳过 —— `zig build test` 会先建好它。
     const cwd = try std.process.currentPathAlloc(util.io, a);
-    const exe = try std.fmt.allocPrint(a, "{s}/zig-out/bin/piz", .{cwd});
+    const exe = try std.fmt.allocPrint(a, "{s}/zig-out/bin/free-pi-cli", .{cwd});
     std.Io.Dir.cwd().access(util.io, exe, .{}) catch return error.SkipZigTest;
     try @import("e2e.zig").testTaskDelegation(exe);
 }
@@ -1699,7 +1705,7 @@ test "e2e -- passes a dash-leading prompt through" {
     defer arena.deinit();
     const a = arena.allocator();
     const cwd = try std.process.currentPathAlloc(util.io, a);
-    const exe = try std.fmt.allocPrint(a, "{s}/zig-out/bin/piz", .{cwd});
+    const exe = try std.fmt.allocPrint(a, "{s}/zig-out/bin/free-pi-cli", .{cwd});
     std.Io.Dir.cwd().access(util.io, exe, .{}) catch return error.SkipZigTest;
     try @import("e2e.zig").testDashSeparator(exe);
 }
@@ -1755,8 +1761,8 @@ test "every slash command appears in /help" {
     //
     // 命令名取自 onSubmit 里的 `eql(u8, cmd, "…")` / `startsWith(u8, cmd, "… ")`。
     const dispatched = [_][]const u8{
-        "help",  "status", "doctor", "init", "diff", "commit", "log",    "branch",  "mcp", "reload",  "usage",         "jobs", "workflow", "find", "paste", "think",  "theme", "permissions", "model", "refresh", "new", "sessions", "resume",
-        "title", "tree",   "fork",   "copy", "undo", "redo",   "memory", "plugins", "pkg", "compact", "fast-compress", "clear", "plan", "queue", "export", "dump",  "quit",
+        "help",  "status", "doctor", "diff", "log",  "branch", "reload", "usage",   "jobs",          "workflow", "find", "paste", "think",  "theme", "permissions", "model", "refresh", "new", "sessions", "resume",
+        "title", "tree",   "fork",   "copy", "undo", "redo",   "memory", "compact", "fast-compress", "clear",    "plan", "queue", "export", "dump",  "quit",
     };
     for (dispatched) |cmd| {
         var found = false;

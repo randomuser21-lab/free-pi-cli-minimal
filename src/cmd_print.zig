@@ -153,7 +153,10 @@ pub fn runPrint(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []const u8, 
             (try sessionmod.Session.fresh(alloc, abs_cwd))
     else
         (try sessionmod.Session.fresh(alloc, abs_cwd));
-    var agent = try agentmod.Agent.initOpts(alloc, cfg, opts.provider_name, opts.model_name, abs_cwd, .{ .read_only = opts.read_only, .system_override = opts.system_override,  });
+    var agent = try agentmod.Agent.initOpts(alloc, cfg, opts.provider_name, opts.model_name, abs_cwd, .{
+        .read_only = opts.read_only,
+        .system_override = opts.system_override,
+    });
     // Même gate de permissions qu'en interactif : --ask / read-only / approvalMode.
     const approval: cfgmod.ApprovalMode = blk: {
         var mode = cfg.default_approval;

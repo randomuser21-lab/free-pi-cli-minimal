@@ -219,8 +219,6 @@ fn handleRequest(state: *MockState, conn: *std.Io.net.Stream) !void {
 
 /// 完整链路:e2e 测试。
 /// 记忆管线端到端:压缩摘要 → 写入 memories/*.md → 新会话注入 system_prompt(幂等)。
-
-
 pub fn testFullLoop() !void {
     const t = std.testing;
     try util.testInit();

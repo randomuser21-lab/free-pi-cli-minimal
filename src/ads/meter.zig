@@ -242,7 +242,8 @@ pub const MeterState = struct {
             };
             const expiry = if (m.credit_tiers and m.premium_expiring_credits != null and m.premium_expires_at_epoch != null)
                 try credits.premiumExpiryWarning(alloc, m.premium_expiring_credits.?, m.premium_expires_at_epoch.?, now_s, self.time_zone)
-            else null;
+            else
+                null;
             if (expiry) |e| {
                 const line = try style.renderWarningLine(alloc, e, theme);
                 const lines = try alloc.alloc([]u8, 1);
@@ -411,7 +412,6 @@ test "fallback lane keeps active reward status" {
     try std.testing.expect(std.mem.startsWith(u8, o.status.?, "\xe2\x98\x85 REWARD MODE"));
     try std.testing.expect(o.widget != null);
 }
-
 
 test "partial me without remaining_usd_today shows no daily-cap error" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);

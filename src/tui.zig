@@ -1020,7 +1020,8 @@ pub const Tui = struct {
                     while (j < self.cells.items.len and
                         self.cells.items[j].kind == .tool and
                         self.cells.items[j].tool != null and
-                        !emit.isWorkflowTool(self.cells.items[j].tool.?)) : (j += 1) {}
+                        !emit.isWorkflowTool(self.cells.items[j].tool.?)) : (j += 1)
+                    {}
                     var settled_end = j;
                     if (settled_end > i and self.cells.items[settled_end - 1].tool.?.status == .running) {
                         settled_end -= 1;
@@ -1077,7 +1078,7 @@ pub const Tui = struct {
             prev_kind = self.cells.items[ci].kind;
 
             if (plan.mode == .tool_group_head) {
-                const group_cells = self.cells.items[ci .. plan.group_end];
+                const group_cells = self.cells.items[ci..plan.group_end];
                 total_vis += emit.toolGroupRowCount(group_cells, w);
             } else {
                 const painted = paintedOf(self.cells.items[ci]);
@@ -1117,7 +1118,7 @@ pub const Tui = struct {
             if (emitted >= scroll_h) continue;
 
             if (plan.mode == .tool_group_head) {
-                const group_cells = self.cells.items[ci .. plan.group_end];
+                const group_cells = self.cells.items[ci..plan.group_end];
                 const n = emit.toolGroupRowCount(group_cells, w);
                 if (skip >= n) {
                     skip -= n;

@@ -245,7 +245,7 @@ fn deviceReport(alloc: std.mem.Allocator) ![]u8 {
     defer aw.deinit();
     var first = true;
     if (util.getEnv("TZ")) |tz| {
-       if (tz.len > 0 and tz[0] != ':') {
+        if (tz.len > 0 and tz[0] != ':') {
             try aw.writer.print("\"timezone\":{s}", .{try jsonStr(alloc, tz)});
             first = false;
         }

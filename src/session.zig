@@ -1637,6 +1637,48 @@ pub fn formatAge(buf: []u8, now_ns: i128, then_ns: i128) []const u8 {
     return std.fmt.bufPrint(buf, "{d}d", .{@divTrunc(sec, 86400)}) catch "now";
 }
 
-test {
-    // 单测主体在 session_tests.zig(原净尾 483 行);引回以保持 zig test 收集。
+test "session truncateTail and rewriteAll roundtrip" {
+    const t = std.testing;
+    try util.testInit();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const cwd_abs = try std.process.currentPathAlloc(util.io, a);
+    const dir = try std.fmt.allocPrint(a, "{s}/.zig-cache/tmp/{s}", .{ cwd_abs, tmp.sub_path });
+    const old_piz = if (util.getEnv("PIZ_DIR")) |v| try a.dupe(u8, v) else null;
+    try util.environ_map.?.put("PIZ_DIR", dir);
+    defer {
+        if (old_piz) |v| {
+            util.environ_map.?.put("PIZ_DIR", v) catch {};
+        } else {
+            _ = util.environ_map.?.swapRemove("PIZ_DIR");
+        }
+    }
+    var s = try Session.fresh(a, "/tmp/proj");
+    defer s.deinit();
+    try s.ensureMeta();
+    const msgs = [_]ai.Message{
+        .{ .role = "user", .content = "hello" },
+        .{ .role = "assistant", .content = "hi" },
+        .{ .role = "user", .content = "second" },
+        .{ .role = "assistant", .content = "reply" },
+    };
+    for (&msgs) |*m| try s.saveMessage(m);
+    const loaded = try s.loadMessages();
+    try t.expectEqual(@as(usize, 4), loaded.len);
+    try s.truncateTail(2);
+    const after = try s.loadMessages();
+    try t.expectEqual(@as(usize, 2), after.len);
+    try t.expectEqualStrings("hello", after[0].content);
+    const compacted = [_]ai.Message{
+        .{ .role = "user", .content = "summary" },
+        .{ .role = "assistant", .content = "ok" },
+    };
+    try s.rewriteAll(&compacted);
+    const rewritten = try s.loadMessages();
+    try t.expectEqual(@as(usize, 2), rewritten.len);
+    try t.expectEqualStrings("summary", rewritten[0].content);
+    try t.expectEqualStrings("ok", rewritten[1].content);
 }

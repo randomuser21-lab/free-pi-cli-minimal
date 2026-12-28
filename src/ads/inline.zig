@@ -8,7 +8,6 @@ const gravity = @import("gravity.zig");
 
 pub const INLINE_WIDGET_ID = "freepi-ad-inline";
 
-
 const PaintedBridge = struct {
     token: []const u8,
     user: ?style.PaintedCallback,

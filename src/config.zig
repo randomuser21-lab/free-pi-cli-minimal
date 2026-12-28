@@ -4,7 +4,6 @@ const std = @import("std");
 const util = @import("util.zig");
 const httpc = @import("httpc.zig");
 
-
 pub const Api = enum { openai_completions, anthropic_messages, openai_responses };
 
 /// prompt cache 保留档:none 全关 / short 默认 5 分钟 / long 一小时(Anthropic ttl=1h)。

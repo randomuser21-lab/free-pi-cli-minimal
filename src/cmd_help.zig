@@ -29,24 +29,14 @@ pub const USAGE =
     \\  -o, --output FMT  print 模式输出格式:text|json|jsonl(默认 text)
     \\      --system TEXT 自定义系统提示(替代默认)
     \\      --models     列出可用模型
-    \\      --plugin N   开启插件(可重复)
-    \\      --no-plugin N 关闭插件(可重复,撤钩/工具/schema)
-    \\      --plugins    列出全部内置插件与启用状态
     \\      --           之后的参数不再当选项(提示词以 '-' 开头时用)
-    \\  pkg 子命令: piz pkg install <path|git-url|name@repo> [-l] [-y] | piz pkg list | piz pkg update | piz pkg remove <name> [-l]
-    \\    (资源包:含 skills/、prompts/ 或 AGENTS.md 的目录;-l 安装到项目 .piz/packages)
-    \\    (-y 跳过生命周期钩子确认;包声明的钩子会以 bash -c 执行)
-    \\  web 子命令: piz web [--port N] [--no-open] [--token T | --no-token]
-    \\    (内置 Web UI;默认 127.0.0.1:5494 + 随机 token,URL 含 #token= 片段)
     \\  login 子命令: piz login [provider] [api-key] | piz login --list
     \\    (写 ~/.piz/auth.json;只收 API key,无 OAuth 订阅登录)
+    \\  logout 子命令: piz logout [provider] [--all]
+    \\    (清除 auth.json 凭据)
     \\  doctor 子命令: piz doctor
-    \\  init 子命令: piz init
-    \\    (工作区没有 AGENTS.md 时写一份脚手架,已有则不覆盖)
     \\  diff 子命令: piz diff
     \\    (git status -sb 与 diff --stat,不需开启 git-awareness)
-    \\  commit 子命令: piz commit [message]
-    \\    (只提交已暂存;无说明则预览;不自动 git add)
     \\  log 子命令: piz log [n]
     \\    (git log --oneline,默认 20 条,最多 50)
     \\  branch 子命令: piz branch
@@ -55,15 +45,9 @@ pub const USAGE =
     \\    (token 台账汇总,与 /usage 同源)
     \\  sessions 子命令: piz sessions
     \\    (本目录的会话清单,与 /sessions 同源)
-    \\  plugins 子命令: piz plugins
-    \\    (内置插件开关状态,与 /plugins 同源)
     \\  memory 子命令: piz memory
     \\    (查看跨会话 memory.md,与 /memory 同源)
-    \\  mcp 子命令: piz mcp
-    \\    (列出已配置 MCP server 与工具)
     \\  reload 子命令: piz reload
-    \\  evolve 子命令: piz evolve [task-id]
-    \\    (自演化修复:按缺陷报告定位根因、修复,跑绿 build/test 后提交)
     \\  -v, --version    版本
     \\  -h, --help       帮助
     \\
@@ -153,15 +137,11 @@ pub const SLASH_ITEMS = [_]HelpItem{
     .{ .cmd = "/logout", .desc = "clear API key (/logout <p> | --all)" },
     .{ .cmd = "/status", .desc = "session card" },
     .{ .cmd = "/doctor", .desc = "environment health check" },
-    .{ .cmd = "/init", .desc = "write AGENTS.md if missing" },
     .{ .cmd = "/diff", .desc = "git status + diffstat" },
-    .{ .cmd = "/commit [msg]", .desc = "commit staged files only" },
     .{ .cmd = "/log [n]", .desc = "git log --oneline (default 20)" },
     .{ .cmd = "/branch", .desc = "current and recent git branches" },
-    .{ .cmd = "/mcp", .desc = "list MCP servers" },
     .{ .cmd = "/reload", .desc = "reload settings.json" },
     .{ .cmd = "/usage", .desc = "token ledger" },
-    .{ .cmd = "/extensions", .desc = "loaded JS extensions" },
     .{ .cmd = "/jobs", .desc = "running / background jobs" },
     .{ .cmd = "/jobs kill <pid>", .desc = "kill a tracked job" },
     .{ .cmd = "/workflow", .desc = "workflow status & output" },
@@ -182,8 +162,6 @@ pub const SLASH_ITEMS = [_]HelpItem{
     .{ .cmd = "/undo", .desc = "undo last turn" },
     .{ .cmd = "/redo", .desc = "resend last input" },
     .{ .cmd = "/memory", .desc = "cross-session memory" },
-    .{ .cmd = "/plugins [on|off name]", .desc = "list or toggle plugins" },
-    .{ .cmd = "/pkg", .desc = "installed packages" },
     .{ .cmd = "/compact", .desc = "snapcompact (no LLM)" },
     .{ .cmd = "/fast-compress", .desc = "fast-compress status" },
     .{ .cmd = "/clear", .desc = "clear and start over" },
@@ -341,18 +319,20 @@ test "writeCatalogJson lists unique slash names" {
     defer aw.deinit();
     try writeCatalogJson(a, &aw.writer);
     try t.expect(std.mem.indexOf(u8, aw.written(), "\"/help\"") != null);
-    try t.expect(std.mem.indexOf(u8, aw.written(), "\"/pkg\"") != null);
-    try t.expect(std.mem.indexOf(u8, aw.written(), "\"/plugins\"") != null);
+    try t.expect(std.mem.indexOf(u8, aw.written(), "\"/model\"") != null);
+    try t.expect(std.mem.indexOf(u8, aw.written(), "\"/pkg\"") == null);
+    try t.expect(std.mem.indexOf(u8, aw.written(), "\"/plugins\"") == null);
     const jobs = std.mem.count(u8, aw.written(), "\"/jobs\"");
     try t.expectEqual(@as(usize, 1), jobs);
     try t.expect(std.mem.indexOf(u8, aw.written(), "\"keys\":") != null);
     try t.expect(std.mem.indexOf(u8, aw.written(), "Ctrl+T") != null);
 }
 
-test "USAGE lists print web pkg login" {
+test "USAGE lists print and login without removed commands" {
     const t = std.testing;
     try t.expect(std.mem.indexOf(u8, USAGE, "--print") != null);
-    try t.expect(std.mem.indexOf(u8, USAGE, "piz web") != null);
-    try t.expect(std.mem.indexOf(u8, USAGE, "piz pkg") != null);
     try t.expect(std.mem.indexOf(u8, USAGE, "piz login") != null);
+    try t.expect(std.mem.indexOf(u8, USAGE, "piz web") == null);
+    try t.expect(std.mem.indexOf(u8, USAGE, "piz pkg") == null);
+    try t.expect(std.mem.indexOf(u8, USAGE, "--plugin") == null);
 }
