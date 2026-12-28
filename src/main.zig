@@ -992,7 +992,7 @@ pub fn main(init: std.process.Init) !void {
         } else if (std.mem.eql(u8, arg, "--trust-project") or std.mem.eql(u8, arg, "--trust")) {
             opts.trust_project = true;
         } else if (std.mem.eql(u8, arg, "-v") or std.mem.eql(u8, arg, "--version")) {
-            std.debug.print("piz v{s}\n", .{VERSION});
+            std.debug.print("free-pi-cli v{s}\n", .{VERSION});
             std.process.exit(0);
         } else if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
             std.debug.print("{s}", .{HELP});
