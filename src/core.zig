@@ -18,6 +18,7 @@ pub const model_picker = @import("model_picker.zig");
 pub const browser = @import("browser.zig");
 pub const ads = @import("ads/ads.zig");
 pub const freepi_auth = @import("freepi_auth.zig");
+pub const catalog = @import("catalog.zig");
 pub const rg = @import("rg.zig");
 pub const fff = @import("fff.zig");
 
@@ -48,6 +49,7 @@ test {
     _ = @import("browser.zig");
     _ = @import("ads/ads.zig");
     _ = @import("freepi_auth.zig");
+    _ = @import("catalog.zig");
     _ = @import("rg.zig");
     _ = @import("fff.zig");
 }

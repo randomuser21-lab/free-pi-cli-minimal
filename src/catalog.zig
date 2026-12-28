@@ -1,0 +1,178 @@
+// catalog.zig — GET /client-version : version gates + catalogue de modèles FreePi.
+const std = @import("std");
+const util = @import("util.zig");
+const httpc = @import("httpc.zig");
+const cfgmod = @import("config.zig");
+
+pub const CLI_VERSION = "0.6.46";
+
+pub const Model = struct {
+    id: []const u8,
+    name: []const u8,
+    section: ?[]const u8 = null,
+    display_name: ?[]const u8 = null,
+    access: cfgmod.Access = .unknown,
+    usage_x: ?[]const u8 = null,
+    unavailable: bool = false,
+    healthy: ?bool = null,
+    vision: ?bool = null,
+    checkpoint: ?[]const u8 = null,
+};
+
+pub const Catalog = struct {
+    min: []const u8 = "0.0.0",
+    latest: []const u8 = "0.0.0",
+    model: ?[]const u8 = null,
+    default_model: ?[]const u8 = null,
+    notice: ?[]const u8 = null,
+    models: []const Model = &.{},
+};
+
+pub const Action = enum { ok, notice, block };
+pub const Check = struct { action: Action = .ok, cat: Catalog = .{}, failed: bool = false };
+
+fn parseSemver(s: []const u8) [3]u64 {
+    var out = [3]u64{ 0, 0, 0 };
+    var it = std.mem.splitScalar(u8, s, '.');
+    var i: usize = 0;
+    while (it.next()) |part| : (i += 1) {
+        if (i >= 3) break;
+        const clean = if (std.mem.indexOfAny(u8, part, "-+")) |d| part[0..d] else part;
+        out[i] = std.fmt.parseInt(u64, clean, 10) catch 0;
+    }
+    return out;
+}
+
+/// -1 si a < b, 0 si égal, 1 si a > b.
+pub fn compareVersions(a: []const u8, b: []const u8) i8 {
+    const va = parseSemver(a);
+    const vb = parseSemver(b);
+    for (0..3) |i| {
+        if (va[i] < vb[i]) return -1;
+        if (va[i] > vb[i]) return 1;
+    }
+    return 0;
+}
+
+fn strField(o: std.json.ObjectMap, key: []const u8) ?[]const u8 {
+    const v = o.get(key) orelse return null;
+    return if (v == .string) v.string else null;
+}
+
+fn boolField(o: std.json.ObjectMap, key: []const u8) ?bool {
+    const v = o.get(key) orelse return null;
+    return if (v == .bool) v.bool else null;
+}
+
+pub fn parse(alloc: std.mem.Allocator, body: []const u8) ?Catalog {
+    const parsed = std.json.parseFromSlice(std.json.Value, alloc, body, .{}) catch return null;
+    if (parsed.value != .object) return null;
+    const o = parsed.value.object;
+    var cat = Catalog{};
+    if (strField(o, "min")) |v| cat.min = v;
+    if (strField(o, "latest")) |v| cat.latest = v;
+    cat.model = strField(o, "model");
+    cat.default_model = strField(o, "default_model");
+    cat.notice = strField(o, "notice");
+    if (o.get("models")) |mv| {
+        if (mv == .array) {
+            var list = std.array_list.Managed(Model).init(alloc);
+            for (mv.array.items) |item| {
+                if (item != .object) continue;
+                const mo = item.object;
+                const id = strField(mo, "id") orelse continue;
+                const name = strField(mo, "name") orelse id;
+                var m = Model{ .id = id, .name = name };
+                m.section = strField(mo, "section");
+                m.display_name = strField(mo, "display_name");
+                if (strField(mo, "access")) |acc| {
+                    if (std.mem.eql(u8, acc, "free_unlimited")) m.access = .free_unlimited else if (std.mem.eql(u8, acc, "free")) m.access = .free else if (std.mem.eql(u8, acc, "premium_only")) m.access = .premium_only;
+                }
+                if (mo.get("usage_x")) |uv| {
+                    if (uv == .string) m.usage_x = uv.string;
+                }
+                m.unavailable = boolField(mo, "unavailable") orelse false;
+                m.healthy = boolField(mo, "healthy");
+                m.vision = boolField(mo, "vision");
+                m.checkpoint = strField(mo, "checkpoint");
+                list.append(m) catch break;
+            }
+            cat.models = list.toOwnedSlice() catch &.{};
+        }
+    }
+    return cat;
+}
+
+pub fn fetch(alloc: std.mem.Allocator, base: []const u8, jwt: ?[]const u8) ?Catalog {
+    const url = std.fmt.allocPrint(alloc, "{s}/client-version", .{base}) catch return null;
+    var headers = std.array_list.Managed(httpc.Header).init(alloc);
+    if (jwt) |tok| {
+        if (tok.len > 0) {
+            headers.append(.{ .name = "authorization", .value = std.fmt.allocPrint(alloc, "Bearer {s}", .{tok}) catch return null }) catch return null;
+        }
+    }
+    const body = httpc.getBytes(alloc, url, headers.items) catch return null;
+    return parse(alloc, body);
+}
+
+pub fn check(alloc: std.mem.Allocator, base: []const u8, jwt: ?[]const u8, cli_version: []const u8) Check {
+    const cat = fetch(alloc, base, jwt) orelse return .{ .failed = true };
+    var c = Check{ .cat = cat };
+    if (compareVersions(cli_version, cat.min) < 0) {
+        c.action = .block;
+    } else if (compareVersions(cli_version, cat.latest) < 0) {
+        c.action = .notice;
+    }
+    return c;
+}
+
+/// Remplace les modèles du provider free-pi par le catalogue serveur.
+pub fn applyToConfig(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cat: Catalog) void {
+    if (cat.models.len == 0) return;
+    for (cfg.providers) |*p| {
+        if (!std.mem.eql(u8, p.name, "free-pi")) continue;
+        var ids = std.array_list.Managed([]const u8).init(alloc);
+        var metas = std.array_list.Managed(cfgmod.ModelMeta).init(alloc);
+        for (cat.models) |m| {
+            ids.append(m.id) catch continue;
+            const meta = cfgmod.ModelMeta{
+                .context_window = 850_000,
+                .max_output = 64_000,
+                .reasoning = true,
+                .vision = m.vision,
+                .access = m.access,
+                .usage_x = m.usage_x,
+                .display_name = m.display_name orelse m.name,
+                .healthy = m.healthy,
+            };
+            metas.append(meta) catch continue;
+        }
+        p.models = ids.toOwnedSlice() catch p.models;
+        p.model_metas = metas.toOwnedSlice() catch p.model_metas;
+        break;
+    }
+    if (cat.default_model) |dm| {
+        cfg.default_model = dm;
+    }
+}
+
+test "version compare" {
+    try std.testing.expectEqual(@as(i8, -1), compareVersions("0.6.45", "0.6.46"));
+    try std.testing.expectEqual(@as(i8, 0), compareVersions("0.6.46", "0.6.46"));
+    try std.testing.expectEqual(@as(i8, 1), compareVersions("1.0.0", "0.9.9"));
+}
+
+test "parse catalog payload" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const body =
+        \\{"min":"0.6.40","latest":"0.6.50","default_model":"deepseek/deepseek-v4-flash","notice":"hi","models":[{"id":"deepseek/deepseek-v4-flash","name":"DS","access":"free","usage_x":"0.2","vision":false},{"id":"claude/x","name":"Claude","access":"premium_only","healthy":false}]}
+    ;
+    const cat = parse(a, body).?;
+    try std.testing.expectEqualStrings("0.6.40", cat.min);
+    try std.testing.expectEqualStrings("deepseek/deepseek-v4-flash", cat.default_model.?);
+    try std.testing.expectEqual(@as(usize, 2), cat.models.len);
+    try std.testing.expectEqual(cfgmod.Access.premium_only, cat.models[1].access);
+    try std.testing.expectEqual(false, cat.models[1].healthy.?);
+}

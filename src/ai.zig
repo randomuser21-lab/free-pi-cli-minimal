@@ -115,6 +115,11 @@ pub fn run(
     var headers = std.array_list.Managed(httpc.Header).init(alloc);
     defer headers.deinit();
     if (key) |k| try headers.append(.{ .name = "Authorization", .value = try std.fmt.allocPrint(alloc, "Bearer {s}", .{k}) });
+    if (std.mem.eql(u8, provider.name, "free-pi")) {
+        if (options.session_id) |sid| try headers.append(.{ .name = "x-session-id", .value = sid });
+        if (options.client_version) |cv| try headers.append(.{ .name = "x-client-version", .value = cv });
+        try headers.append(.{ .name = "x-ad-context", .value = options.ad_context orelse "none" });
+    }
 
     const FdWrap = struct {
         cbs: *const Callbacks,

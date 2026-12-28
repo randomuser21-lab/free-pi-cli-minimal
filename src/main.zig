@@ -22,7 +22,7 @@ const app_views = @import("app_views.zig");
 const app_worker = @import("app_worker.zig");
 const runopts = @import("runopts.zig");
 
-pub const VERSION = "0.1.0";
+pub const VERSION = "0.6.46";
 
 const StatusRow = struct {
     version: []const u8,
@@ -1043,6 +1043,27 @@ pub fn main(init: std.process.Init) !void {
     defer cfg.deinit();
     try cfg.load();
     cfg.warnBroken();
+    // Catalogue + gate de version FreePi (best-effort, uniquement si le provider existe).
+    var has_freepi = false;
+    for (cfg.providers) |pp| {
+        if (std.mem.eql(u8, pp.name, "free-pi")) has_freepi = true;
+    }
+    if (has_freepi) {
+        const catmod = @import("core").catalog;
+        const fa = @import("core").freepi_auth;
+        const ca = cfg.allocator();
+        const base = fa.baseUrl(ca);
+        const jwt = fa.loadJwt(ca) catch null;
+        const chk = catmod.check(ca, base, jwt, catmod.CLI_VERSION);
+        if (!chk.failed) {
+            if (chk.action == .block) {
+                std.debug.print("Freepi requires CLI v{s} (this is v{s}). Update free-pi-cli.\n", .{ chk.cat.min, catmod.CLI_VERSION });
+                std.process.exit(1);
+            }
+            catmod.applyToConfig(ca, &cfg, chk.cat);
+            if (chk.cat.notice) |n| std.debug.print("{s}\n", .{n});
+        }
+    }
 
     if (opts.async_run) {
         // 原始 argv(含 argv[0]),runAsync 重建用

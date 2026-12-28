@@ -379,6 +379,18 @@ pub fn stubToolResultsForTest(agent: *Agent, calls: []const ai.ToolCall) !void {
     try stubToolResults(agent, calls);
 }
 
+fn makeSessionId(alloc: std.mem.Allocator) ![]const u8 {
+    var bytes: [16]u8 = undefined;
+    std.Io.random(util.io, &bytes);
+    const hex = "0123456789abcdef";
+    var out: [32]u8 = undefined;
+    for (bytes, 0..) |b, i| {
+        out[i * 2] = hex[b >> 4];
+        out[i * 2 + 1] = hex[b & 0x0f];
+    }
+    return alloc.dupe(u8, &out);
+}
+
 pub const Agent = struct {
     alloc: std.mem.Allocator,
     cfg: *cfgmod.Config,
@@ -389,6 +401,7 @@ pub const Agent = struct {
     cwd: []const u8,
     messages: std.array_list.Managed(ai.Message),
     system_prompt: []const u8,
+    session_id: []const u8 = "",
     /// 会话标题(web UI 展示;kimi /title 式);null = 未命名
     title: ?[]const u8 = null,
     /// 最近一轮请求的真实 usage(压缩决策依据;null = 无数据)
@@ -486,6 +499,7 @@ pub const Agent = struct {
             .cwd = cwd,
             .messages = try newMsgList(alloc),
             .system_prompt = system_prompt,
+            .session_id = try makeSessionId(alloc),
             .read_only = opts.read_only,
             .tool_allow = opts.tool_allow,
             .depth = opts.depth,
@@ -583,6 +597,8 @@ pub const Agent = struct {
         o.thinking_budgets = self.cfg.thinking_budgets;
         o.max_output = meta.max_output;
         o.cache_retention = self.cfg.cache_retention;
+        o.session_id = self.session_id;
+        o.client_version = @import("catalog.zig").CLI_VERSION;
         // 环境变量优先于 settings(对齐上游 PI_CACHE_RETENTION)。
         if (util.getEnv("PIZ_CACHE_RETENTION")) |s| {
             if (cfgmod.CacheRetention.parse(s)) |r| o.cache_retention = r;

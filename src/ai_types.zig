@@ -75,4 +75,7 @@ pub const Options = struct {
     max_output: u32 = 0,
     callbacks: Callbacks = .{},
     retry_policy: httpc.RetryPolicy = .{},
+    session_id: ?[]const u8 = null,
+    client_version: ?[]const u8 = null,
+    ad_context: ?[]const u8 = null,
 };
