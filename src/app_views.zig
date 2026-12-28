@@ -62,6 +62,8 @@ pub fn showWelcome(app: *App, n_msgs: usize) void {
 
 pub fn replaceSession(app: *App) !void {
     const next = try sessionmod.Session.fresh(app.alloc, app.agent.cwd);
+    app.clearAd();
+    _ = app.agent.turn_state.startTurn(util.io);
     app.agent.messages.clearRetainingCapacity();
     app.tui.clearScroll();
     app.sess.deinit();
@@ -184,6 +186,7 @@ pub fn redoLast(app: *App) void {
         return;
     }
     tuiOk("tui.user", app.tui.appendUser(app.last_line));
+    app.beginUserMessage(app.last_line);
     main_mod.spawnWorker(app, app.last_line, false);
 }
 

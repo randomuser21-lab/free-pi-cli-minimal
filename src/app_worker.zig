@@ -223,6 +223,7 @@ pub fn onSubmit(tui: *tui_mod.Tui, line: []const u8) anyerror!void {
                 const old = app.last_line;
                 app.last_line = app.alloc.dupe(u8, rendered) catch rendered;
                 if (old.len > 0 and old.ptr != rendered.ptr) app.alloc.free(old);
+                app.beginUserMessage(rendered);
                 spawnWorker(app, rendered, false);
                 return;
             }
@@ -262,15 +263,14 @@ pub fn onSubmit(tui: *tui_mod.Tui, line: []const u8) anyerror!void {
             tuiOk("tui.wr", bw.writer.print("→ 待发 {d}  {s}", .{ app.queue.items.len, head }));
         if (keep_img) tuiOk("tui.wr", bw.writer.writeAll("  [image]"));
         tuiNote(app, "\x1b[2m", bw.written());
+        // Un message en file est un nouveau message utilisateur : une pub par message.
+        app.beginUserMessage(line);
         return;
     }
     tuiOk("tui.user", app.tui.appendUser(shownUser(app.alloc, expanded, keep_img)));
     maybeAutoTitle(app, expanded);
-    _ = app.agent.turn_state.startTurn(util.io);
-    const is_freepi = std.mem.eql(u8, app.agent.provider.name, "free-pi");
-    app.agent.turn_state.setByoRun(!is_freepi);
     // Le contexte publicitaire reçoit le message saisi, avant insertion des fichiers (@./.env).
-    app.spawnAds(.banner, .user_message, line);
+    app.beginUserMessage(line);
     {
         var ea = util.Arena.init(app.alloc);
         defer ea.deinit();
@@ -362,6 +362,22 @@ pub fn saveLogin(app: *App, name: []const u8, key: []const u8) void {
     const cur = if (std.mem.eql(u8, app.agent.provider.name, name)) "(当前 provider,已热生效)" else "";
     tuiOk("tui.wr", bw.writer.print("saved {s} in auth.json {s}", .{ name, cur }));
     tuiNote(app, "\x1b[2m", bw.written());
+    if (std.mem.eql(u8, name, "free-pi") and std.mem.eql(u8, app.agent.provider.name, "free-pi")) {
+        app.refreshFreepiCredits();
+        if (app.ads_consent_ok) {
+            if (app.ads_gravity) |*g| {
+                _ = g.updateToken(key_t) catch false;
+            } else {
+                app.ads_gravity = @import("core").ads.gravity.GravityPixel.init(app.alloc, key_t, util.environ_map, util.io) catch null;
+                if (app.ads_gravity) |*g| g.setSize(app.tui.width, app.tui.height);
+            }
+        }
+        _ = app.agent.turn_state.startTurn(util.io);
+        app.ads_launch_unused = true;
+        app.ads_launch_at_ms = App.adNowMs();
+        app.ads_launch_key = app.alloc.dupe(u8, key_t) catch null;
+        app.spawnAds(.banner, .launch, null);
+    }
     app.refreshFooter();
 }
 
@@ -374,6 +390,7 @@ pub fn logoutLogin(app: *App, rest: []const u8) void {
         };
         for (app.cfg.providers) |*p| p.api_key = null;
         app.agent.key = null;
+        app.clearFreepiState();
         tuiNote(app, "\x1b[2m", "cleared all credentials in auth.json");
         app.refreshFooter();
         return;
@@ -389,6 +406,7 @@ pub fn logoutLogin(app: *App, rest: []const u8) void {
         if (std.mem.eql(u8, p.name, rest)) p.api_key = null;
     }
     if (std.mem.eql(u8, app.agent.provider.name, rest)) app.agent.key = null;
+    if (std.mem.eql(u8, rest, "free-pi")) app.clearFreepiState();
     var bw = std.Io.Writer.Allocating.init(app.alloc);
     defer bw.deinit();
     tuiOk("tui.wr", bw.writer.print("cleared {s} from auth.json", .{rest}));
@@ -538,12 +556,14 @@ pub fn tuiOnTick(ctx: ?*anyopaque) void {
                 tuiNote(app, "\x1b[31m", "!cmd queue failed — message not queued");
                 continue;
             }
+            app.beginUserMessage(msg);
             var bw = std.Io.Writer.Allocating.init(app.alloc);
             defer bw.deinit();
             tuiOk("tui.wr", bw.writer.print("→ 待发  !{s}", .{br.cmd}));
             tuiNote(app, "\x1b[2m", bw.written());
             continue;
         }
+        app.beginUserMessage(msg);
         spawnWorker(app, msg, false);
     }
 }

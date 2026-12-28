@@ -336,7 +336,9 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
         const full_line = try std.fmt.allocPrint(app.alloc, "/{s}", .{cmd});
         defer app.alloc.free(full_line);
         tuiOk("tui.user", app.tui.appendUser(full_line));
-        main_mod.spawnWorker(app, try std.fmt.allocPrint(app.alloc, "Create a detailed step-by-step plan for: {s}. Write the plan to PLAN.md in the project root, then briefly state you are ready to execute it.", .{goal}), false);
+        const plan_prompt = try std.fmt.allocPrint(app.alloc, "Create a detailed step-by-step plan for: {s}. Write the plan to PLAN.md in the project root, then briefly state you are ready to execute it.", .{goal});
+        app.beginUserMessage(plan_prompt);
+        main_mod.spawnWorker(app, plan_prompt, false);
         return true;
     }
     if (std.mem.eql(u8, cmd, "export") or std.mem.eql(u8, cmd, "dump")) {

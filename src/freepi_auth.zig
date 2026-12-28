@@ -536,6 +536,36 @@ pub fn runLogin(alloc: std.mem.Allocator) !void {
     }
 }
 
+/// Premier lancement FreePi : consentement (TTY) puis session invité.
+/// Retourne le JWT existant ou celui de la nouvelle session invité ; null si
+/// l'utilisateur refuse, si stdin n'est pas un TTY sans consentement, ou si
+/// le serveur refuse l'invité (l'utilisateur peut alors lancer `login free-pi`).
+pub fn ensureSession(alloc: std.mem.Allocator) !?[]u8 {
+    const base = baseUrl(alloc);
+    if (try loadJwt(alloc)) |jwt| return jwt;
+    if (!hasConsentReceipt(alloc)) {
+        if (!util.stdinIsTty()) {
+            std.debug.print("{s}\n", .{NON_INTERACTIVE_CONSENT_TEXT});
+            return null;
+        }
+        if (!promptConsent(alloc)) {
+            std.debug.print("Declined. Freepi needs consent to run.\n", .{});
+            return null;
+        }
+        try saveConsentReceipt(alloc);
+    }
+    const g = startGuestSession(alloc, base) catch |e| {
+        switch (e) {
+            AuthError.RegionUnavailable => std.debug.print("Freepi is not available in your region.\n", .{}),
+            AuthError.GuestUnavailable => std.debug.print("Guest session unavailable — run `free-pi-cli login free-pi` to sign in.\n", .{}),
+            else => std.debug.print("Could not start a guest session ({s}) — run `free-pi-cli login free-pi` to sign in.\n", .{@errorName(e)}),
+        }
+        return null;
+    };
+    try saveJwt(alloc, g.token, base);
+    return try alloc.dupe(u8, g.token);
+}
+
 test "parseConsentAnswer" {
     try std.testing.expect(parseConsentAnswer("y"));
     try std.testing.expect(parseConsentAnswer("YES"));

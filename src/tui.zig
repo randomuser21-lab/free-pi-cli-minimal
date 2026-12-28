@@ -195,7 +195,7 @@ fn composerSkip(cursor_row: usize, view_rows: usize) usize {
 
 /// 文档流里 composer 顶行(1-based)。nvis=已画消息行,skip=0 时即屏上顶行。
 pub fn composerTopRow(nvis: usize, bottom: BottomPane) usize {
-    return nvis + bottom.working_rows + bottom.perm_rows + bottom.picker_rows + bottom.slash_rows + bottom.gap_rows + 1;
+    return nvis + bottom.working_rows + bottom.perm_rows + bottom.picker_rows + bottom.slash_rows + bottom.banner_rows + bottom.gap_rows + 1;
 }
 
 pub fn composerInputRow(top: usize, bottom: BottomPane, cursor_row: usize) usize {
@@ -211,6 +211,7 @@ pub const BottomPane = struct {
     perm_rows: usize = 0,
     picker_rows: usize = 0,
     slash_rows: usize = 0,
+    banner_rows: usize = 0,
     composer_rows: usize = 0,
     footer_rows: usize = 0,
     footer_ident_rows: usize = 1,
@@ -221,7 +222,7 @@ pub const BottomPane = struct {
     comp_inner: usize = 1,
 
     pub fn height(self: BottomPane) usize {
-        return self.working_rows + self.perm_rows + self.picker_rows + self.slash_rows + self.composer_rows + self.footer_rows + self.gap_rows;
+        return self.working_rows + self.perm_rows + self.picker_rows + self.slash_rows + self.banner_rows + self.composer_rows + self.footer_rows + self.gap_rows;
     }
 };
 
@@ -250,6 +251,8 @@ pub const Tui = struct {
     footer_cwd: std.array_list.Managed(u8),
     footer_branch: std.array_list.Managed(u8),
     footer_session: std.array_list.Managed(u8),
+    footer_credits: std.array_list.Managed(u8),
+    ad_banner: std.array_list.Managed(u8),
     footer_used: usize = 0,
     footer_tok_in: u64 = 0,
     footer_tok_out: u64 = 0,
@@ -350,6 +353,8 @@ pub const Tui = struct {
             .footer_cwd = std.array_list.Managed(u8).init(alloc),
             .footer_branch = std.array_list.Managed(u8).init(alloc),
             .footer_session = std.array_list.Managed(u8).init(alloc),
+            .footer_credits = std.array_list.Managed(u8).init(alloc),
+            .ad_banner = std.array_list.Managed(u8).init(alloc),
             .history_path = hist_path,
             .file_arena = file_arena,
         };
@@ -369,6 +374,8 @@ pub const Tui = struct {
         self.footer_cwd.deinit();
         self.footer_branch.deinit();
         self.footer_session.deinit();
+        self.footer_credits.deinit();
+        self.ad_banner.deinit();
         self.file_arena.deinit();
         self.alloc.destroy(self.file_arena);
         self.alloc.free(self.history_path);
@@ -805,10 +812,11 @@ pub const Tui = struct {
         self.dirty.store(true, .release);
     }
 
-    /// Slot bannière pub (une seule carte, remplacée à chaque pub ou effacée si vide).
+    /// Bandeau pub fixe au-dessus de l'éditeur (remplacé à chaque pub ou effacé si vide).
     pub fn setAdBanner(self: *Tui, s: []const u8) !void {
         self.mutex.lock(util.io) catch {};
         defer self.mutex.unlock(util.io);
+        // Purge d'éventuelles anciennes cellules bannière (ancien rendu dans le flux).
         var i: usize = self.cells.items.len;
         while (i > 0) {
             i -= 1;
@@ -817,12 +825,18 @@ pub const Tui = struct {
                 _ = self.cells.orderedRemove(i);
             }
         }
-        if (s.len > 0) {
-            var cell = try self.pushCell(.chrome);
-            cell.is_banner = true;
-            try cell.text.appendSlice(s);
-        }
+        self.ad_banner.clearRetainingCapacity();
+        if (s.len > 0) try self.ad_banner.appendSlice(s);
         self.dirty.store(true, .release);
+    }
+
+    pub fn bannerRows(self: *const Tui) usize {
+        if (self.ad_banner.items.len == 0) return 0;
+        var rows: usize = 1;
+        for (self.ad_banner.items) |c| {
+            if (c == '\n') rows += 1;
+        }
+        return rows;
     }
 
     pub fn setStatus(self: *Tui, style: []const u8, s: []const u8) !void {
@@ -847,6 +861,8 @@ pub const Tui = struct {
         try self.footer_branch.appendSlice(ident.branch);
         self.footer_session.clearRetainingCapacity();
         try self.footer_session.appendSlice(ident.session);
+        self.footer_credits.clearRetainingCapacity();
+        try self.footer_credits.appendSlice(ident.credits);
         self.footer_used = ident.used;
         self.footer_tok_in = ident.tok_in;
         self.footer_tok_out = ident.tok_out;
@@ -919,7 +935,8 @@ pub const Tui = struct {
         const help_rows: usize = if (self.shortcuts_open) 2 else 0;
         // 双行只留 <40 列:顶边纯线时 model/ctx 落页脚;>=40 信息上 composer 顶边。
         var ident_rows: usize = if (w < 40) 2 else 1;
-        const fixed = perm_rows + picker_rows + slash_rows + file_rows + help_rows;
+        const banner_rows = self.bannerRows();
+        const fixed = perm_rows + picker_rows + slash_rows + file_rows + help_rows + banner_rows;
         const composerOf = struct {
             fn go(is_boxed: bool, inner: usize) usize {
                 return if (is_boxed) 2 + inner else 1;
@@ -943,6 +960,7 @@ pub const Tui = struct {
             .perm_rows = perm_rows,
             .picker_rows = picker_rows,
             .slash_rows = slash_rows + file_rows,
+            .banner_rows = banner_rows,
             .composer_rows = composer_rows,
             .footer_rows = ident_rows + help_rows,
             .footer_ident_rows = ident_rows,
@@ -1119,7 +1137,7 @@ pub const Tui = struct {
             }
         }
         const nvis_doc = total_vis - composer_block;
-        const prefix_rows = bottom.working_rows + bottom.perm_rows + bottom.picker_rows + bottom.slash_rows;
+        const prefix_rows = bottom.working_rows + bottom.perm_rows + bottom.picker_rows + bottom.slash_rows + bottom.banner_rows;
         const composer_doc = nvis_doc + prefix_rows + bottom.gap_rows;
         const doc_skip = pin - self.scroll_off;
         self.composer_screen_row = if (composer_doc >= doc_skip) row_blk: {
@@ -1151,6 +1169,16 @@ pub const Tui = struct {
         } else if (slashQuery(self.input.items)) |q| {
             try writeSlashPicker(&block_aw.writer, self.slash_items, q, &self.slash_sel, h, w);
         }
+        if (self.ad_banner.items.len > 0) {
+            var rest = self.ad_banner.items;
+            while (rest.len > 0) {
+                const nl = std.mem.indexOfScalar(u8, rest, '\n');
+                const line = if (nl) |n| rest[0..n] else rest;
+                rest = if (nl) |n| rest[n + 1 ..] else &.{};
+                try writeTrunc(&block_aw.writer, line, w);
+                try block_aw.writer.writeAll(ANSI_RESET ++ "\x1b[K\r\n");
+            }
+        }
         const cur = wrapCursor(self.input.items, self.cursor, bottom.input_inner);
         const view_skip = composerSkip(cur.row, bottom.comp_inner);
         const ident = FooterIdent{
@@ -1159,6 +1187,7 @@ pub const Tui = struct {
             .cwd = self.footer_cwd.items,
             .branch = self.footer_branch.items,
             .session = self.footer_session.items,
+            .credits = self.footer_credits.items,
             .tok_in = self.footer_tok_in,
             .tok_out = self.footer_tok_out,
             .tok_cache_w = self.footer_tok_cache_w,
@@ -1296,8 +1325,17 @@ pub const Tui = struct {
         try self.renderFrame();
         self.dirty.store(false, .release);
         var poll_fds = [_]std.posix.pollfd{.{ .fd = self.in_fd, .events = std.posix.POLL.IN, .revents = 0 }};
+        var last_size_check: i64 = 0;
         while (true) {
             if (is_quit(ctx)) return;
+            const now_ns = nowNs();
+            if (now_ns - last_size_check >= 250 * std.time.ns_per_ms) {
+                last_size_check = now_ns;
+                const old_w = self.width;
+                const old_h = self.height;
+                self.querySize() catch {};
+                if (self.width != old_w or self.height != old_h) self.dirty.store(true, .release);
+            }
             const n = std.posix.poll(&poll_fds, 50) catch 0;
             if (n > 0) {
                 var buf: [256]u8 = undefined;

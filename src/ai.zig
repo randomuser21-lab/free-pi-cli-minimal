@@ -155,13 +155,20 @@ pub fn run(
     if (status >= 400) {
         const resp_body = stream.readAll(64 * 1024) catch &.{};
         var msg: []const u8 = "";
+        var code: []const u8 = "";
         if (resp_body.len > 0) {
             if (std.json.parseFromSliceLeaky(std.json.Value, arena, resp_body, .{})) |root| {
                 if (root == .object) {
+                    if (root.object.get("code")) |c| {
+                        if (c == .string) code = c.string;
+                    }
                     if (root.object.get("error")) |e| {
                         if (e == .object) {
                             if (e.object.get("message")) |m| {
                                 if (m == .string) msg = m.string;
+                            }
+                            if (e.object.get("code")) |c| {
+                                if (c == .string) code = c.string;
                             }
                         } else if (e == .string) {
                             msg = e.string;
@@ -169,6 +176,12 @@ pub fn run(
                     }
                 }
             } else |_| {}
+        }
+        if (code.len > 0) {
+            if (@import("ads/errors.zig").mapErrorCode(code)) |friendly| {
+                result.error_msg = try std.fmt.allocPrint(arena, "{s}", .{friendly});
+                return result;
+            }
         }
         result.error_msg = if (msg.len > 0)
             try std.fmt.allocPrint(arena, "HTTP {d}: {s}", .{ status, msg })

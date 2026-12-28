@@ -63,6 +63,15 @@ const formatHelp = cmd_help.formatHelp;
 
 const ModelSyncItem = struct { prov: *cfgmod.Provider, found: []cfgmod.Discovered };
 
+pub const AdCurrent = struct {
+    headline: []const u8,
+    body: []const u8,
+    cta: []const u8,
+    accent: []const u8,
+    click_url: []const u8,
+    click_token: []const u8,
+};
+
 pub const App = struct {
     alloc: std.mem.Allocator,
     tui: *tui_mod.Tui,
@@ -112,6 +121,16 @@ pub const App = struct {
     ads_pending: ads_ui.Pending = .{},
     ads_gravity: ?@import("core").ads.gravity.GravityPixel = null,
     ads_consent_ok: bool = false,
+    ads_launch_unused: bool = false,
+    ads_launch_at_ms: i64 = 0,
+    ads_launch_key: ?[]u8 = null,
+    ad_current: ?AdCurrent = null,
+    ad_width: usize = 0,
+    ads_tz: ?[]u8 = null,
+    meter_state: @import("core").ads.meter.MeterState = .{},
+    ads_dedupe: @import("core").ads.notice.DedupeState = .{},
+    refill_session: @import("core").ads.notice.RefillCardSession = .{},
+    refill_stats: ?@import("core").ads.notice.RefillCardStats = null,
     /// 会话累计 token(状态栏 t/s)
     tokens_total: usize = 0,
     /// 会话分项累计(页脚 pi 式 ↑↓ R W):入/出/缓存写
@@ -248,34 +267,123 @@ pub const App = struct {
         ) orelse adsmod.api.AD_CONTEXT_OPT_OUT;
     }
 
+    pub fn adNowMs() i64 {
+        return @intCast(@divTrunc(std.Io.Clock.now(.real, util.io).nanoseconds, std.time.ns_per_ms));
+    }
+
+    pub fn clearFreepiState(self: *App) void {
+        self.clearAd();
+        self.ads_launch_unused = false;
+        self.ads_consent_ok = false;
+        self.agent.ad_context_enabled = false;
+        if (self.ads_gravity) |*g| g.deinit();
+        self.ads_gravity = null;
+        self.meter_state.reset();
+        if (self.freepi_credits) |old| self.alloc.free(old);
+        self.freepi_credits = null;
+        self.refill_session = .{};
+    }
+
+    pub fn clearAd(self: *App) void {
+        self.ad_current = null;
+        self.ad_width = 0;
+        _ = self.tui.setAdBanner("") catch {};
+    }
+
+    /// Peint la pub courante à la largeur actuelle du terminal (aussi après resize).
+    pub fn renderAdBanner(self: *App) void {
+        const cur = self.ad_current orelse return;
+        const adsmod = @import("core").ads;
+        const cfg = adsmod.config.loadConfig(util.environ_map);
+        var widget = adsmod.style.AdWidget.init(
+            .{ .headline = cur.headline, .body = cur.body, .cta = cur.cta, .accent = cur.accent },
+            cur.click_url,
+            @intCast(@max(1, cfg.ad_min_columns)),
+            null,
+        );
+        const cols = if (self.tui.width > 0) self.tui.width else 80;
+        var arena = util.Arena.init(self.alloc);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const lines = widget.render(a, cols, adsmod.style.ansi_theme) catch return;
+        var joined = std.ArrayList(u8).empty;
+        for (lines, 0..) |line, i| {
+            if (i > 0) joined.append(a, '\n') catch {};
+            joined.appendSlice(a, line) catch {};
+        }
+        _ = self.tui.setAdBanner(joined.items) catch {};
+        self.ad_width = cols;
+        if (self.ads_gravity) |*g| g.setSize(cols, self.tui.height);
+    }
+
+    /// Point d'entrée unique pour un nouveau message utilisateur : nouveau
+    /// x-turn-id, état clé personnelle, et une seule requête de pub.
+    pub fn beginUserMessage(self: *App, prompt: ?[]const u8) void {
+        const is_freepi = std.mem.eql(u8, self.agent.provider.name, "free-pi");
+        if (!is_freepi) {
+            self.ads_launch_unused = false;
+            self.clearAd();
+            _ = self.agent.turn_state.startTurn(util.io);
+            self.agent.turn_state.setByoRun(true);
+            return;
+        }
+        if (self.ads_launch_unused) {
+            self.ads_launch_unused = false;
+            const key = self.agent.key orelse "";
+            if (self.ads_launch_key) |lk| {
+                if (std.mem.eql(u8, lk, key) and adNowMs() - self.ads_launch_at_ms < 60 * 60 * 1000) return;
+            }
+        }
+        _ = self.agent.turn_state.startTurn(util.io);
+        self.agent.turn_state.setByoRun(false);
+        self.spawnAds(.banner, .user_message, prompt);
+    }
+
     pub fn spawnAds(self: *App, slot: @import("core").ads.api.AdSlot, trigger: ?@import("core").ads.api.AdTrigger, prompt: ?[]const u8) void {
         if (!std.mem.eql(u8, self.agent.provider.name, "free-pi")) return;
         const tok = self.agent.key orelse return;
         if (tok.len == 0) return;
         var ga = util.Arena.init(self.alloc);
         defer ga.deinit();
-        const gctx: ?[]const u8 = if (self.ads_gravity) |*g| (g.context(ga.allocator()) catch null) else null;
+        const gctx: ?[]const u8 = if (self.ads_consent_ok) (if (self.ads_gravity) |*g| (g.context(ga.allocator()) catch null) else null) else null;
         const actx = self.buildAdContext(ga.allocator(), prompt);
-        ads_ui.spawnFetch(&self.ads_pending, &self.tui.dirty, self.agent.provider.base_url, tok, self.agent.session_id, @import("core").catalog.CLI_VERSION, gctx, actx, slot, trigger, slot == .@"inline");
+        const turn_id = self.agent.turn_state.currentTurnId();
+        const tz = ads_ui.clientTimezone(ga.allocator());
+        const loc = ads_ui.clientLocale(ga.allocator());
+        ads_ui.spawnFetch(&self.ads_pending, &self.tui.dirty, self.agent.provider.base_url, tok, self.agent.session_id, @import("core").catalog.CLI_VERSION, gctx, actx, slot, trigger, slot == .@"inline", turn_id, tz, loc);
     }
 
     pub fn consumeAd(self: *App) void {
-        const adsmod = @import("core").ads;
         self.ads_pending.mu.lock(util.io) catch return;
         const arena = self.ads_pending.arena;
         const ad = self.ads_pending.ad;
+        const ad_turn = self.ads_pending.ad_turn_id;
         self.ads_pending.arena = null;
         self.ads_pending.ad = null;
+        self.ads_pending.ad_turn_id = null;
         self.ads_pending.mu.unlock(util.io);
         defer if (arena) |ar| {
             ar.deinit();
             std.heap.page_allocator.destroy(ar);
         };
-        const shown = ad orelse {
-            _ = self.tui.setAdBanner("") catch {};
+        if (ad == null or arena == null) {
+            self.clearAd();
+            return;
+        }
+        const shown = ad.?;
+        if (!std.mem.eql(u8, self.agent.provider.name, "free-pi")) return;
+        const tok = self.agent.key orelse {
+            self.clearAd();
             return;
         };
-        if (arena == null) return;
+        if (tok.len == 0) {
+            self.clearAd();
+            return;
+        }
+        if (ad_turn) |at| {
+            const cur = self.agent.turn_state.currentTurnId() orelse "";
+            if (!std.mem.eql(u8, at, cur)) return;
+        }
         const a = self.alloc;
         const headline = a.dupe(u8, shown.creative.headline) catch return;
         const body = a.dupe(u8, shown.creative.body) catch return;
@@ -283,28 +391,20 @@ pub const App = struct {
         const accent = a.dupe(u8, shown.creative.accent) catch return;
         const click_url = a.dupe(u8, shown.click_url) catch return;
         const click_token = a.dupe(u8, shown.click_token) catch return;
-        const cfg = adsmod.config.loadConfig(util.environ_map);
-        var widget = adsmod.style.AdWidget.init(
-            .{ .headline = headline, .body = body, .cta = cta, .accent = accent },
-            click_url,
-            @intCast(@max(1, cfg.ad_min_columns)),
-            null,
-        );
-        const cols = if (self.tui.width > 0) self.tui.width else 80;
-        const lines = widget.render(a, cols, adsmod.style.ansi_theme) catch return;
-        var joined = std.ArrayList(u8).empty;
-        for (lines, 0..) |line, i| {
-            if (i > 0) joined.append(a, '\n') catch {};
-            joined.appendSlice(a, line) catch {};
-            a.free(line);
-        }
-        a.free(lines);
+        const ad_id = a.dupe(u8, shown.ad_id) catch return;
+        const imp_url: ?[]const u8 = if (shown.imp_url) |u| (a.dupe(u8, u) catch null) else null;
+        self.ad_current = .{ .headline = headline, .body = body, .cta = cta, .accent = accent, .click_url = click_url, .click_token = click_token };
+        self.renderAdBanner();
         self.agent.turn_state.noteRenderedAd(click_token);
-        _ = self.tui.setAdBanner(joined.items) catch {};
-        joined.deinit(a);
+        ads_ui.spawnImpression(self.agent.provider.base_url, tok, self.agent.session_id, @import("core").catalog.CLI_VERSION, ad_id, click_token, shown.source == .gravity, imp_url, util.stdinIsTty());
     }
 
-    /// Récupère GET /me et met à jour la ligne de créditsFreePi du footer.
+    fn showAdNotice(self: *App, text: []const u8) void {
+        tuiNote(self, "\x1b[2m", text);
+    }
+
+    /// Récupère GET /me et met à jour la ligne de crédits FreePi du footer,
+    /// le compteur (meter.zig), la carte de recharge et les notices.
     pub fn refreshFreepiCredits(self: *App) void {
         if (!std.mem.eql(u8, self.agent.provider.name, "free-pi")) return;
         const tok = self.agent.key orelse return;
@@ -322,11 +422,62 @@ pub const App = struct {
         const ci_set = ci != null and ci.?.len > 0;
         self.ads_consent_ok = consent_ok and !adsmod.config.gravityPixelDisabled(util.environ_map) and !ci_set;
         self.agent.ad_context_enabled = self.ads_consent_ok;
-        const snap = adsmod.allowance.snapshotFromMe(me);
-        const line = (adsmod.allowance.allowanceLine(a, snap, null) catch null) orelse return;
-        const dup = self.alloc.dupe(u8, line) catch return;
-        if (self.freepi_credits) |old| self.alloc.free(old);
-        self.freepi_credits = dup;
+        if (self.ads_consent_ok and self.ads_gravity == null) {
+            self.ads_gravity = adsmod.gravity.GravityPixel.init(self.alloc, tok, util.environ_map, util.io) catch null;
+            if (self.ads_gravity) |*g| g.setSize(self.tui.width, self.tui.height);
+        } else if (!self.ads_consent_ok and self.ads_gravity != null) {
+            self.ads_gravity.?.deinit();
+            self.ads_gravity = null;
+        }
+        const now_s: i64 = @intCast(@divTrunc(std.Io.Clock.now(.real, util.io).nanoseconds, std.time.ns_per_s));
+        const now_ms: i64 = now_s * 1000;
+        const cols = if (self.tui.width > 0) self.tui.width else 80;
+        const no_color = util.getEnv("NO_COLOR") != null;
+        const tz = ads_ui.clientTimezone(a);
+        if (self.ads_tz == null) {
+            if (tz) |z| self.ads_tz = self.alloc.dupe(u8, z) catch null;
+        }
+        self.meter_state.time_zone = self.ads_tz;
+        const out = self.meter_state.apply(a, me, now_s, cols, no_color, tok, adsmod.style.ansi_theme) catch return;
+        if (out.clear) {
+            if (self.freepi_credits) |old| self.alloc.free(old);
+            self.freepi_credits = null;
+        } else if (out.status) |st| {
+            const dup = self.alloc.dupe(u8, st) catch return;
+            if (self.freepi_credits) |old| self.alloc.free(old);
+            self.freepi_credits = dup;
+        }
+        if (out.widget) |lines| {
+            for (lines) |line| {
+                if (self.ads_dedupe.shouldShow(line, now_ms)) self.showAdNotice(line);
+            }
+        }
+        const stats = adsmod.notice.refillStatsFromMe(me);
+        if (stats) |st| {
+            if (!self.refill_session.show and st.show_card) self.refill_session = adsmod.notice.sessionFromStats(st);
+            if (self.refill_session.show) {
+                if (me.remaining_credits_today) |rem| {
+                    if (adsmod.notice.formatLowAllowanceCard(a, &self.refill_session, @floatFromInt(rem), now_s, tz) catch null) |card| {
+                        if (self.ads_dedupe.shouldShow(card, now_ms)) self.showAdNotice(card);
+                        self.refill_session.shown = true;
+                    }
+                }
+            }
+            if (adsmod.notice.formatCreditsBackNudge(a, st, now_s, tz) catch null) |nudge| {
+                if (self.ads_dedupe.shouldShow(nudge, now_ms)) self.showAdNotice(nudge);
+            }
+            if (self.refill_stats) |old| {
+                if (old.refill_at) |r| self.alloc.free(r);
+            }
+            self.refill_stats = .{
+                .remaining_credits_today = st.remaining_credits_today,
+                .allowance_credits = st.allowance_credits,
+                .refill_at = if (st.refill_at) |r| (self.alloc.dupe(u8, r) catch null) else null,
+                .show_card = st.show_card,
+                .credits_back = st.credits_back,
+                .guest = st.guest,
+            };
+        }
     }
 
     pub fn modelLabel(self: *App, buf: *[96]u8) []const u8 {
@@ -360,32 +511,60 @@ pub const App = struct {
 
     pub fn switchModel(self: *App, spec: []const u8) !void {
         if (self.worker_active.load(.acquire)) return error.TurnActive;
-        // 支持 provider/model 与 model 两种写法
         const ro = self.read_only;
         const saved_cbs = self.agent.cbs; // 流式/工具卡/权限回调——重建 agent 不带过则切换后全失声(「TUI 不显示任何输出」之根)
-        // 对话史亦随新 agent:切换模型不该清空上下文(pi 同此)。搬法:新壳换旧表,旧壳置空防 deinit 双 free。
+        const saved_on_message = self.agent.on_message;
+        const saved_on_message_ctx = self.agent.on_message_ctx;
+        const saved_session_id = self.agent.session_id;
+        const saved_turn_state = self.agent.turn_state;
+        const saved_compacts = self.agent.compacts;
+        const saved_usage = self.agent.last_usage;
+        const cur_prov = self.agent.provider.name;
+        // 支持 provider/model 与 model 两种写法. Un identifiant de modèle
+        // FreePi contient un slash (deepseek/deepseek-v4-flash) : ne pas
+        // quitter FreePi quand ce modèle existe dans son catalogue.
+        var prov_part: ?[]const u8 = null;
+        var model_part: []const u8 = spec;
         if (std.mem.indexOfScalar(u8, spec, '/')) |slash| {
             const p = spec[0..slash];
             const m = spec[slash + 1 ..];
-            var agent = try agentmod.Agent.initOpts(self.alloc, self.cfg, p, m, self.agent.cwd, .{ .read_only = ro, .depth = self.agent.depth,  });
-            agent.cbs = saved_cbs;
-            agent.messages.deinit();
-            agent.messages = self.agent.messages;
-            self.agent.messages = std.array_list.Managed(ai.Message).init(self.alloc);
-            self.agent.deinit();
-            self.agent.* = agent;
-            self.provider_override = p;
-            self.model_override = m;
-        } else {
-            var agent = try agentmod.Agent.initOpts(self.alloc, self.cfg, self.provider_override, spec, self.agent.cwd, .{ .read_only = ro, .depth = self.agent.depth,  });
-            agent.cbs = saved_cbs;
-            agent.messages.deinit();
-            agent.messages = self.agent.messages;
-            self.agent.messages = std.array_list.Managed(ai.Message).init(self.alloc);
-            self.agent.deinit();
-            self.agent.* = agent;
-            self.model_override = spec;
+            var is_cur_model = false;
+            for (self.agent.provider.models) |mm| {
+                if (std.mem.eql(u8, mm, spec)) {
+                    is_cur_model = true;
+                    break;
+                }
+            }
+            if (std.mem.eql(u8, p, cur_prov)) {
+                prov_part = cur_prov;
+                model_part = m;
+            } else if (is_cur_model) {
+                prov_part = cur_prov;
+                model_part = spec;
+            } else {
+                prov_part = p;
+                model_part = m;
+            }
         }
+        const use_prov = prov_part orelse cur_prov;
+        var agent = try agentmod.Agent.initOpts(self.alloc, self.cfg, use_prov, model_part, self.agent.cwd, .{ .read_only = ro, .depth = self.agent.depth,  });
+        agent.cbs = saved_cbs;
+        agent.on_message = saved_on_message;
+        agent.on_message_ctx = saved_on_message_ctx;
+        agent.session_id = saved_session_id;
+        agent.turn_state = saved_turn_state;
+        agent.ad_context_enabled = self.ads_consent_ok;
+        agent.compacts = saved_compacts;
+        agent.last_usage = saved_usage;
+        // 对话史亦随新 agent:切换模型不该清空上下文(pi 同此)。搬法:新壳换旧表,旧壳置空防 deinit 双 free。
+        agent.messages.deinit();
+        agent.messages = self.agent.messages;
+        self.agent.messages = std.array_list.Managed(ai.Message).init(self.alloc);
+        self.agent.deinit();
+        self.agent.* = agent;
+        self.provider_override = use_prov;
+        self.model_override = model_part;
+        if (!std.mem.eql(u8, use_prov, "free-pi")) self.clearAd();
         syncThink(self);
         // 落盘:重启不丢(「切换没有固定下来」之修;web UI 早有 saveSettings,TUI 独漏)
         self.cfg.saveSettings(self.provider_override orelse self.agent.provider.name, self.model_override orelse self.agent.model) catch |err| {
@@ -407,6 +586,8 @@ pub const App = struct {
 
     /// 切换会话:载入消息并替换 app.sess。
     pub fn loadSession(self: *App, sess: sessionmod.Session) !void {
+        self.clearAd();
+        _ = self.agent.turn_state.startTurn(util.io);
         var s = sess;
         const loaded = try s.loadMessages();
         self.agent.messages.clearRetainingCapacity();
@@ -537,6 +718,7 @@ fn tuiOnPaint(ctx: ?*anyopaque) void {
     if (app.models_sync.done.load(.acquire)) mergeModelsSync(app);
     if (app.ads_pending.done.swap(false, .acq_rel)) app.consumeAd();
     if (app.credits_dirty.swap(false, .acq_rel)) app.refreshFreepiCredits();
+    if (app.ad_current != null and app.tui.width != app.ad_width) app.renderAdBanner();
     app.refreshFooter();
 }
 
@@ -789,7 +971,14 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
     if (std.mem.eql(u8, agent.provider.name, "free-pi")) {
         if (agent.key) |k| {
             if (k.len > 0) {
-                if (app.ads_consent_ok) app.ads_gravity = @import("core").ads.gravity.GravityPixel.init(alloc, k, util.environ_map, util.io) catch null;
+                if (app.ads_consent_ok) {
+                    if (app.ads_gravity == null) app.ads_gravity = @import("core").ads.gravity.GravityPixel.init(alloc, k, util.environ_map, util.io) catch null;
+                    if (app.ads_gravity) |*g| g.setSize(tui.width, tui.height);
+                }
+                _ = agent.turn_state.startTurn(util.io);
+                app.ads_launch_unused = true;
+                app.ads_launch_at_ms = App.adNowMs();
+                app.ads_launch_key = alloc.dupe(u8, k) catch null;
                 app.spawnAds(.banner, .launch, null);
             }
         }
@@ -1198,6 +1387,23 @@ pub fn main(init: std.process.Init) !void {
             }
             catmod.applyToConfig(ca, &cfg, chk.cat);
             if (chk.cat.notice) |n| std.debug.print("{s}\n", .{n});
+        }
+    }
+
+    // FreePi par défaut : consentement + session invité au premier lancement.
+    if (has_freepi) {
+        const fa = @import("core").freepi_auth;
+        const ca = cfg.allocator();
+        var has_key = false;
+        for (cfg.providers) |pp| {
+            if (std.mem.eql(u8, pp.name, "free-pi") and pp.api_key != null) has_key = true;
+        }
+        if (!has_key) {
+            if (fa.ensureSession(ca) catch null) |tok| {
+                for (cfg.providers) |*pp| {
+                    if (std.mem.eql(u8, pp.name, "free-pi")) pp.api_key = tok;
+                }
+            }
         }
     }
 

@@ -586,7 +586,12 @@ pub const HttpClient = struct {
         };
         var storage: [2]Outcome = undefined;
         var sel = std.Io.Select(Outcome).init(self.io, &storage);
-        sel.async(.timeout, sleepTimer, .{ self.io, timeout_ms });
+        // Le minuteur aussi en concurrent : avec 1 cœur, un `async` exécute
+        // le sleep avant même de lancer la requête.
+        sel.concurrent(.timeout, sleepTimer, .{ self.io, timeout_ms }) catch {
+            sel.cancelDiscard();
+            return runRequest(args);
+        };
         sel.concurrent(.response, runRequest, .{args}) catch {
             // No concurrency provider: fall back to the connect-timeout only path.
             sel.cancelDiscard();

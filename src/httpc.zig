@@ -160,6 +160,40 @@ fn backoffReason(buf: []u8, status: u16) []const u8 {
     return std.fmt.bufPrint(buf, "HTTP {d} {s}", .{ status, reason }) catch reason;
 }
 
+/// Code d'erreur applicatif qui ne doit pas être réessayé (quota, compte,
+/// consentement, contexte…) : réessayer ne ferait que perdre du temps.
+fn isNonRetryableErrorBody(body: []const u8) bool {
+    const parsed = std.json.parseFromSlice(std.json.Value, std.heap.page_allocator, body, .{}) catch return false;
+    defer parsed.deinit();
+    if (parsed.value != .object) return false;
+    var code: ?[]const u8 = null;
+    if (parsed.value.object.get("code")) |c| {
+        if (c == .string) code = c.string;
+    }
+    if (code == null) {
+        if (parsed.value.object.get("error")) |e| {
+            if (e == .object) {
+                if (e.object.get("code")) |c| {
+                    if (c == .string) code = c.string;
+                }
+            }
+        }
+    }
+    const c = code orelse return false;
+    const terminal = [_][]const u8{
+        "daily_cap",                 "guest_allowance",       "guest_unavailable",
+        "guest_login_required",      "region_unavailable",    "account_review",
+        "upgrade_required",          "ads_required",          "consent_required",
+        "model_requires_credits",    "premium_allowance",     "reward_required",
+        "first_prompt_too_long",     "context_too_long",      "context_ceiling",
+        "context_too_long_for_fallback", "hourly_ceiling",    "global_cap",
+    };
+    for (terminal) |t| {
+        if (std.mem.eql(u8, c, t)) return true;
+    }
+    return false;
+}
+
 /// 带重试的请求。返回已收到响应头的 Stream。
 ///
 /// **重试窗口严格限定在「连接 + receiveHead + 状态码判定」阶段。**
@@ -191,6 +225,18 @@ pub fn requestWithRetry(
             const st = stream.status();
             // 成功或不可重试的错误码:直接交给调用方(它会解析 body 里的错误消息)
             if (!isRetryableStatus(st)) return stream;
+            // 429 avec un code définitif (daily_cap, guest_allowance…) : lire le
+            // corps une fois et le rendre au appelant sans réessayer.
+            if (st == 429) {
+                const peeked = stream.reader.allocRemaining(alloc, .limited(16 * 1024)) catch null;
+                if (peeked) |b| {
+                    if (isNonRetryableErrorBody(b)) {
+                        stream.prefetched = b;
+                        return stream;
+                    }
+                    alloc.free(b);
+                }
+            }
             if (!policy.enabled or attempt >= policy.max_retries) return stream;
             // 可重试:取 Retry-After 后丢弃这条连接,退避再来
             const ra = parseRetryAfterSeconds(stream.retryAfter(), policy.max_retry_after_s);
@@ -241,6 +287,8 @@ pub const Stream = struct {
     transfer_buffer: [8192]u8 = undefined,
     /// 行读取的剩余字节(支持超过 8 Ko 的 SSE 行)
     pending: std.ArrayList(u8) = .empty,
+    /// Corps déjà lu (429 définitif) à servir avant le reader réseau.
+    prefetched: ?[]u8 = null,
 
     pub fn init(alloc: std.mem.Allocator, url: []const u8, headers: []const Header, body: []const u8) !*Stream {
         return initWith(alloc, url, headers, body, .POST);
@@ -259,7 +307,7 @@ pub const Stream = struct {
     pub fn initWithImpl(alloc: std.mem.Allocator, url: []const u8, headers: []const Header, body: []const u8, method: std.http.Method, on_conn: ?*const fn (ctx: ?*anyopaque, fd: std.posix.fd_t) void, on_conn_ctx: ?*anyopaque) !*Stream {
         const self = try alloc.create(Stream);
         errdefer alloc.destroy(self);
-        self.* = .{ .alloc = alloc, .req = undefined, .response = undefined, .content_type = null, .retry_after = null, .reader = undefined, .pending = .empty };
+        self.* = .{ .alloc = alloc, .req = undefined, .response = undefined, .content_type = null, .retry_after = null, .reader = undefined, .pending = .empty, .prefetched = null };
 
         // 共享 client:连接与 TLS 会话跨请求复用(见 ClientPool 注释)。
         // client 活在全局,不随 Stream 销毁 —— 故无需像从前那样把连接的 client
@@ -360,6 +408,11 @@ pub const Stream = struct {
 
     /// 读一行(不含换行符),EOF 返回 null。行长度不受 8 Ko 缓冲限制。
     pub fn readLine(self: *Stream) !?[]u8 {
+        if (self.prefetched) |b| {
+            self.prefetched = null;
+            defer self.alloc.free(b);
+            try self.pending.appendSlice(self.alloc, b);
+        }
         while (true) {
             if (std.mem.indexOfScalar(u8, self.pending.items, '\n')) |nl| {
                 const raw = self.pending.items[0..nl];
@@ -385,12 +438,22 @@ pub const Stream = struct {
 
     /// 读取全部响应体。
     pub fn readAll(self: *Stream, max: usize) ![]u8 {
+        if (self.prefetched) |b| {
+            self.prefetched = null;
+            if (b.len > max) {
+                const out = try self.alloc.dupe(u8, b[0..max]);
+                self.alloc.free(b);
+                return out;
+            }
+            return b;
+        }
         return self.reader.allocRemaining(self.alloc, .limited(max));
     }
 
     pub fn deinit(self: *Stream) void {
         if (self.content_type) |ct| self.alloc.free(ct);
         if (self.retry_after) |ra| self.alloc.free(ra);
+        if (self.prefetched) |b| self.alloc.free(b);
         self.pending.deinit(self.alloc);
         // req.deinit 把连接还给共享池(keep_alive=true 且响应读完时),
         // 或在连接已不可复用时关掉它。client 本身不销毁 —— 它是进程级的。
