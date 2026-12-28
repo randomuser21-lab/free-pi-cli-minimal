@@ -27,7 +27,6 @@ pub const USAGE =
     \\  -s, --session ID  恢复指定会话(id 或 sessions 清单序号;id 见退出提示、/sessions、-a)
     \\  -a, --async       print 模式后台运行,立即返回会话 id 与日志路径
     \\  -o, --output FMT  print 模式输出格式:text|json|jsonl(默认 text)
-    \\      --system TEXT 自定义系统提示(替代默认)
     \\      --models     列出可用模型
     \\      --           之后的参数不再当选项(提示词以 '-' 开头时用)
     \\  login 子命令: piz login [provider] [api-key] | piz login --list
@@ -52,7 +51,7 @@ pub const USAGE =
     \\  -h, --help       帮助
     \\
     \\配置:~/.piz/settings.json、auth.json、models.json
-    \\环境变量:PIZ_DIR、PIZ_PROVIDER、PIZ_MODEL、<PROVIDER>_API_KEY
+    \\环境变量:PIZ_DIR、PIZ_PROVIDER、PIZ_MODEL、<PROVIDER>_API_KEY、OPPI_BASH_TIMEOUT、OPPI_MAX_OUTPUT_CHARS、OPPI_OUTPUT_DIR
     \\
 ;
 

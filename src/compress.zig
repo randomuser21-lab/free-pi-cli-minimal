@@ -71,7 +71,12 @@ pub const Ingress = struct {
 };
 
 fn skipIngressTool(name: []const u8) bool {
-    return std.mem.eql(u8, name, "skill") or std.mem.eql(u8, name, "context");
+    // Oppi/Pi's bash and read already truncate with their own markers and full-output
+    // hints; FreePi's extra excerpt would replace those and break parity.
+    return std.mem.eql(u8, name, "skill") or
+        std.mem.eql(u8, name, "context") or
+        std.mem.eql(u8, name, "bash") or
+        std.mem.eql(u8, name, "read");
 }
 
 const SNAP_EXCERPT_MAX: usize = 2400;
@@ -313,4 +318,17 @@ test "usageFooter only stamps at task nodes with hint rules" {
     const ingress_low = try usageFooter(a, 10, 200, 2000, .ingress);
     try t.expect(std.mem.indexOf(u8, ingress_low, "node=ingress") != null);
     try t.expect(std.mem.indexOf(u8, ingress_low, "/compact") == null); // ingress 不带提示
+}
+
+test "shapeIngress leaves Oppi bash and read outputs to their own truncation" {
+    const t = std.testing;
+    try util.testInit();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const big = @as([]const u8, "x") ** 20000;
+    const b = try shapeIngress(a, big, .{ .api = .openai_completions, .vision = false, .tool_name = "bash" });
+    try t.expect(!b.changed);
+    const r = try shapeIngress(a, big, .{ .api = .openai_completions, .vision = false, .tool_name = "read" });
+    try t.expect(!r.changed);
 }

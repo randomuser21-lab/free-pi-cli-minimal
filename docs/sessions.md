@@ -23,4 +23,4 @@ A lightweight mirror `<session>.meta.json` stores the title, preview and turn co
 
 ## Compaction
 
-`/compact` (and the automatic hard threshold) asks the model to summarize old turns into a single concise summary, keeping the most recent turns. Tool results are shaped on ingress: large results are replaced by a head/tail excerpt. Shaped results are final and never rewritten, so the prompt cache prefix stays stable.
+`/compact` (and the automatic hard threshold) asks the model to summarize old turns into a single concise summary, keeping the most recent turns. Non-Oppi tool results are shaped on ingress: large results are replaced by a head/tail excerpt. Oppi `bash` and `read` results keep their own truncation markers and full-output hints. Shaped results are final and never rewritten, so the prompt cache prefix stays stable.

@@ -5,7 +5,7 @@ free-pi-cli is a minimal terminal coding agent written in Zig, derived from [pi]
 | Document | Contents |
 |---|---|
 | [Usage](usage.md) | Interactive mode, print mode, CLI options, slash commands, keys |
-| [Tools](tools.md) | The built-in tools and workspace confinement |
+| [Tools](tools.md) | Oppi tools (`bash`, `read`, `edit`, `write`), prompt, limits and permissions |
 | [Configuration](configuration.md) | `~/.piz` files, providers, FreePi auth, environment variables |
 | [Sessions](sessions.md) | Session JSONL format, resume/fork/undo, compaction |
 | [Architecture](architecture.md) | Modules, threads, main loop, ads pipeline |
@@ -18,5 +18,5 @@ free-pi-cli is a minimal terminal coding agent written in Zig, derived from [pi]
 - Config directory: `~/.piz` (`PIZ_DIR` overrides it).
 - Default provider: `free-pi` (`https://api.freepi.ai`); first run asks consent and starts a guest session.
 - Other providers: `models.json` + `auth.json` or `<PROVIDER>_API_KEY`.
-- Tools: `read`, `write`, `edit`, `multi_edit`, `bash`, `grep`, `find`, `ls`, `skill`.
+- Tools: `bash`, `read`, `edit`, `write` (Oppi port).
 - No web UI, no embedded JavaScript runtime, no package manager.

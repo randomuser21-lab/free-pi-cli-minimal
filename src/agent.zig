@@ -96,6 +96,15 @@ pub fn isMutatingTool(name: []const u8) bool {
         std.mem.eql(u8, name, "multi_edit");
 }
 
+/// The four Oppi tools. FreePi's context-usage footer is not part of Oppi/Pi's
+/// tool results, so it is skipped for them to keep the port exact.
+fn isOppiTool(name: []const u8) bool {
+    return std.mem.eql(u8, name, "bash") or
+        std.mem.eql(u8, name, "read") or
+        std.mem.eql(u8, name, "edit") or
+        std.mem.eql(u8, name, "write");
+}
+
 /// per-file 写锁注册表。粒度为「args 里的 path 字符串」。
 /// 取不到路径的写类工具退化为抢全局锁(保守但绝不丢写)。
 ///
@@ -481,8 +490,6 @@ pub const Agent = struct {
 
     pub const InitOptions = struct {
         read_only: bool = false,
-        /// 自定义系统提示(--system):替换默认提示(AGENTS.md/memory/skills 一并省略)
-        system_override: ?[]const u8 = null,
         /// 委派深度。顶层 = 0;subagent 传父深度 + 1。
         depth: usize = 0,
         /// 子 agent 的工具白名单。空 = 不额外收紧。
@@ -498,26 +505,11 @@ pub const Agent = struct {
             cfgmod.metaFor(resolved.provider, resolved.model),
             opts.think_level orelse (cfg.default_think_level orelse .high),
         );
-        // 系统提示 aligné FreePi/pi (preamble + tools + rules + addendum + project_context + cwd)
-        const agents_md = util.loadAgentsMd(alloc) catch "";
-        const append_md = util.appendSystemMd(alloc, cwd) catch "";
-        const skills_md = util.loadSkillsIndex(alloc) catch "";
-        var system_md: ?[]const u8 = opts.system_override;
-        if (system_md == null) {
-            if (try util.systemMdPath(alloc, cwd)) |sys_path| {
-                if (std.Io.Dir.cwd().readFileAlloc(util.io, sys_path, alloc, .limited(512 * 1024))) |content| {
-                    system_md = content;
-                } else |_| {}
-            }
-        }
+        // Oppi system prompt: exact text + Pi-style context files (global then ancestors).
+        const context_files = util.loadContextFiles(alloc, cwd) catch &.{};
         const system_prompt = try sysprompt.build(alloc, .{
             .cwd = cwd,
-            .read_only = opts.read_only,
-            .tool_allow = opts.tool_allow,
-            .system_md = system_md,
-            .append_md = append_md,
-            .agents_md = agents_md,
-            .skills_md = skills_md,
+            .context_files = context_files,
         });
         return .{
             .alloc = alloc,
@@ -884,6 +876,9 @@ pub const Agent = struct {
             for (self.messages.items) |m| try compress.appendForRequest(&all, m);
 
             // 工具定义(核心 + 插件;带真 JSON Schema)
+            var tool_arena = util.Arena.init(self.alloc);
+            defer tool_arena.deinit();
+            const ta = tool_arena.allocator();
             var tool_defs = std.array_list.Managed(ai.ToolDef).init(self.alloc);
             defer tool_defs.deinit();
             if (!self.read_only) {
@@ -898,7 +893,11 @@ pub const Agent = struct {
                         }
                         if (!ok) continue;
                     }
-                    try tool_defs.append(.{ .name = t.name, .desc = t.desc, .schema = t.schema });
+                    try tool_defs.append(.{
+                        .name = t.name,
+                        .desc = try toolsmod.descFor(ta, &t),
+                        .schema = try toolsmod.schemaFor(ta, &t),
+                    });
                 }
             }
 
@@ -1113,7 +1112,7 @@ pub const Agent = struct {
                         .content = "error: read-only mode — tool calls are disabled. Answer without modifying anything.",
                         .is_error = true,
                     } else .{
-                        .content = try std.fmt.allocPrint(self.alloc, "error: unknown tool '{s}'. Available: read, write, edit, multi_edit, bash, grep, find, ls", .{tc.name}),
+                        .content = try std.fmt.allocPrint(self.alloc, "error: unknown tool '{s}'. Available: bash, read, edit, write", .{tc.name}),
                         .is_error = true,
                     };
                     continue;
@@ -1156,6 +1155,11 @@ pub const Agent = struct {
                 // 入境定形:大结果进门即裁(密图+摘录 / 仅摘录),此后永不改。
                 // 已送前缀不动,prompt cache 前缀才稳;回溯裁旧消息会整段炸 cache。
                 var content = tres.content;
+                if (tres.images) |imgs| {
+                    if (imgs.len > 0 and !self.hasVision()) {
+                        content = try std.fmt.allocPrint(self.alloc, "{s}\n[Current model does not support images. The image will be omitted from this request.]", .{content});
+                    }
+                }
                 var snap_image: ?[]const u8 = null;
                 var snap_w: u32 = 0;
                 var snap_h: u32 = 0;
@@ -1198,7 +1202,8 @@ pub const Agent = struct {
                     last_good_tool = slot.call.name;
                 }
                 // 窗况脚注:只在任务节点盖(回合首个工具批/入境定形/硬线),不条条都盖。
-                {
+                // Oppi 的四个工具保持上游结果原样,不附加 FreePi 脚注。
+                if (!isOppiTool(slot.call.name)) {
                     const w = self.ctxWindow();
                     const used = self.estTokens();
                     const pct = if (w > 0) used * 100 / w else 0;
@@ -1254,7 +1259,7 @@ pub const Agent = struct {
                     for (imgs) |im| {
                         const m = ai.Message{
                             .role = "user",
-                            .content = im.note,
+                            .content = "Attached image(s) from tool result:",
                             .image = im.data,
                             .image_mime = im.mime,
                             .image_w = im.w,

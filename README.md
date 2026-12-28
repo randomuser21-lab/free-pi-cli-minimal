@@ -59,14 +59,16 @@ Start at [docs/index.md](docs/index.md).
 | | |
 |---|---|
 | [Usage](docs/usage.md) | Interactive mode, print mode, CLI, slash commands, keys |
-| [Tools](docs/tools.md) | Core tools and workspace confinement |
+| [Tools](docs/tools.md) | Oppi tools, prompt, limits and permissions |
 | [Configuration](docs/configuration.md) | Config files, providers, FreePi auth, environment |
 | [Sessions](docs/sessions.md) | Session files, resume/fork/undo, compaction |
 | [Architecture](docs/architecture.md) | Modules, threads, main loop, ads pipeline |
 | [Modules](docs/modules.md) | Module rules and test layout |
 | [Benchmarks](docs/benchmarks.md) | Measured footprint and startup |
 
-## Relationship to pi
+## Relationship to pi and Oppi
+
+FreePi ports [Oppi](https://github.com/huggingface/oppi), Hugging Face's Pi plugin: the four tools (`bash`, `read`, `edit`, `write`), their argument aliases and result shaping, and Oppi's exact system prompt. Settings: `OPPI_BASH_TIMEOUT` (default 300 s), `OPPI_MAX_OUTPUT_CHARS` (default 12000), `OPPI_OUTPUT_DIR` (default `/tmp/oppi-output`). Tool behavior follows Oppi/Pi: no workspace confinement, `bash` inherits the full environment, and the Oppi prompt is always used.
 
 The config directory is `~/.piz` and is not shared with pi. `settings.json`, `auth.json`, `models.json` and `AGENTS.md` formats are compatible with pi and can be copied from `~/.pi/agent`; session files are not (see [Sessions](docs/sessions.md)).
 

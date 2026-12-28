@@ -9,6 +9,7 @@
 | `~/.piz/settings.json` | defaults: provider, model, thinking level, approval mode, theme |
 | `~/.piz/auth.json` | API keys per provider: `{"<provider>": {"type":"api_key","key":"..."}}` |
 | `~/.piz/models.json` | custom providers and model lists |
+| `~/.piz/AGENTS.md` | global context file (also `AGENTS.override.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD`) |
 | `~/.piz/memory.md` | cross-session memory (`/memory`) |
 | `~/.piz/sessions/` | session files (see [Sessions](sessions.md)) |
 | `~/.piz/history.txt` | input history |
@@ -93,3 +94,6 @@ On FreePi, the CLI shows a fixed ad banner above the editor and a credits line i
 | `CI` | disable Gravity pixel and ad context |
 | `AD_MIN_COLUMNS`, `AD_INLINE_TURN_FREQUENCY` | ad layout thresholds |
 | `FREEPI_FAST_GREP` | set to `0`/`false` to disable the ripgrep fast path |
+| `OPPI_BASH_TIMEOUT` | default bash timeout in seconds (default `300`, max `86400`) |
+| `OPPI_MAX_OUTPUT_CHARS` | bash output limit before head/tail truncation (default `12000`) |
+| `OPPI_OUTPUT_DIR` | directory for bash output logs and `.full.log` snapshots (default `/tmp/oppi-output`) |

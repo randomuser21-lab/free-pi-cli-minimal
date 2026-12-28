@@ -1034,7 +1034,6 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
     // agent
     var agent = try agentmod.Agent.initOpts(alloc, cfg, opts.provider_name, opts.model_name, abs_cwd, .{
         .read_only = opts.read_only,
-        .system_override = opts.system_override,
     });
     // 无 key 不再拒启:进 TUI,首条消息才会撞 401;/login 交互收 key 热生效。
     // (原 exit(1) 与 /login 互成死锁:没 key 进不了 TUI,进不了 TUI 就没法 /login)
@@ -1289,11 +1288,6 @@ pub fn main(init: std.process.Init) !void {
             };
         } else if (std.mem.eql(u8, arg, "-a") or std.mem.eql(u8, arg, "--async")) {
             opts.async_run = true;
-        } else if (std.mem.eql(u8, arg, "--system")) {
-            opts.system_override = args.next() orelse {
-                std.debug.print("piz: missing value for {s}\n", .{arg});
-                std.process.exit(1);
-            };
         } else if (std.mem.eql(u8, arg, "-i") or std.mem.eql(u8, arg, "--input")) {
             input_file = args.next() orelse {
                 std.debug.print("piz: missing value for {s}\n", .{arg});

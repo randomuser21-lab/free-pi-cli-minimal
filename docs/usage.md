@@ -63,7 +63,6 @@ free-pi-cli -p -o jsonl "prompt"  # text | json | jsonl
 | `-s`, `--session ID` | resume a session by id or list index |
 | `-a`, `--async` | print mode in the background |
 | `-o`, `--output FMT` | print output format: `text`, `json`, `jsonl` |
-| `--system TEXT` | replace the default system prompt |
 | `--models` | list available models |
 | `--` | everything after is literal (for prompts starting with `-`) |
 | `-v`, `--version` | version |

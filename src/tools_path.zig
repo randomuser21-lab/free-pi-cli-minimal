@@ -23,11 +23,18 @@ pub fn diskRead(arena: std.mem.Allocator, path: []const u8, limit: usize) ![]u8 
 }
 
 /// 把工具参数里的路径解析成可直接用于 `Dir.cwd()` 的路径。
-/// 绝对路径原样返回。写类工具另走 `insideRoot`,读类仍可看工作区外。
+/// 绝对路径原样返回；相对路径相对 tool_root 解析。
 pub fn resolvePath(arena: std.mem.Allocator, path: []const u8) []const u8 {
-    if (tool_root.len == 0) return path;
-    if (std.fs.path.isAbsolute(path)) return path;
-    return std.fs.path.join(arena, &.{ tool_root, path }) catch path;
+    var p = path;
+    if (p.len > 0 and p[0] == '@') p = p[1..];
+    if (p.len > 0 and p[0] == '~') {
+        if (util.expandTilde(arena, p)) |expanded| {
+            p = expanded;
+        } else |_| {}
+    }
+    if (tool_root.len == 0) return p;
+    if (std.fs.path.isAbsolute(p)) return p;
+    return std.fs.path.join(arena, &.{ tool_root, p }) catch p;
 }
 
 /// 子进程的工作目录:有根目录就用它,否则让子进程继承进程 cwd。
@@ -70,7 +77,7 @@ pub fn normalizePath(arena: std.mem.Allocator, root: []const u8, path: []const u
     return lexNorm(arena, full);
 }
 
-/// 写类工具:路径必须落在当前 tool_root 下。未设 root 时不拦(单测直调)。
+/// 路径是否落在当前 tool_root 下(内部搜索工具用)。未设 root 时不拦(单测直调)。
 pub fn insideRoot(arena: std.mem.Allocator, path: []const u8) bool {
     if (tool_root.len == 0) return true;
     const resolved = resolvePath(arena, path);
@@ -91,7 +98,7 @@ fn pathUnder(path: []const u8, root: []const u8) bool {
     return false;
 }
 
-/// 写类工具:跟 symlink 后仍须落在 tool_root。文件不存在则看父目录。
+/// 路径跟 symlink 后是否仍落在 tool_root(内部搜索工具用)。文件不存在则看父目录。
 pub fn realInsideRoot(arena: std.mem.Allocator, path: []const u8) bool {
     if (!insideRoot(arena, path)) return false;
     if (tool_root.len == 0) return true;
@@ -145,8 +152,8 @@ pub fn diskWrite(path: []const u8, data: []const u8) !void {
     if (target.len + 16 < tmp_buf.len) {
         const tmp = std.fmt.bufPrint(&tmp_buf, "{s}.piz.tmp", .{target}) catch null;
         if (tmp) |tpath| {
-            // 先摘掉同名项(含指向工作区外的 symlink),再 exclusive 创建:
-            // writeFile 会跟随链接,固定 `{path}.piz.tmp` 否则可绕过 realInsideRoot。
+            // 先摘掉同名项(含 symlink),再 exclusive 创建:
+            // writeFile 会跟随链接,固定 `{path}.piz.tmp` 否则可能写到 symlink 目标。
             std.Io.Dir.cwd().deleteFile(util.io, tpath) catch {};
             if (std.Io.Dir.cwd().createFile(util.io, tpath, .{ .exclusive = true, .truncate = true, .permissions = perms orelse @enumFromInt(0o644) })) |file| {
                 defer file.close(util.io);

@@ -114,7 +114,7 @@ test "rg fast grep finds a known file" {
     try util.testInit();
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
-    const out = try grepFast(arena.allocator(), "src", "PREAMBLE", null, false, false, 10);
+    const out = try grepFast(arena.allocator(), "src", "You are oppi", null, false, false, 10);
     if (out == null) return error.SkipZigTest;
     try t.expect(std.mem.indexOf(u8, out.?, "system_prompt.zig") != null);
 }

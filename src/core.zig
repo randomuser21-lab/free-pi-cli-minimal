@@ -36,6 +36,7 @@ test {
     _ = @import("ai_types.zig");
     _ = @import("ai_openai.zig");
     _ = @import("tools.zig");
+    _ = @import("unicode_nfkc.zig");
     _ = @import("tools_read.zig");
     _ = @import("tools_write.zig");
     _ = @import("tools_files.zig");

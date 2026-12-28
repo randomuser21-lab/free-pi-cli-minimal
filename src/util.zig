@@ -399,66 +399,68 @@ pub fn cwdSlug(alloc: std.mem.Allocator, cwd: []const u8) ![]u8 {
     return out.toOwnedSlice();
 }
 
-/// 收集 AGENTS.md:全局(~/.piz/AGENTS.md)最前,然后 cwd 向上至根。
-/// 每份文件前附注释行标明来源路径。
-pub fn loadAgentsMd(alloc: std.mem.Allocator) ![]u8 {
-    var outw = std.Io.Writer.Allocating.init(alloc);
-    defer outw.deinit();
-    var found: usize = 0;
+pub const ContextFile = struct {
+    path: []const u8,
+    content: []const u8,
+};
 
-    // 全局 AGENTS.md(与 pi 一致,最先)
+fn stripBomText(content: []const u8) []const u8 {
+    if (content.len >= 3 and content[0] == 0xef and content[1] == 0xbb and content[2] == 0xbf) return content[3..];
+    return content;
+}
+
+fn loadContextFileFromDir(alloc: std.mem.Allocator, dir: []const u8) ?ContextFile {
+    const candidates = [_][]const u8{ "AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD" };
+    for (candidates) |filename| {
+        const path = joinPath(alloc, dir, filename) catch continue;
+        const st = std.Io.Dir.cwd().statFile(io, path, .{}) catch continue;
+        if (st.kind != .file) continue;
+        const content = std.Io.Dir.cwd().readFileAlloc(io, path, alloc, .limited(4 * 1024 * 1024)) catch continue;
+        return .{ .path = path, .content = stripBomText(content) };
+    }
+    return null;
+}
+
+/// Pi/Oppi context files: global agent-dir file first, then ancestor files root -> cwd.
+pub fn loadContextFiles(alloc: std.mem.Allocator, cwd: []const u8) ![]ContextFile {
+    var out = std.array_list.Managed(ContextFile).init(alloc);
+    var seen = std.StringHashMap(void).init(alloc);
+    defer seen.deinit();
+
     if (configDir(alloc)) |cfg_dir| {
-        const g = try joinPath(alloc, cfg_dir, "AGENTS.md");
-        if (std.Io.Dir.cwd().readFileAlloc(io, g, alloc, .limited(4 * 1024 * 1024))) |content| {
-            try outw.writer.print("# AGENTS.md from {s}\n\n", .{cfg_dir});
-            try outw.writer.writeAll(content);
-            found += 1;
-        } else |_| {}
-    } else |_| {}
-
-    // 资源包 AGENTS.md(用户级 + 项目级)
-    if (pkgDirsForRuntime(alloc)) |pkgs| {
-        for (pkgs) |pkg| {
-            const g = try joinPath(alloc, pkg, "AGENTS.md");
-            if (std.Io.Dir.cwd().readFileAlloc(io, g, alloc, .limited(4 * 1024 * 1024))) |content| {
-                if (found > 0) try outw.writer.writeByte('\n');
-                try outw.writer.print("# AGENTS.md from package {s}\n\n", .{std.fs.path.basename(pkg)});
-                try outw.writer.writeAll(content);
-                found += 1;
-            } else |_| {}
+        if (loadContextFileFromDir(alloc, cfg_dir)) |cf| {
+            try out.append(cf);
+            try seen.put(cf.path, {});
         }
     } else |_| {}
 
-    // cwd 向上(自下而上:最近优先)
-    const cwd = try std.process.currentPathAlloc(io, alloc);
-    var dir: []const u8 = cwd;
-    while (true) {
-        const p = try joinPath(alloc, dir, "AGENTS.md");
-        if (std.Io.Dir.cwd().readFileAlloc(io, p, alloc, .limited(4 * 1024 * 1024))) |content| {
-            if (found > 0) try outw.writer.writeByte('\n');
-            try outw.writer.print("# AGENTS.md from {s}\n\n", .{dir});
-            try outw.writer.writeAll(content);
-            found += 1;
-        } else |_| {}
-        if (std.fs.path.dirname(dir)) |parent| {
-            if (std.mem.eql(u8, parent, dir)) break;
-            dir = parent;
-        } else break;
-        if (found >= 8) break; // 防止极端目录树
-    }
-    return outw.toOwnedSlice();
-}
+    const resolved_cwd = if (std.fs.path.isAbsolute(cwd))
+        try alloc.dupe(u8, cwd)
+    else blk: {
+        const cur = try std.process.currentPathAlloc(io, alloc);
+        const joined = try joinPath(alloc, cur, cwd);
+        break :blk try std.fs.path.resolve(alloc, &.{joined});
+    };
 
-/// SYSTEM.md 候选路径(优先项目 .pi/SYSTEM.md,其次全局)。
-pub fn systemMdPath(alloc: std.mem.Allocator, cwd: []const u8) !?[]u8 {
-    const project = try joinPath(alloc, cwd, PROJECT_DIR);
-    const p1 = try joinPath(alloc, project, "SYSTEM.md");
-    if (fileExists(p1)) return p1;
-    if (configDir(alloc)) |cfg_dir| {
-        const p2 = try joinPath(alloc, cfg_dir, "SYSTEM.md");
-        if (fileExists(p2)) return p2;
-    } else |_| {}
-    return null;
+    var ancestors = std.array_list.Managed(ContextFile).init(alloc);
+    var dir: []const u8 = resolved_cwd;
+    while (true) {
+        if (loadContextFileFromDir(alloc, dir)) |cf| {
+            if (!seen.contains(cf.path)) {
+                try ancestors.append(cf);
+                try seen.put(cf.path, {});
+            }
+        }
+        const parent = std.fs.path.dirname(dir) orelse break;
+        if (std.mem.eql(u8, parent, dir)) break;
+        dir = parent;
+    }
+    var i = ancestors.items.len;
+    while (i > 0) {
+        i -= 1;
+        try out.append(ancestors.items[i]);
+    }
+    return out.toOwnedSlice();
 }
 
 /// Chemin d'un outil géré par FreePi (~/.free-pi/agent/bin/<name>) sinon son nom (PATH).
@@ -539,26 +541,6 @@ pub fn renderTemplate(alloc: std.mem.Allocator, tpl: []const u8, args: []const [
         i += 1;
     }
     return out.toOwnedSlice();
-}
-
-/// APPEND_SYSTEM.md 追加内容(全局 + 项目,拼接)。
-pub fn appendSystemMd(alloc: std.mem.Allocator, cwd: []const u8) ![]u8 {
-    var outw = std.Io.Writer.Allocating.init(alloc);
-    defer outw.deinit();
-    if (configDir(alloc)) |cfg_dir| {
-        const g = try joinPath(alloc, cfg_dir, "APPEND_SYSTEM.md");
-        if (std.Io.Dir.cwd().readFileAlloc(io, g, alloc, .limited(512 * 1024))) |content| {
-            try outw.writer.writeAll(content);
-            try outw.writer.writeByte('\n');
-        } else |_| {}
-    } else |_| {}
-    const project = try joinPath(alloc, cwd, PROJECT_DIR);
-    const p = try joinPath(alloc, project, "APPEND_SYSTEM.md");
-    if (std.Io.Dir.cwd().readFileAlloc(io, p, alloc, .limited(512 * 1024))) |content| {
-        try outw.writer.writeAll(content);
-        try outw.writer.writeByte('\n');
-    } else |_| {}
-    return outw.toOwnedSlice();
 }
 
 /// 扫描 skills 目录(~/.piz/skills/<name>/SKILL.md),

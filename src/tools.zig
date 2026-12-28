@@ -21,8 +21,6 @@ pub const clearRoot = tools_path.clearRoot;
 pub const diskRead = tools_path.diskRead;
 pub const resolvePath = tools_path.resolvePath;
 pub const rootForSpawn = tools_path.rootForSpawn;
-pub const insideRoot = tools_path.insideRoot;
-pub const realInsideRoot = tools_path.realInsideRoot;
 pub const lexNorm = tools_path.lexNorm;
 pub const normalizePath = tools_path.normalizePath;
 pub const PipeState = bash.PipeState;
@@ -184,78 +182,53 @@ pub fn toolSkill(arena: std.mem.Allocator, args: []const u8) !Result {
 
 pub const tools = [_]Tool{
     .{
-        .name = "read",
-        .desc = "Read a file. Each line is prefixed with its 1-based line number. Use offset/limit for a slice, tail for the last N lines (logs), or around for a window centered on a line. PNG/JPEG/GIF/WEBP/BMP are decoded and shown to vision models.",
-        .schema =
-        \\{"type":"object","properties":{"path":{"type":"string","description":"File path to read."},"offset":{"type":"integer","description":"1-based line number to start from."},"limit":{"type":"integer","description":"Maximum number of lines to return. With around, this is the window size."},"tail":{"type":"integer","description":"Last N lines (do not combine with offset or around)."},"around":{"type":"integer","description":"1-based center line. Returns a window around it (default 41 lines). Do not combine with offset or tail."}},"required":["path"]}
-        ,
-        .handler = toolRead,
-    },
-    .{
-        .name = "write",
-        .desc = "Write a file inside the workspace, creating parent directories. Paths that escape via .. or an outside absolute path are rejected. Set createOnly to refuse overwriting an existing file. Set dryRun to preview without writing. RULE: use this tool for all file writes — never mutate files through shell scripts or spawned processes.",
-        .schema =
-        \\{"type":"object","properties":{"path":{"type":"string","description":"File path to write."},"content":{"type":"string","description":"Full file contents."},"createOnly":{"type":"boolean","description":"Fail if the file already exists (default false)."},"dryRun":{"type":"boolean","description":"Preview without writing (default false)."}},"required":["path","content"]}
-        ,
-        .handler = toolWrite,
-    },
-    .{
-        .name = "edit",
-        .desc = "Replace exact oldText with newText in a file. Each oldText must match exactly once unless replaceAll is true. Do not include read() line-number prefixes (they are stripped if present). Set dryRun to validate and preview without writing. RULE: always mutate source files with this built-in tool — external scripting is for analysis/validation only, never for editing source.",
-        .schema =
-        \\{"type":"object","properties":{"path":{"type":"string","description":"File path to edit."},"edits":{"type":"array","description":"Edits applied in order.","items":{"type":"object","properties":{"oldText":{"type":"string","description":"Exact text to replace; must occur exactly once unless replaceAll."},"newText":{"type":"string","description":"Replacement text."},"replaceAll":{"type":"boolean","description":"Replace every occurrence (default false)."}},"required":["oldText","newText"]}},"dryRun":{"type":"boolean","description":"Validate and preview without writing (default false)."}},"required":["path","edits"]}
-        ,
-        .handler = toolEdit,
-    },
-    .{
         .name = "bash",
-        .desc = "Run a shell command. RULE: do not use shell to modify source files — use the built-in write/edit tools instead; bash is for inspection, builds, and tests.",
+        .desc = "Run a bash command in a fresh shell in the working directory and return its combined stdout and stderr. Stopped after 300s unless timeout is set; background jobs (cmd > log 2>&1 &) keep running. Output over 12000 chars keeps the start and end, and the full output is saved to a file.",
         .schema =
-        \\{"type":"object","properties":{"command":{"type":"string","description":"Shell command to run."},"timeout":{"type":"integer","description":"Timeout in seconds (default 30)."},"background":{"type":"boolean","description":"Return immediately; stream output to an artifact log. Use for servers and long builds."},"cwd":{"type":"string","description":"Working directory inside the workspace (default: agent root)."}},"required":["command"]}
+        \\{"type":"object","properties":{"command":{"type":"string","description":"Bash command to run"},"timeout":{"type":"number","description":"Seconds before the command is stopped (default 300)"}},"required":["command"]}
         ,
         .handler = toolBash,
     },
     .{
-        .name = "grep",
-        .desc = "Search file contents by regex (or literal text). Prefer this over shelling out to grep/rg: it returns structured path:line:match output, skips build dirs, binaries, and files over maxBytes (default 1MB). Set maxDepth to cap directory walk. Set exclude to skip a glob (rg -g '!pat'). Set filesWithMatches to list unique files only. Set invert to keep non-matching lines (rg -v); with filesWithMatches that lists files with no hits (rg -L). Set count for path:N totals (rg -c).",
+        .name = "read",
+        .desc = "Read a text file (up to 2000 lines or 50KB per call; use offset/limit for more) or an image (jpg, png, gif, webp, bmp), which is returned with its path.",
         .schema =
-        \\{"type":"object","properties":{"pattern":{"type":"string","description":"Regex pattern. Supports char classes [a-z], . * + ? ^ $, escapes \\d \\w \\s. No groups or alternation."},"path":{"type":"string","description":"File or directory to search (default '.')."},"glob":{"type":"string","description":"Filter files by glob, e.g. '*.zig' or 'src/**/*.ts'."},"ignoreCase":{"type":"boolean","description":"Case-insensitive match."},"literal":{"type":"boolean","description":"Treat pattern as plain text instead of regex."},"context":{"type":"integer","description":"Context lines around each match (0-10)."},"limit":{"type":"integer","description":"Max matches to return (default 200)."},"filesWithMatches":{"type":"boolean","description":"List unique file paths only, like rg -l."},"maxBytes":{"type":"integer","description":"Skip files larger than this when walking a tree (default 1048576). Single-file path is not skipped."},"invert":{"type":"boolean","description":"Keep non-matching lines (rg -v). With filesWithMatches, list files with no hits (rg -L)."},"maxDepth":{"type":"integer","description":"Directory walk depth (default 32, min 1). 1 = this folder only."},"count":{"type":"boolean","description":"Print path:N match counts (rg -c) instead of lines."},"exclude":{"type":"string","description":"Skip paths matching this glob (rg -g '!pat')."}},"required":["pattern"]}
+        \\{"type":"object","properties":{"path":{"type":"string","description":"Path to the file to read (relative or absolute)"},"offset":{"type":"number","description":"Line number to start reading from (1-indexed)"},"limit":{"type":"number","description":"Maximum number of lines to read"}},"required":["path"]}
         ,
-        .handler = toolGrep,
+        .handler = toolRead,
     },
     .{
-        .name = "find",
-        .desc = "Find files or directories by glob pattern, recursively. Prefer this over shelling out to find/fd. Set type=dir to list folders. Set sort=mtime for newest first. Set ignoreCase to match Foo.TS with *.ts. Set maxDepth to cap how deep the walk goes. Set exclude to skip a glob.",
+        .name = "edit",
+        .desc = "Edit one file by exact text replacement. Each edits[].oldText must match exactly once in the original file (keep it small but unique); edits must not overlap. Put all changes to one file in a single call. The result shows the changed lines.",
         .schema =
-        \\{"type":"object","properties":{"pattern":{"type":"string","description":"Glob pattern, e.g. '*.zig' or 'src/**/*.test.ts'. Matched against both the relative path and the basename."},"path":{"type":"string","description":"Directory to search from (default '.')."},"limit":{"type":"integer","description":"Max results (default 200)."},"sort":{"type":"string","description":"'mtime' = newest first. Default is walk order."},"ignoreCase":{"type":"boolean","description":"Case-insensitive glob (default false)."},"type":{"type":"string","description":"'file', 'dir', or 'any' (default any)."},"maxDepth":{"type":"integer","description":"Directory walk depth (default 32, min 1). 1 = this folder only."},"exclude":{"type":"string","description":"Skip paths matching this glob."}},"required":["pattern"]}
+        \\{"type":"object","properties":{"path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"oldText":{"type":"string"},"newText":{"type":"string"}},"required":["oldText","newText"]}}},"required":["path","edits"]}
         ,
-        .handler = toolFind,
+        .handler = toolEdit,
     },
     .{
-        .name = "ls",
-        .desc = "List directory entries; directories first, files with byte sizes. Hidden and gitignored names are omitted unless all=true. Set sort=mtime for newest first. Set type=file or type=dir to filter. Set exclude to skip a glob.",
+        .name = "write",
+        .desc = "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
         .schema =
-        \\{"type":"object","properties":{"path":{"type":"string","description":"Directory to list (default '.')."},"limit":{"type":"integer","description":"Max entries (default 200)."},"all":{"type":"boolean","description":"Include gitignored and skipped dirs (default false)."},"sort":{"type":"string","description":"'mtime' = newest first. Default is dirs first, then name."},"type":{"type":"string","description":"'file', 'dir', or 'any' (default any)."},"exclude":{"type":"string","description":"Skip names matching this glob."}},"required":[]}
+        \\{"type":"object","properties":{"path":{"type":"string","description":"Path to the file to write (relative or absolute)"},"content":{"type":"string","description":"Content to write to the file"}},"required":["path","content"]}
         ,
-        .handler = toolLs,
-    },
-    .{
-        .name = "multi_edit",
-        .desc = "Edit several files in one atomic batch. All edits are validated first; if any oldText fails to match exactly once (unless replaceAll), nothing is written. Set dryRun to validate and preview without writing. Use this for refactors that must not leave the tree half-changed.",
-        .schema =
-        \\{"type":"object","properties":{"files":{"type":"array","description":"Files to edit.","items":{"type":"object","properties":{"path":{"type":"string","description":"File path."},"edits":{"type":"array","description":"Edits applied in order.","items":{"type":"object","properties":{"oldText":{"type":"string","description":"Exact text to replace; must occur exactly once unless replaceAll."},"newText":{"type":"string","description":"Replacement text."},"replaceAll":{"type":"boolean","description":"Replace every occurrence (default false)."}},"required":["oldText","newText"]}}},"required":["path","edits"]}},"dryRun":{"type":"boolean","description":"Validate and preview without writing (default false)."}},"required":["files"]}
-        ,
-        .handler = toolMultiEdit,
-    },
-    .{
-        .name = "skill",
-        .desc = "List installed skills or load one by name. The returned SKILL.md contains instructions to follow for the task.",
-        .schema =
-        \\{"type":"object","properties":{"name":{"type":"string","description":"Skill name to load. Omit to list installed skills."}},"required":[]}
-        ,
-        .handler = toolSkill,
+        .handler = toolWrite,
     },
 };
+
+/// Oppi's bash description/schema embed the runtime timeout and output limits.
+pub fn descFor(arena: std.mem.Allocator, t: *const Tool) ![]const u8 {
+    if (std.mem.eql(u8, t.name, "bash")) {
+        return std.fmt.allocPrint(arena, "Run a bash command in a fresh shell in the working directory and return its combined stdout and stderr. Stopped after {d}s unless timeout is set; background jobs (cmd > log 2>&1 &) keep running. Output over {d} chars keeps the start and end, and the full output is saved to a file.", .{ bash.defaultTimeoutS(), bash.maxOutputChars() });
+    }
+    return t.desc;
+}
+
+pub fn schemaFor(arena: std.mem.Allocator, t: *const Tool) ![]const u8 {
+    if (std.mem.eql(u8, t.name, "bash")) {
+        return std.fmt.allocPrint(arena, "{{\"type\":\"object\",\"properties\":{{\"command\":{{\"type\":\"string\",\"description\":\"Bash command to run\"}},\"timeout\":{{\"type\":\"number\",\"description\":\"Seconds before the command is stopped (default {d})\"}}}},\"required\":[\"command\"]}}", .{bash.defaultTimeoutS()});
+    }
+    return t.schema;
+}
 
 pub fn find(name: []const u8) ?*const Tool {
     for (&tools) |*t| {
@@ -334,4 +307,69 @@ test "edit matches multi-line LF oldText in a CRLF file" {
     try t.expect(!r.is_error);
     const got = try std.Io.Dir.cwd().readFileAlloc(util.io, try util.joinPath(a, root, "crlf.txt"), a, .limited(64));
     try t.expectEqualStrings("ONE\r\nTWO\r\nthree\r\n", got);
+}
+
+test "bash description and schema follow Oppi env settings" {
+    const t = std.testing;
+    try util.testInit();
+    var arena = util.Arena.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const old_t = if (util.getEnv("OPPI_BASH_TIMEOUT")) |v| try a.dupe(u8, v) else null;
+    const old_m = if (util.getEnv("OPPI_MAX_OUTPUT_CHARS")) |v| try a.dupe(u8, v) else null;
+    defer {
+        if (old_t) |v| util.environ_map.?.put("OPPI_BASH_TIMEOUT", v) catch {} else _ = util.environ_map.?.swapRemove("OPPI_BASH_TIMEOUT");
+        if (old_m) |v| util.environ_map.?.put("OPPI_MAX_OUTPUT_CHARS", v) catch {} else _ = util.environ_map.?.swapRemove("OPPI_MAX_OUTPUT_CHARS");
+    }
+    try util.environ_map.?.put("OPPI_BASH_TIMEOUT", "5.5");
+    try util.environ_map.?.put("OPPI_MAX_OUTPUT_CHARS", "250");
+    const b = find("bash").?;
+    const desc = try descFor(a, b);
+    try t.expect(std.mem.indexOf(u8, desc, "Stopped after 5.5s") != null);
+    try t.expect(std.mem.indexOf(u8, desc, "Output over 250 chars") != null);
+    const schema = try schemaFor(a, b);
+    try t.expect(std.mem.indexOf(u8, schema, "default 5.5") != null);
+    try t.expectEqual(@as(usize, 4), tools.len);
+    try t.expectEqualStrings("bash", tools[0].name);
+    try t.expectEqualStrings("read", tools[1].name);
+    try t.expectEqualStrings("edit", tools[2].name);
+    try t.expectEqualStrings("write", tools[3].name);
+}
+
+test "exposed tools match Oppi descriptions and schemas" {
+    const t = std.testing;
+    try util.testInit();
+    var arena = util.Arena.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const expected = [_]struct { name: []const u8, desc: []const u8, schema: []const u8 }{
+        .{
+            .name = "bash",
+            .desc = "Run a bash command in a fresh shell in the working directory and return its combined stdout and stderr. Stopped after 300s unless timeout is set; background jobs (cmd > log 2>&1 &) keep running. Output over 12000 chars keeps the start and end, and the full output is saved to a file.",
+            .schema = "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\",\"description\":\"Bash command to run\"},\"timeout\":{\"type\":\"number\",\"description\":\"Seconds before the command is stopped (default 300)\"}},\"required\":[\"command\"]}",
+        },
+        .{
+            .name = "read",
+            .desc = "Read a text file (up to 2000 lines or 50KB per call; use offset/limit for more) or an image (jpg, png, gif, webp, bmp), which is returned with its path.",
+            .schema = "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Path to the file to read (relative or absolute)\"},\"offset\":{\"type\":\"number\",\"description\":\"Line number to start reading from (1-indexed)\"},\"limit\":{\"type\":\"number\",\"description\":\"Maximum number of lines to read\"}},\"required\":[\"path\"]}",
+        },
+        .{
+            .name = "edit",
+            .desc = "Edit one file by exact text replacement. Each edits[].oldText must match exactly once in the original file (keep it small but unique); edits must not overlap. Put all changes to one file in a single call. The result shows the changed lines.",
+            .schema = "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"edits\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"oldText\":{\"type\":\"string\"},\"newText\":{\"type\":\"string\"}},\"required\":[\"oldText\",\"newText\"]}}},\"required\":[\"path\",\"edits\"]}",
+        },
+        .{
+            .name = "write",
+            .desc = "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+            .schema = "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Path to the file to write (relative or absolute)\"},\"content\":{\"type\":\"string\",\"description\":\"Content to write to the file\"}},\"required\":[\"path\",\"content\"]}",
+        },
+    };
+    try t.expectEqual(expected.len, tools.len);
+    for (tools, expected) |tool, exp| {
+        try t.expectEqualStrings(exp.name, tool.name);
+        try t.expectEqualStrings(exp.desc, tool.desc);
+        try t.expectEqualStrings(exp.schema, tool.schema);
+        try t.expectEqualStrings(exp.desc, try descFor(a, &tool));
+        try t.expectEqualStrings(exp.schema, try schemaFor(a, &tool));
+    }
 }
