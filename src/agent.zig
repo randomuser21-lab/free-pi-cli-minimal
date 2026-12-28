@@ -402,6 +402,8 @@ pub const Agent = struct {
     messages: std.array_list.Managed(ai.Message),
     system_prompt: []const u8,
     session_id: []const u8 = "",
+    ad_context_enabled: bool = false,
+    ad_ctx_buf: ?[]u8 = null,
     turn_state: @import("ads/turn.zig").TurnState = .{},
     /// 会话标题(web UI 展示;kimi /title 式);null = 未命名
     title: ?[]const u8 = null,
@@ -600,8 +602,24 @@ pub const Agent = struct {
         o.cache_retention = self.cfg.cache_retention;
         o.session_id = self.session_id;
         o.client_version = @import("catalog.zig").CLI_VERSION;
-        o.turn_id = self.turn_state.startTurn(util.io);
+        o.turn_id = self.turn_state.currentTurnId() orelse self.turn_state.startTurn(util.io);
         o.ad_token = self.turn_state.takeRenderedAdToken();
+        if (self.ad_context_enabled) {
+            if (self.ad_ctx_buf) |old| self.alloc.free(old);
+            var user: ?[]const u8 = null;
+            var assistant: ?[]const u8 = null;
+            var i: usize = self.messages.items.len;
+            while (i > 0) : (i -= 1) {
+                const m = self.messages.items[i - 1];
+                if (user == null and std.mem.eql(u8, m.role, "user") and std.mem.trim(u8, m.content, " \t\r\n").len > 0) user = m.content;
+                if (assistant == null and std.mem.eql(u8, m.role, "assistant") and std.mem.trim(u8, m.content, " \t\r\n").len > 0) assistant = m.content;
+                if (user != null and assistant != null) break;
+            }
+            self.ad_ctx_buf = @import("ads/api.zig").encodeAdContext(self.alloc, user, assistant, 0) catch null;
+            o.ad_context = self.ad_ctx_buf;
+        } else {
+            o.ad_context = null;
+        }
         // 环境变量优先于 settings(对齐上游 PI_CACHE_RETENTION)。
         if (util.getEnv("PIZ_CACHE_RETENTION")) |s| {
             if (cfgmod.CacheRetention.parse(s)) |r| o.cache_retention = r;

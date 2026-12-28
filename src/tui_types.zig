@@ -42,6 +42,7 @@ pub const Cell = struct {
     card: ?CardFields = null,
     tool: ?ToolMeta = null,
     hl: bool = false,
+    is_banner: bool = false,
     card_buf: ?[]u8 = null,
     card_w: usize = 0,
     // markdown 渲染缓存:流式期间每帧 styleMd 重渲染全文是 O(n²),

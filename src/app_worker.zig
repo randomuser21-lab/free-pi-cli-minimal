@@ -256,7 +256,8 @@ pub fn onSubmit(tui: *tui_mod.Tui, line: []const u8) anyerror!void {
     }
     tuiOk("tui.user", app.tui.appendUser(shownUser(app.alloc, expanded, keep_img)));
     maybeAutoTitle(app, expanded);
-    app.spawnAds(.banner, .user_message);
+    _ = app.agent.turn_state.startTurn(util.io);
+    app.spawnAds(.banner, .user_message, expanded);
     {
         var ea = util.Arena.init(app.alloc);
         defer ea.deinit();

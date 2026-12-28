@@ -107,6 +107,7 @@ pub const App = struct {
     credits_dirty: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     ads_pending: ads_ui.Pending = .{},
     ads_gravity: ?@import("core").ads.gravity.GravityPixel = null,
+    ads_consent_ok: bool = false,
     /// 会话累计 token(状态栏 t/s)
     tokens_total: usize = 0,
     /// 会话分项累计(页脚 pi 式 ↑↓ R W):入/出/缓存写
@@ -225,14 +226,45 @@ pub const App = struct {
         }) catch |err| util.debugCatch("footer.ident", err);
     }
 
-    pub fn spawnAds(self: *App, slot: @import("core").ads.api.AdSlot, trigger: ?@import("core").ads.api.AdTrigger) void {
+    pub fn buildAdContext(self: *App, alloc: std.mem.Allocator, prompt: ?[]const u8) ?[]const u8 {
+        const adsmod = @import("core").ads;
+        if (!self.ads_consent_ok) return adsmod.api.AD_CONTEXT_OPT_OUT;
+        var user: ?[]const u8 = null;
+        var assistant: ?[]const u8 = null;
+        if (prompt) |p| {
+            if (std.mem.trim(u8, p, " \t\r\n").len > 0) user = p;
+        }
+        var i: usize = self.agent.messages.items.len;
+        while (i > 0) : (i -= 1) {
+            const m = self.agent.messages.items[i - 1];
+            if (m.role.len == 0) continue;
+            if (user != null and assistant != null) break;
+            if (user == null and std.mem.eql(u8, m.role, "user")) {
+                if (std.mem.trim(u8, m.content, " \t\r\n").len > 0) user = m.content;
+            } else if (assistant == null and std.mem.eql(u8, m.role, "assistant")) {
+                if (std.mem.trim(u8, m.content, " \t\r\n").len > 0) assistant = m.content;
+            }
+            if (user != null and assistant != null) break;
+        }
+        const gctx_len: usize = if (self.ads_gravity) |*gp| blk: {
+            var ga = util.Arena.init(alloc);
+            defer ga.deinit();
+            const gc = gp.context(ga.allocator()) catch null;
+            break :blk if (gc) |s| s.len else 0;
+        } else 0;
+        const enc = adsmod.api.encodeAdContext(alloc, user, assistant, gctx_len) catch null;
+        return enc orelse adsmod.api.AD_CONTEXT_OPT_OUT;
+    }
+
+    pub fn spawnAds(self: *App, slot: @import("core").ads.api.AdSlot, trigger: ?@import("core").ads.api.AdTrigger, prompt: ?[]const u8) void {
         if (!std.mem.eql(u8, self.agent.provider.name, "free-pi")) return;
         const tok = self.agent.key orelse return;
         if (tok.len == 0) return;
         var ga = util.Arena.init(self.alloc);
         defer ga.deinit();
         const gctx: ?[]const u8 = if (self.ads_gravity) |*g| (g.context(ga.allocator()) catch null) else null;
-        ads_ui.spawnFetch(&self.ads_pending, &self.tui.dirty, self.agent.provider.base_url, tok, self.agent.session_id, @import("core").catalog.CLI_VERSION, gctx, slot, trigger, slot == .@"inline");
+        const actx = self.buildAdContext(ga.allocator(), prompt);
+        ads_ui.spawnFetch(&self.ads_pending, &self.tui.dirty, self.agent.provider.base_url, tok, self.agent.session_id, @import("core").catalog.CLI_VERSION, gctx, actx, slot, trigger, slot == .@"inline");
     }
 
     pub fn consumeAd(self: *App) void {
@@ -247,7 +279,10 @@ pub const App = struct {
             ar.deinit();
             std.heap.page_allocator.destroy(ar);
         };
-        const shown = ad orelse return;
+        const shown = ad orelse {
+            _ = self.tui.setAdBanner("") catch {};
+            return;
+        };
         if (arena == null) return;
         const a = self.alloc;
         const headline = a.dupe(u8, shown.creative.headline) catch return;
@@ -273,7 +308,7 @@ pub const App = struct {
         }
         a.free(lines);
         self.agent.turn_state.noteRenderedAd(click_token);
-        _ = self.tui.appendLine("", "", joined.items) catch {};
+        _ = self.tui.setAdBanner(joined.items) catch {};
         joined.deinit(a);
     }
 
@@ -290,6 +325,11 @@ pub const App = struct {
         http.timeout_ms = 3000;
         const deps = adsmod.api.Deps{ .base_url = self.agent.provider.base_url, .token = tok, .session_id = self.agent.session_id };
         const me = (adsmod.api.fetchMe(a, @constCast(&http), deps) catch null) orelse return;
+        const consent_ok = if (me.consent_version) |v| std.mem.eql(u8, v, @import("core").freepi_auth.CONSENT_VERSION) else false;
+        const ci = util.getEnv("CI");
+        const ci_set = ci != null and ci.?.len > 0;
+        self.ads_consent_ok = consent_ok and !adsmod.config.gravityPixelDisabled(util.environ_map) and !ci_set;
+        self.agent.ad_context_enabled = self.ads_consent_ok;
         const snap = adsmod.allowance.snapshotFromMe(me);
         const line = (adsmod.allowance.allowanceLine(a, snap, null) catch null) orelse return;
         const dup = self.alloc.dupe(u8, line) catch return;
@@ -748,8 +788,8 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
     if (std.mem.eql(u8, agent.provider.name, "free-pi")) {
         if (agent.key) |k| {
             if (k.len > 0) {
-                app.ads_gravity = @import("core").ads.gravity.GravityPixel.init(alloc, k, util.environ_map, util.io) catch null;
-                app.spawnAds(.banner, .launch);
+                if (app.ads_consent_ok) app.ads_gravity = @import("core").ads.gravity.GravityPixel.init(alloc, k, util.environ_map, util.io) catch null;
+                app.spawnAds(.banner, .launch, null);
             }
         }
     }

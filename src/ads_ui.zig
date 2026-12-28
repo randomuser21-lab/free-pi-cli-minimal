@@ -21,6 +21,7 @@ const Args = struct {
     session_id: []u8,
     client_version: []u8,
     gravity_context: ?[]u8,
+    ad_context: ?[]u8,
     slot: ads.api.AdSlot,
     trigger: ?ads.api.AdTrigger,
     is_inline: bool,
@@ -33,6 +34,7 @@ fn freeArgs(a: *Args) void {
     pa.free(a.session_id);
     pa.free(a.client_version);
     if (a.gravity_context) |g| pa.free(g);
+    if (a.ad_context) |c| pa.free(c);
     pa.destroy(a);
 }
 
@@ -57,7 +59,7 @@ fn threadMain(a: *Args) void {
         .client_version = a.client_version,
         .gravity_context = a.gravity_context,
     };
-    const ad = ads.api.fetchAdNext(al, &http, deps, a.slot, a.trigger, null) catch null;
+    const ad = ads.api.fetchAdNext(al, &http, deps, a.slot, a.trigger, a.ad_context) catch null;
     if (ad) |shown| {
         const fired = ads.gravity.fireGravityImpression(&http, shown, true);
         ads.api.postImpression(al, &http, deps, shown.ad_id, shown.click_token, fired);
@@ -87,6 +89,7 @@ pub fn spawnFetch(
     session_id: []const u8,
     client_version: []const u8,
     gravity_context: ?[]const u8,
+    ad_context: ?[]const u8,
     slot: ads.api.AdSlot,
     trigger: ?ads.api.AdTrigger,
     is_inline: bool,
@@ -121,6 +124,7 @@ pub fn spawnFetch(
             return;
         },
         .gravity_context = if (gravity_context) |g| (dupePage(g) catch null) else null,
+        .ad_context = if (ad_context) |c| (dupePage(c) catch null) else null,
         .slot = slot,
         .trigger = trigger,
         .is_inline = is_inline,

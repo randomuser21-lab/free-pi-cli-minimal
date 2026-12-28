@@ -803,6 +803,26 @@ pub const Tui = struct {
         self.dirty.store(true, .release);
     }
 
+    /// Slot bannière pub (une seule carte, remplacée à chaque pub ou effacée si vide).
+    pub fn setAdBanner(self: *Tui, s: []const u8) !void {
+        self.mutex.lock(util.io) catch {};
+        defer self.mutex.unlock(util.io);
+        var i: usize = self.cells.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (self.cells.items[i].is_banner) {
+                deinitCell(&self.cells.items[i], self.alloc);
+                _ = self.cells.orderedRemove(i);
+            }
+        }
+        if (s.len > 0) {
+            var cell = try self.pushCell(.chrome);
+            cell.is_banner = true;
+            try cell.text.appendSlice(s);
+        }
+        self.dirty.store(true, .release);
+    }
+
     pub fn setStatus(self: *Tui, style: []const u8, s: []const u8) !void {
         self.mutex.lock(util.io) catch {};
         defer self.mutex.unlock(util.io);

@@ -65,6 +65,7 @@ pub const ReturnBonus = struct {
 
 pub const MeResponse = struct {
     handle: []const u8 = "",
+    consent_version: ?[]const u8 = null,
     /// Optional: old servers and partial fixtures may omit it. Missing must not
     /// be treated as 0 (which would falsely infer `daily_cap`).
     remaining_usd_today: ?f64 = null,
@@ -177,6 +178,7 @@ pub fn parseMe(alloc: std.mem.Allocator, body: []const u8) !?MeResponse {
     if (root != .object) return null;
     var me = MeResponse{};
     if (try dupeField(alloc, root, "handle")) |h| me.handle = h;
+    me.consent_version = try dupeField(alloc, root, "consent_version");
     me.remaining_usd_today = f64Field(root, "remaining_usd_today");
     me.credit_usd = f64Field(root, "credit_usd");
     me.notice = try dupeField(alloc, root, "notice");

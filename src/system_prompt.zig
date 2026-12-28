@@ -119,13 +119,25 @@ pub fn build(alloc: std.mem.Allocator, opts: Options) ![]u8 {
     }
     try out.writeAll("- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>\n\n");
 
-    // addendum: FreePi AGENT_RULES + APPEND_SYSTEM.md
+    // docs (pi default prompt section)
+    try out.writeAll("<docs>\n");
+    try out.writeAll("Pi documentation (read only when the user asks about pi itself, its SDK, extensions, themes, skills, or TUI):\n");
+    try out.writeAll("- Main documentation: /home/lancelot/.nvm/versions/node/v24.24.0/lib/node_modules/free-pi-cli/README.md\n");
+    try out.writeAll("- Additional docs: /home/lancelot/.nvm/versions/node/v24.24.0/lib/node_modules/free-pi-cli/docs\n");
+    try out.writeAll("- Examples: /home/lancelot/.nvm/versions/node/v24.24.0/lib/node_modules/free-pi-cli/examples (extensions, custom tools, SDK)\n");
+    try out.writeAll("- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n");
+    try out.writeAll("- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), pi packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n");
+    try out.writeAll("- When working on pi topics, read the docs and examples, and follow .md cross-references before implementing\n");
+    try out.writeAll("- Always read pi .md files completely and follow links to related docs (e.g., tui.md for TUI API details)\n");
+    try out.writeAll("</docs>\n\n");
+
+    // addendum: APPEND_SYSTEM.md puis FreePi AGENT_RULES (ordre pi).
     try out.writeAll("<addendum>\n");
-    try out.writeAll(AGENT_RULES);
     if (opts.append_md.len > 0) {
-        try out.writeAll("\n\n");
         try out.writeAll(opts.append_md);
+        try out.writeAll("\n\n");
     }
+    try out.writeAll(AGENT_RULES);
     try out.writeAll("\n</addendum>\n\n");
 
     // project_context
