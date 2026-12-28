@@ -4,6 +4,7 @@ const util = @import("util.zig");
 const activity = @import("activity.zig");
 const tjson = @import("tools_json.zig");
 const tpath = @import("tools_path.zig");
+const rtk = @import("rtk.zig");
 
 const parseArgs = tjson.parseArgs;
 const jstr = tjson.jstr;
@@ -424,7 +425,7 @@ pub fn pkgToolStub(_: std.mem.Allocator, _: []const u8) !Result {
 
 pub fn toolBash(arena: std.mem.Allocator, args: []const u8) !Result {
     const v = try parseArgs(arena, args);
-    const command = jstr(v, "command") orelse return .{ .content = "error: missing 'command' argument", .is_error = true };
+    var command = jstr(v, "command") orelse return .{ .content = "error: missing 'command' argument", .is_error = true };
     var timeout_ms: i64 = 30_000;
     if (v.object.get("timeout")) |t| {
         if (t == .integer) {
@@ -435,6 +436,9 @@ pub fn toolBash(arena: std.mem.Allocator, args: []const u8) !Result {
     }
     timeout_ms = @max(@min(timeout_ms, 300_000), 1_000);
     const background = jbool(v, "background") orelse false;
+    if (!background) {
+        if (rtk.rewrite(arena, command)) |rw| command = rw;
+    }
     const cwd_arg = jstr(v, "cwd");
     if (cwd_arg) |c| {
         if (outsideWorkspace(arena, c)) |err| return err;

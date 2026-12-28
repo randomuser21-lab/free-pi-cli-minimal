@@ -4,6 +4,8 @@ const util = @import("util.zig");
 const tjson = @import("tools_json.zig");
 const tpath = @import("tools_path.zig");
 const fs_walk = @import("tools_fs.zig");
+const rg = @import("rg.zig");
+const fff = @import("fff.zig");
 
 const parseArgs = tjson.parseArgs;
 const jstr = tjson.jstr;
@@ -68,6 +70,14 @@ pub fn toolGrep(arena: std.mem.Allocator, args: []const u8) !Result {
     else
         1024 * 1024;
 
+    const fast_ok = ctx_lines == 0 and !files_with and !invert and !count_only and exclude == null and
+        jint(v, "maxDepth") == null and jint(v, "maxBytes") == null;
+    if (fast_ok) {
+        if (try rg.grepFast(arena, root, pattern, glob, ignore_case, literal, limit)) |content| {
+            return .{ .content = content };
+        }
+    }
+
     var re: ?Regex = null;
     if (!literal) {
         re = Regex.init(pattern, ignore_case) catch |err| {
@@ -87,6 +97,15 @@ pub fn toolGrep(arena: std.mem.Allocator, args: []const u8) !Result {
     };
     if (single) {
         try files.append(root);
+    } else if (max_depth >= 32) {
+        if (fff.getFiles(root)) |idx| {
+            for (idx) |rel| {
+                if (std.mem.endsWith(u8, rel, "/")) continue;
+                try files.append(rel);
+            }
+        } else {
+            try collectFiles(arena, &files, root, "", 20000, 0, loadIgnoreRules(arena, root), .files, max_depth);
+        }
     } else {
         // 收集上限放宽,glob 过滤后才是真正的搜索集
         try collectFiles(arena, &files, root, "", 20000, 0, loadIgnoreRules(arena, root), .files, max_depth);
@@ -252,7 +271,20 @@ pub fn toolFind(arena: std.mem.Allocator, args: []const u8) !Result {
         return .{ .content = "error: type must be file, dir, or any", .is_error = true };
 
     var files = std.array_list.Managed([]const u8).init(arena);
-    try collectFiles(arena, &files, root, "", 20000, 0, loadIgnoreRules(arena, root), walk, max_depth);
+    if (max_depth >= 32) {
+        if (fff.getFiles(root)) |idx| {
+            for (idx) |rel| {
+                const is_dir = std.mem.endsWith(u8, rel, "/");
+                if (walk == .files and is_dir) continue;
+                if (walk == .dirs and !is_dir) continue;
+                try files.append(rel);
+            }
+        } else {
+            try collectFiles(arena, &files, root, "", 20000, 0, loadIgnoreRules(arena, root), walk, max_depth);
+        }
+    } else {
+        try collectFiles(arena, &files, root, "", 20000, 0, loadIgnoreRules(arena, root), walk, max_depth);
+    }
 
     const Hit = struct { path: []const u8, mtime: i128, is_dir: bool };
     var hits = std.array_list.Managed(Hit).init(arena);

@@ -461,6 +461,16 @@ pub fn systemMdPath(alloc: std.mem.Allocator, cwd: []const u8) !?[]u8 {
     return null;
 }
 
+/// Chemin d'un outil géré par FreePi (~/.free-pi/agent/bin/<name>) sinon son nom (PATH).
+pub fn managedToolPath(alloc: std.mem.Allocator, name: []const u8) []const u8 {
+    if (getEnv("HOME")) |home| {
+        if (std.fmt.allocPrint(alloc, "{s}/.free-pi/agent/bin/{s}", .{ home, name })) |p| {
+            if (fileExists(p)) return p;
+        } else |_| {}
+    }
+    return name;
+}
+
 pub fn fileExists(path: []const u8) bool {
     var f = std.Io.Dir.cwd().openFile(io, path, .{}) catch return false;
     f.close(io);
