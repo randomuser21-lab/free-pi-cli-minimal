@@ -102,6 +102,8 @@ pub const App = struct {
     /// worker 存活标志(主线程提交时判断是否排队)
     worker_active: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     last_usage: ai.Usage = .{},
+    freepi_credits: ?[]u8 = null,
+    credits_dirty: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     /// 会话累计 token(状态栏 t/s)
     tokens_total: usize = 0,
     /// 会话分项累计(页脚 pi 式 ↑↓ R W):入/出/缓存写
@@ -208,6 +210,7 @@ pub const App = struct {
             .tok_cache_w = self.tok_cache_w,
             .tok_cache_r = self.tok_cache_r,
             .cost = if (self.cost_usd > 0) self.cost_usd else null,
+            .credits = if (self.freepi_credits) |c| c else "",
             .subscription = cfgmod.providerIsSub(self.agent.provider),
             .session = if (self.sess.title) |t| (if (t.len > 0) t else self.sess.sessionId()) else self.sess.sessionId(),
             .used = used,
@@ -217,6 +220,26 @@ pub const App = struct {
             .pct = pct,
             .hot = pct > 85,
         }) catch |err| util.debugCatch("footer.ident", err);
+    }
+
+    /// Récupère GET /me et met à jour la ligne de créditsFreePi du footer.
+    pub fn refreshFreepiCredits(self: *App) void {
+        if (!std.mem.eql(u8, self.agent.provider.name, "free-pi")) return;
+        const tok = self.agent.key orelse return;
+        if (tok.len == 0) return;
+        const adsmod = @import("core").ads;
+        var arena = util.Arena.init(self.alloc);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var http = adsmod.api.HttpClient.init(a, util.io);
+        http.timeout_ms = 3000;
+        const deps = adsmod.api.Deps{ .base_url = self.agent.provider.base_url, .token = tok, .session_id = self.agent.session_id };
+        const me = (adsmod.api.fetchMe(a, @constCast(&http), deps) catch null) orelse return;
+        const snap = adsmod.allowance.snapshotFromMe(me);
+        const line = (adsmod.allowance.allowanceLine(a, snap, null) catch null) orelse return;
+        const dup = self.alloc.dupe(u8, line) catch return;
+        if (self.freepi_credits) |old| self.alloc.free(old);
+        self.freepi_credits = dup;
     }
 
     pub fn modelLabel(self: *App, buf: *[96]u8) []const u8 {
@@ -424,6 +447,7 @@ fn tuiOnToolEnd(ctx: ?*anyopaque, name: []const u8, is_error: bool, summary: []c
 fn tuiOnPaint(ctx: ?*anyopaque) void {
     const app: *App = @ptrCast(@alignCast(ctx orelse return));
     if (app.models_sync.done.load(.acquire)) mergeModelsSync(app);
+    if (app.credits_dirty.swap(false, .acq_rel)) app.refreshFreepiCredits();
     app.refreshFooter();
 }
 
@@ -664,6 +688,7 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
     app.syncThink();
     rebuildSlashCatalog(&app);
     app.est_ctx.store(agent.estTokens(), .release);
+    app.refreshFreepiCredits();
     // 接线回调:流式输出 + 工具行 + 权限询问(此前缺失,交互模式流式显示依赖于此)
     agent.cbs = .{
         .ctx = &app,

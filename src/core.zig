@@ -19,6 +19,7 @@ pub const browser = @import("browser.zig");
 pub const ads = @import("ads/ads.zig");
 pub const freepi_auth = @import("freepi_auth.zig");
 pub const catalog = @import("catalog.zig");
+pub const status = @import("status.zig");
 pub const rg = @import("rg.zig");
 pub const fff = @import("fff.zig");
 
@@ -50,6 +51,7 @@ test {
     _ = @import("ads/ads.zig");
     _ = @import("freepi_auth.zig");
     _ = @import("catalog.zig");
+    _ = @import("status.zig");
     _ = @import("rg.zig");
     _ = @import("fff.zig");
 }

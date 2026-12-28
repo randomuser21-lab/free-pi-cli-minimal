@@ -104,6 +104,7 @@ pub const FooterIdent = struct {
     tok_cache_r: u64 = 0,
     /// 会话累计费用;null 不显 $(pi:仅 cost>0 或订阅显)
     cost: ?f64 = null,
+    credits: []const u8 = "",
     /// 订阅制 provider(pi 式 (sub) 后缀)
     subscription: bool = false,
     used: usize = 0,
@@ -209,13 +210,19 @@ pub fn writeComposerTopEdge(wr: *std.Io.Writer, ident: FooterIdent, box_w: usize
         std.fmt.bufPrint(&cost_b, "↑{s} ↓{s}", .{ formatTok(&in_b, ident.tok_in), formatTok(&out_b, ident.tok_out) }) catch ""
     else
         "";
-    var right_full_b: [128]u8 = undefined;
-    const right_full: []const u8 = if (cost_s.len > 0)
+    var right_full_b: [256]u8 = undefined;
+    const right_full: []const u8 = if (ident.credits.len > 0 and cost_s.len > 0)
+        std.fmt.bufPrint(&right_full_b, "{s} · {s} · {s}", .{ ident.credits, cost_s, ctx_full }) catch ctx_full
+    else if (ident.credits.len > 0)
+        std.fmt.bufPrint(&right_full_b, "{s} · {s}", .{ ident.credits, ctx_full }) catch ctx_full
+    else if (cost_s.len > 0)
         std.fmt.bufPrint(&right_full_b, "{s} · {s}", .{ cost_s, ctx_full }) catch ctx_full
     else
         ctx_full;
-    var right_pct_b: [64]u8 = undefined;
-    const right_pct: []const u8 = if (wide and cost_s.len > 0)
+    var right_pct_b: [128]u8 = undefined;
+    const right_pct: []const u8 = if (wide and ident.credits.len > 0)
+        std.fmt.bufPrint(&right_pct_b, "{s} · {s}", .{ ident.credits, ctx_pct }) catch ctx_pct
+    else if (wide and cost_s.len > 0)
         std.fmt.bufPrint(&right_pct_b, "{s} · {s}", .{ cost_s, ctx_pct }) catch ctx_pct
     else
         ctx_pct;
@@ -347,7 +354,12 @@ pub fn formatFooterPi(alloc: std.mem.Allocator, ident: FooterIdent, hint: ?[]con
     errdefer stats_b.deinit(alloc);
     try stats_b.appendSlice(alloc, "  ");
     var need_sep = false;
+    if (ident.credits.len > 0) {
+        try stats_b.appendSlice(alloc, ident.credits);
+        need_sep = true;
+    }
     if (flow) |f| {
+        if (need_sep) try stats_b.appendSlice(alloc, sep);
         try stats_b.appendSlice(alloc, f);
         need_sep = true;
     }

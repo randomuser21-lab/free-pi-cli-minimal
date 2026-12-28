@@ -402,6 +402,7 @@ pub const Agent = struct {
     messages: std.array_list.Managed(ai.Message),
     system_prompt: []const u8,
     session_id: []const u8 = "",
+    turn_state: @import("ads/turn.zig").TurnState = .{},
     /// 会话标题(web UI 展示;kimi /title 式);null = 未命名
     title: ?[]const u8 = null,
     /// 最近一轮请求的真实 usage(压缩决策依据;null = 无数据)
@@ -587,7 +588,7 @@ pub const Agent = struct {
         return cfgmod.metaFor(self.provider, self.model);
     }
 
-    fn llmOpts(self: *const Agent, extra: ai.Options) ai.Options {
+    fn llmOpts(self: *Agent, extra: ai.Options) ai.Options {
         var o = extra;
         const meta = self.modelMeta();
         o.think_level = cfgmod.clampThinkLevel(meta, self.think_level);
@@ -599,6 +600,7 @@ pub const Agent = struct {
         o.cache_retention = self.cfg.cache_retention;
         o.session_id = self.session_id;
         o.client_version = @import("catalog.zig").CLI_VERSION;
+        o.turn_id = self.turn_state.startTurn(util.io);
         // 环境变量优先于 settings(对齐上游 PI_CACHE_RETENTION)。
         if (util.getEnv("PIZ_CACHE_RETENTION")) |s| {
             if (cfgmod.CacheRetention.parse(s)) |r| o.cache_retention = r;

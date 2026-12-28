@@ -119,6 +119,7 @@ pub fn run(
         if (options.session_id) |sid| try headers.append(.{ .name = "x-session-id", .value = sid });
         if (options.client_version) |cv| try headers.append(.{ .name = "x-client-version", .value = cv });
         try headers.append(.{ .name = "x-ad-context", .value = options.ad_context orelse "none" });
+        if (options.turn_id) |tid| try headers.append(.{ .name = "x-turn-id", .value = tid });
     }
 
     const FdWrap = struct {

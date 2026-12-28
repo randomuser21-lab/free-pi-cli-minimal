@@ -180,6 +180,7 @@ pub fn workerMain(wctx: *WorkerCtx) void {
         app.agent.aborted.store(false, .release);
         // 发布本轮后的上下文占用:主线程状态栏经它读,不碰活 messages
         app.est_ctx.store(app.agent.estTokens(), .release);
+        app.credits_dirty.store(true, .release);
         app.refreshFooter();
         if (err_msg != null) break; // 出错停止投递后续队列
     }

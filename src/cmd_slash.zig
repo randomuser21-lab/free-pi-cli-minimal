@@ -365,6 +365,11 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
     }
     if (std.mem.eql(u8, cmd, "status")) {
         main_mod.showStatusCard(app);
+        if (std.mem.eql(u8, app.agent.provider.name, "free-pi")) {
+            const st = @import("core").status.fetchStatusText(app.alloc, app.agent.provider.base_url);
+            defer app.alloc.free(st.text);
+            if (st.text.len > 0) tuiNotes(app, "\x1b[2m", st.text);
+        }
         app.refreshFooter();
         return true;
     }
