@@ -103,7 +103,54 @@ pub fn parse(alloc: std.mem.Allocator, body: []const u8) ?Catalog {
     return cat;
 }
 
+const CACHE_TTL_S: i64 = 3600;
+const FETCH_TIMEOUT_MS: u32 = 1500;
+
+fn cachePath(alloc: std.mem.Allocator) ?[]u8 {
+    const dir = util.configDir(alloc) catch return null;
+    defer alloc.free(dir);
+    return util.joinPath(alloc, dir, "catalog-cache.json") catch null;
+}
+
+fn readCache(alloc: std.mem.Allocator, base: []const u8) ?[]u8 {
+    const path = cachePath(alloc) orelse return null;
+    defer alloc.free(path);
+    const raw = std.Io.Dir.cwd().readFileAlloc(util.io, path, alloc, .limited(2 * 1024 * 1024)) catch return null;
+    const parsed = std.json.parseFromSlice(std.json.Value, alloc, raw, .{}) catch return null;
+    if (parsed.value != .object) return null;
+    const o = parsed.value.object;
+    const at = o.get("fetched_at") orelse return null;
+    const cached_base = o.get("base") orelse return null;
+    const body = o.get("body") orelse return null;
+    if (at != .integer or cached_base != .string or body != .string) return null;
+    if (!std.mem.eql(u8, cached_base.string, base)) return null;
+    const now = @divTrunc(std.Io.Clock.now(.real, util.io).nanoseconds, std.time.ns_per_s);
+    if (now - at.integer > CACHE_TTL_S) return null;
+    return alloc.dupe(u8, body.string) catch null;
+}
+
+fn writeCache(alloc: std.mem.Allocator, base: []const u8, body: []const u8) void {
+    const path = cachePath(alloc) orelse return;
+    defer alloc.free(path);
+    const now = @divTrunc(std.Io.Clock.now(.real, util.io).nanoseconds, std.time.ns_per_s);
+    var aw = std.Io.Writer.Allocating.init(alloc);
+    defer aw.deinit();
+    aw.writer.print("{{\"fetched_at\":{d},\"base\":", .{now}) catch return;
+    const jb = util.jsonString(alloc, base) catch return;
+    defer alloc.free(jb);
+    aw.writer.writeAll(jb) catch return;
+    aw.writer.writeAll(",\"body\":") catch return;
+    const jbody = util.jsonString(alloc, body) catch return;
+    defer alloc.free(jbody);
+    aw.writer.writeAll(jbody) catch return;
+    aw.writer.writeAll("}") catch return;
+    std.Io.Dir.cwd().writeFile(util.io, .{ .sub_path = path, .data = aw.written() }) catch {};
+}
+
 pub fn fetch(alloc: std.mem.Allocator, base: []const u8, jwt: ?[]const u8) ?Catalog {
+    if (readCache(alloc, base)) |body| {
+        if (parse(alloc, body)) |cat| return cat;
+    }
     const url = std.fmt.allocPrint(alloc, "{s}/client-version", .{base}) catch return null;
     var headers = std.array_list.Managed(httpc.Header).init(alloc);
     if (jwt) |tok| {
@@ -111,7 +158,8 @@ pub fn fetch(alloc: std.mem.Allocator, base: []const u8, jwt: ?[]const u8) ?Cata
             headers.append(.{ .name = "authorization", .value = std.fmt.allocPrint(alloc, "Bearer {s}", .{tok}) catch return null }) catch return null;
         }
     }
-    const body = httpc.getBytes(alloc, url, headers.items) catch return null;
+    const body = httpc.getBytesTimeout(alloc, url, headers.items, FETCH_TIMEOUT_MS) catch return null;
+    writeCache(alloc, base, body);
     return parse(alloc, body);
 }
 

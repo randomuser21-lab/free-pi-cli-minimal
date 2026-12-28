@@ -63,6 +63,66 @@ const formatHelp = cmd_help.formatHelp;
 
 const ModelSyncItem = struct { prov: *cfgmod.Provider, found: []cfgmod.Discovered };
 
+const GitBriefArgs = struct { app: *App, cwd: []u8 };
+
+fn gitBriefThread(a: *GitBriefArgs) void {
+    const pa = std.heap.page_allocator;
+    defer {
+        pa.free(a.cwd);
+        pa.destroy(a);
+    }
+    const app = a.app;
+    var arena = util.Arena.init(pa);
+    defer arena.deinit();
+    const brief = cmd_diff.statusBrief(arena.allocator(), a.cwd);
+    app.git_bg.mu.lock(util.io) catch {};
+    app.git_bg.brief = brief;
+    app.git_bg.done.store(true, .release);
+    app.git_bg.mu.unlock(util.io);
+    app.git_bg.in_flight.store(false, .release);
+    app.tui.dirty.store(true, .release);
+}
+
+const CreditsArgs = struct {
+    app: *App,
+    base_url: []u8,
+    token: []u8,
+    session_id: []u8,
+};
+
+fn creditsThread(a: *CreditsArgs) void {
+    const pa = std.heap.page_allocator;
+    defer {
+        pa.free(a.base_url);
+        pa.free(a.token);
+        pa.free(a.session_id);
+        pa.destroy(a);
+    }
+    const app = a.app;
+    const arena_ptr = pa.create(util.Arena) catch {
+        app.credits_bg.in_flight.store(false, .release);
+        return;
+    };
+    arena_ptr.* = util.Arena.init(pa);
+    const al = arena_ptr.allocator();
+    var http = @import("core").ads.api.HttpClient.init(al, util.io);
+    http.timeout_ms = 3000;
+    const deps = @import("core").ads.api.Deps{ .base_url = a.base_url, .token = a.token, .session_id = a.session_id };
+    const me = @import("core").ads.api.fetchMe(al, &http, deps) catch null;
+    app.credits_bg.mu.lock(util.io) catch {};
+    if (app.credits_bg.arena) |old| {
+        old.deinit();
+        pa.destroy(old);
+    }
+    app.credits_bg.arena = arena_ptr;
+    app.credits_bg.me = me;
+    app.credits_bg.token = al.dupe(u8, a.token) catch null;
+    app.credits_bg.done.store(true, .release);
+    app.credits_bg.mu.unlock(util.io);
+    app.credits_bg.in_flight.store(false, .release);
+    app.tui.dirty.store(true, .release);
+}
+
 pub const AdCurrent = struct {
     headline: []const u8,
     body: []const u8,
@@ -131,6 +191,20 @@ pub const App = struct {
     ads_dedupe: @import("core").ads.notice.DedupeState = .{},
     refill_session: @import("core").ads.notice.RefillCardSession = .{},
     refill_stats: ?@import("core").ads.notice.RefillCardStats = null,
+    credits_bg: struct {
+        in_flight: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+        done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+        mu: std.Io.Mutex = .init,
+        arena: ?*util.Arena = null,
+        me: ?@import("core").ads.api.MeResponse = null,
+        token: ?[]u8 = null,
+    } = .{},
+    git_bg: struct {
+        in_flight: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+        done: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+        mu: std.Io.Mutex = .init,
+        brief: ?cmd_diff.Brief = null,
+    } = .{},
     /// 会话累计 token(状态栏 t/s)
     tokens_total: usize = 0,
     /// 会话分项累计(页脚 pi 式 ↑↓ R W):入/出/缓存写
@@ -405,18 +479,72 @@ pub const App = struct {
 
     /// Récupère GET /me et met à jour la ligne de crédits FreePi du footer,
     /// le compteur (meter.zig), la carte de recharge et les notices.
+    /// Lance GET /me en arrière-plan (jamais sur le thread d'affichage).
     pub fn refreshFreepiCredits(self: *App) void {
         if (!std.mem.eql(u8, self.agent.provider.name, "free-pi")) return;
         const tok = self.agent.key orelse return;
         if (tok.len == 0) return;
+        if (self.credits_bg.in_flight.swap(true, .acq_rel)) return;
+        const pa = std.heap.page_allocator;
+        const args = pa.create(CreditsArgs) catch {
+            self.credits_bg.in_flight.store(false, .release);
+            return;
+        };
+        args.* = .{
+            .app = self,
+            .base_url = pa.dupe(u8, self.agent.provider.base_url) catch {
+                pa.destroy(args);
+                self.credits_bg.in_flight.store(false, .release);
+                return;
+            },
+            .token = pa.dupe(u8, tok) catch {
+                pa.destroy(args);
+                self.credits_bg.in_flight.store(false, .release);
+                return;
+            },
+            .session_id = pa.dupe(u8, self.agent.session_id) catch {
+                pa.destroy(args);
+                self.credits_bg.in_flight.store(false, .release);
+                return;
+            },
+        };
+        const th = std.Thread.spawn(.{ .stack_size = 1 << 20 }, creditsThread, .{args}) catch {
+            pa.free(args.base_url);
+            pa.free(args.token);
+            pa.free(args.session_id);
+            pa.destroy(args);
+            self.credits_bg.in_flight.store(false, .release);
+            return;
+        };
+        th.detach();
+    }
+
+    /// Applique la réponse /me arrivée en arrière-plan (thread principal).
+    pub fn applyCreditsRefresh(self: *App) void {
+        self.credits_bg.mu.lock(util.io) catch return;
+        const arena = self.credits_bg.arena;
+        const me = self.credits_bg.me;
+        const tok = self.credits_bg.token;
+        self.credits_bg.arena = null;
+        self.credits_bg.me = null;
+        self.credits_bg.token = null;
+        self.credits_bg.mu.unlock(util.io);
+        defer if (arena) |ar| {
+            ar.deinit();
+            std.heap.page_allocator.destroy(ar);
+        };
+        if (me == null or arena == null or tok == null) return;
+        if (!std.mem.eql(u8, self.agent.provider.name, "free-pi")) return;
+        const cur = self.agent.key orelse return;
+        if (!std.mem.eql(u8, cur, tok.?)) return;
+        self.applyMe(me.?, tok.?);
+    }
+
+    fn applyMe(self: *App, me: @import("core").ads.api.MeResponse, tok: []const u8) void {
         const adsmod = @import("core").ads;
         var arena = util.Arena.init(self.alloc);
         defer arena.deinit();
         const a = arena.allocator();
-        var http = adsmod.api.HttpClient.init(a, util.io);
-        http.timeout_ms = 3000;
-        const deps = adsmod.api.Deps{ .base_url = self.agent.provider.base_url, .token = tok, .session_id = self.agent.session_id };
-        const me = (adsmod.api.fetchMe(a, @constCast(&http), deps) catch null) orelse return;
         const consent_ok = if (me.consent_version) |v| std.mem.eql(u8, v, @import("core").freepi_auth.CONSENT_VERSION) else false;
         const ci = util.getEnv("CI");
         const ci_set = ci != null and ci.?.len > 0;
@@ -504,9 +632,38 @@ pub const App = struct {
         const now: i64 = @intCast(@divTrunc(std.Io.Clock.now(.real, util.io).nanoseconds, std.time.ns_per_ms));
         if (self.git_brief_ms != 0 and now - self.git_brief_ms < 2000)
             return self.git_brief;
-        self.git_brief = cmd_diff.statusBrief(self.alloc, self.agent.cwd) orelse .{};
-        self.git_brief_ms = now;
+        if (!self.git_bg.in_flight.swap(true, .acq_rel)) {
+            const pa = std.heap.page_allocator;
+            if (pa.create(GitBriefArgs)) |args| {
+                if (pa.dupe(u8, self.agent.cwd)) |cwd_copy| {
+                    args.* = .{ .app = self, .cwd = cwd_copy };
+                    if (std.Thread.spawn(.{ .stack_size = 1 << 20 }, gitBriefThread, .{args})) |th| {
+                        th.detach();
+                    } else |_| {
+                        pa.free(cwd_copy);
+                        pa.destroy(args);
+                        self.git_bg.in_flight.store(false, .release);
+                    }
+                } else |_| {
+                    pa.destroy(args);
+                    self.git_bg.in_flight.store(false, .release);
+                }
+            } else |_| {
+                self.git_bg.in_flight.store(false, .release);
+            }
+        }
         return self.git_brief;
+    }
+
+    pub fn applyGitBrief(self: *App) void {
+        self.git_bg.mu.lock(util.io) catch return;
+        const brief = self.git_bg.brief;
+        self.git_bg.brief = null;
+        self.git_bg.mu.unlock(util.io);
+        if (brief) |b| {
+            self.git_brief = b;
+            self.git_brief_ms = @intCast(@divTrunc(std.Io.Clock.now(.real, util.io).nanoseconds, std.time.ns_per_ms));
+        }
     }
 
     pub fn switchModel(self: *App, spec: []const u8) !void {
@@ -718,6 +875,8 @@ fn tuiOnPaint(ctx: ?*anyopaque) void {
     if (app.models_sync.done.load(.acquire)) mergeModelsSync(app);
     if (app.ads_pending.done.swap(false, .acq_rel)) app.consumeAd();
     if (app.credits_dirty.swap(false, .acq_rel)) app.refreshFreepiCredits();
+    if (app.credits_bg.done.swap(false, .acq_rel)) app.applyCreditsRefresh();
+    if (app.git_bg.done.swap(false, .acq_rel)) app.applyGitBrief();
     if (app.ad_current != null and app.tui.width != app.ad_width) app.renderAdBanner();
     app.refreshFooter();
 }
@@ -967,6 +1126,12 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
     app.syncThink();
     rebuildSlashCatalog(&app);
     app.est_ctx.store(agent.estTokens(), .release);
+    {
+        const ci = util.getEnv("CI");
+        const ci_set = ci != null and ci.?.len > 0;
+        app.ads_consent_ok = @import("core").freepi_auth.hasConsentReceipt(alloc) and !@import("core").ads.config.gravityPixelDisabled(util.environ_map) and !ci_set;
+        app.agent.ad_context_enabled = app.ads_consent_ok;
+    }
     app.refreshFreepiCredits();
     if (std.mem.eql(u8, agent.provider.name, "free-pi")) {
         if (agent.key) |k| {
@@ -1368,12 +1533,14 @@ pub fn main(init: std.process.Init) !void {
     defer cfg.deinit();
     try cfg.load();
     cfg.warnBroken();
-    // Catalogue + gate de version FreePi (best-effort, uniquement si le provider existe).
+    // Catalogue + gate de version FreePi (best-effort, uniquement si le provider
+    // sélectionné est free-pi : ne pas bloquer le démarrage d'un autre fournisseur).
     var has_freepi = false;
     for (cfg.providers) |pp| {
         if (std.mem.eql(u8, pp.name, "free-pi")) has_freepi = true;
     }
-    if (has_freepi) {
+    const selected_prov = opts.provider_name orelse cfg.default_provider orelse cfg.pickDefault();
+    if (has_freepi and std.mem.eql(u8, selected_prov, "free-pi")) {
         const catmod = @import("core").catalog;
         const fa = @import("core").freepi_auth;
         const ca = cfg.allocator();

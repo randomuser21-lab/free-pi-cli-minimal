@@ -475,6 +475,21 @@ pub const Response = struct {
 
 pub const HttpError = anyerror;
 
+/// Client HTTP partagé (pool de connexions keep-alive) entre /me, /ads/next,
+/// impressions et télémétrie. Le std.http.Client est thread-safe pour des
+/// requêtes concurrentes (pool interne verrouillé, un Request par appel).
+var shared_client: ?std.http.Client = null;
+var shared_client_mu: std.Io.Mutex = .init;
+
+fn acquireClient(io: std.Io) *std.http.Client {
+    shared_client_mu.lockUncancelable(io);
+    defer shared_client_mu.unlock(io);
+    if (shared_client == null) {
+        shared_client = .{ .allocator = std.heap.page_allocator, .io = io };
+    }
+    return &shared_client.?;
+}
+
 /// Minimal std.http client wrapper. No redirects are followed so the account JWT
 /// is never forwarded to another host.
 pub const HttpClient = struct {
@@ -503,28 +518,11 @@ pub const HttpClient = struct {
 
     fn runRequest(args: RequestArgs) anyerror!Response {
         const uri = try std.Uri.parse(args.url);
-        const protocol = std.http.Client.Protocol.fromUri(uri) orelse return error.UnsupportedUriScheme;
-        var client: std.http.Client = .{ .allocator = args.alloc, .io = args.io };
-        defer client.deinit();
-
-        var host_buf: [std.Io.net.HostName.max_len]u8 = undefined;
-        const host_name = try uri.getHost(&host_buf);
-        const port = uri.port orelse (if (protocol == .tls) @as(u16, 443) else @as(u16, 80));
-        const timeout: std.Io.Timeout = if (args.timeout_ms == 0)
-            .none
-        else
-            .{ .duration = .{ .raw = std.Io.Duration.fromMilliseconds(@intCast(args.timeout_ms)), .clock = .awake } };
-        const connection = try client.connectTcpOptions(.{
-            .host = host_name,
-            .port = port,
-            .protocol = protocol,
-            .timeout = timeout,
-        });
+        const client = acquireClient(args.io);
         var req = try client.request(args.method, uri, .{
             .redirect_behavior = .not_allowed,
-            .keep_alive = false,
+            .keep_alive = true,
             .extra_headers = args.headers,
-            .connection = connection,
         });
         defer req.deinit();
 

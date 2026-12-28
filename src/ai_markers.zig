@@ -9,6 +9,15 @@ pub const TEXT_MARKERS = [_][]const u8{
     "<|tool_calls_begin|>",
 };
 
+/// Longueur du plus long marqueur (fenêtre de relecture de la queue du texte).
+pub fn maxMarkerLen() usize {
+    var m: usize = 0;
+    for (TEXT_MARKERS) |x| {
+        if (x.len > m) m = x.len;
+    }
+    return m;
+}
+
 /// 伪造工具调用标记的起始下标。同时匹配**前缀** —— 标记可能刚开始流,
 /// 后半截还在下个 chunk 里,那时也必须立刻闭嘴。
 pub fn textMarkerStart(text: []const u8) ?usize {

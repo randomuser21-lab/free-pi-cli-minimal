@@ -1275,7 +1275,7 @@ pub const Tui = struct {
             const col = @max(@as(usize, 1), @min(w, (if (bottom.boxed) COMPOSER_FRAME else 3) + cur.col));
             try fw.writer.print("\x1b[{d};{d}H\x1b[?25h", .{ input_row, col });
         }
-        try self.writeAll(try fw.toOwnedSlice());
+        try self.writeAll(fw.written());
     }
 
     pub const Handlers = struct {

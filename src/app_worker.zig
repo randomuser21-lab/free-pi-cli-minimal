@@ -363,6 +363,10 @@ pub fn saveLogin(app: *App, name: []const u8, key: []const u8) void {
     tuiOk("tui.wr", bw.writer.print("saved {s} in auth.json {s}", .{ name, cur }));
     tuiNote(app, "\x1b[2m", bw.written());
     if (std.mem.eql(u8, name, "free-pi") and std.mem.eql(u8, app.agent.provider.name, "free-pi")) {
+        const ci = util.getEnv("CI");
+        const ci_set = ci != null and ci.?.len > 0;
+        app.ads_consent_ok = @import("core").freepi_auth.hasConsentReceipt(app.alloc) and !@import("core").ads.config.gravityPixelDisabled(util.environ_map) and !ci_set;
+        app.agent.ad_context_enabled = app.ads_consent_ok;
         app.refreshFreepiCredits();
         if (app.ads_consent_ok) {
             if (app.ads_gravity) |*g| {

@@ -12,6 +12,10 @@ const cfgmod = @import("config.zig");
 const est = util.estTokensUtf8;
 
 pub const MIN_SNAP_TOKENS: usize = 3000;
+/// Seuil plus haut pour `read` : le modèle a demandé ce contenu précis et
+/// tools_read le plafonne déjà à 24 Ko ; le réduire à 24 lignes le forcerait
+/// à relire le fichier.
+pub const READ_MIN_SNAP_TOKENS: usize = 12_000;
 const SNAP_SAVINGS_NUM: usize = 85;
 const SNAP_SAVINGS_DEN: usize = 100;
 const SNAP_HEAD_LINES: u32 = 16;
@@ -107,7 +111,8 @@ pub fn shapeIngress(alloc: std.mem.Allocator, text: []const u8, opts: IngressOpt
     const keep: Ingress = .{ .text = text };
     if (text.len == 0 or isPlaceholder(text) or skipIngressTool(opts.tool_name)) return keep;
     const tok = est(text);
-    if (tok < MIN_SNAP_TOKENS) return keep;
+    const min_tok = if (std.mem.eql(u8, opts.tool_name, "read")) READ_MIN_SNAP_TOKENS else MIN_SNAP_TOKENS;
+    if (tok < min_tok) return keep;
 
     const excerpt = try snapExcerpt(alloc, text);
     const excerpt_notice = try std.fmt.allocPrint(alloc, "[Snapcompact: {d} tokens → excerpt]\n{s}", .{ tok, excerpt });
@@ -473,6 +478,21 @@ test "shapeIngress keeps small and placeholder results untouched" {
     try t.expect(!ph.changed);
     const sk = try shapeIngress(a, @as([]const u8, "x") ** 20000, .{ .api = .openai_completions, .vision = true, .tool_name = "skill" });
     try t.expect(!sk.changed);
+}
+
+test "shapeIngress keeps read results under the read threshold" {
+    const t = std.testing;
+    try util.testInit();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var big = std.array_list.Managed(u8).init(a);
+    var i: usize = 0;
+    while (i < 600) : (i += 1) try big.appendSlice(try std.fmt.allocPrint(a, "line {d} lorem ipsum dolor sit amet\n", .{i}));
+    const as_read = try shapeIngress(a, big.items, .{ .api = .openai_completions, .vision = false, .tool_name = "read" });
+    try t.expect(!as_read.changed);
+    const as_grep = try shapeIngress(a, big.items, .{ .api = .openai_completions, .vision = false, .tool_name = "grep" });
+    try t.expect(as_grep.changed);
 }
 
 test "shapeIngress excerpts big result when model has no vision" {

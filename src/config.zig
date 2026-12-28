@@ -1381,7 +1381,7 @@ pub const Config = struct {
         return .{ .provider = provider, .model = model, .key = key };
     }
 
-    fn pickDefault(self: *Config) []const u8 {
+    pub fn pickDefault(self: *Config) []const u8 {
         for (self.providers) |*p| {
             if (std.mem.eql(u8, p.name, "free-pi") and p.api_key != null) return p.name;
         }

@@ -462,6 +462,52 @@ pub const Stream = struct {
     }
 };
 
+/// GET 整包正文 avec délai maximal global (connect + headers + corps).
+pub fn getBytesTimeout(alloc: std.mem.Allocator, url: []const u8, headers: []const Header, timeout_ms: u32) ![]u8 {
+    if (timeout_ms == 0) return getBytes(alloc, url, headers);
+    const Outcome = union(enum) {
+        bytes: anyerror![]u8,
+        timeout: void,
+    };
+    const Args = struct { alloc: std.mem.Allocator, url: []const u8, headers: []const Header };
+    var storage: [2]Outcome = undefined;
+    var sel = std.Io.Select(Outcome).init(util.io, &storage);
+    sel.concurrent(.timeout, struct {
+        fn run(io: std.Io, ms: u32) void {
+            std.Io.sleep(io, .{ .nanoseconds = @as(u64, ms) * std.time.ns_per_ms }, .awake) catch {};
+        }
+    }.run, .{ util.io, timeout_ms }) catch {
+        sel.cancelDiscard();
+        return getBytes(alloc, url, headers);
+    };
+    sel.concurrent(.bytes, struct {
+        fn run(a: Args) anyerror![]u8 {
+            return getBytes(a.alloc, a.url, a.headers);
+        }
+    }.run, .{Args{ .alloc = alloc, .url = url, .headers = headers }}) catch {
+        sel.cancelDiscard();
+        return getBytes(alloc, url, headers);
+    };
+    const winner = try sel.await();
+    switch (winner) {
+        .bytes => |res| {
+            sel.cancelDiscard();
+            return res;
+        },
+        .timeout => {
+            while (sel.cancel()) |late| {
+                switch (late) {
+                    .bytes => |r| {
+                        if (r) |b| alloc.free(b) else |_| {}
+                    },
+                    .timeout => {},
+                }
+            }
+            return error.RequestTimeout;
+        },
+    }
+}
+
 /// GET 整包正文。给 /models 自动探测用。
 pub fn getBytes(alloc: std.mem.Allocator, url: []const u8, headers: []const Header) ![]u8 {
     var s = try Stream.initWith(alloc, url, headers, &.{}, .GET);

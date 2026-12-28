@@ -102,7 +102,7 @@ pub fn grepFast(
         try aw.writer.writeByte('\n');
         hits += 1;
     }
-    if (hits == 0) return null;
+    if (hits == 0) return try std.fmt.allocPrint(arena, "no matches for '{s}' in {s}", .{ pattern, root });
     if (hits >= limit) {
         try aw.writer.print("...[stopped at {d} matches; narrow the pattern or raise limit]...\n", .{limit});
     }

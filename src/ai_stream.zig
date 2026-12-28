@@ -31,8 +31,26 @@ pub fn emitCallback(cbs: Callbacks, cb: ?*const fn (ctx: ?*anyopaque, text: []co
 /// 负责别把垃圾漏出去。
 ///
 /// `accumulated` 是**含本 chunk**的全部正文,所以标记跨 chunk 拆开也能认出来。
-pub fn emitText(cbs: Callbacks, accumulated: []const u8, chunk: []const u8) !void {
-    const cut = textMarkerStart(accumulated) orelse {
+/// L'état mémorise le premier marqueur vu : on ne relit que la queue du texte
+/// (chunk courant + longueur max d'un marqueur), pas tout l'historique.
+pub const MarkerState = struct {
+    cut: ?usize = null,
+
+    pub fn check(self: *MarkerState, accumulated: []const u8) ?usize {
+        if (self.cut) |c| return c;
+        const max_marker = markers.maxMarkerLen();
+        const scan_from = accumulated.len -| (max_marker - 1);
+        const tail = accumulated[scan_from..];
+        if (textMarkerStart(tail)) |i| {
+            self.cut = scan_from + i;
+            return self.cut;
+        }
+        return null;
+    }
+};
+
+pub fn emitText(cbs: Callbacks, state: *MarkerState, accumulated: []const u8, chunk: []const u8) !void {
+    const cut = state.check(accumulated) orelse {
         try emitCallback(cbs, cbs.on_text, chunk);
         return;
     };
@@ -58,8 +76,8 @@ fn takeUsageCost(u: std.json.Value) ?f64 {
 }
 
 /// 解析单个 OpenAI 流式 chunk,返回是否消耗。
-pub fn parseOpenAIChunk(alloc: std.mem.Allocator, arena: std.mem.Allocator, chunk: []const u8, acc: *std.array_list.Managed(ToolAcc), cbs: Callbacks, out_text: *std.array_list.Managed(u8), out_reasoning: *std.array_list.Managed(u8), usage: *Usage, finish: *std.array_list.Managed(u8)) !void {
-    const root = std.json.parseFromSliceLeaky(std.json.Value, alloc, chunk, .{}) catch return;
+pub fn parseOpenAIChunk(alloc: std.mem.Allocator, arena: std.mem.Allocator, marker_state: *MarkerState, chunk: []const u8, acc: *std.array_list.Managed(ToolAcc), cbs: Callbacks, out_text: *std.array_list.Managed(u8), out_reasoning: *std.array_list.Managed(u8), usage: *Usage, finish: *std.array_list.Managed(u8)) !void {
+    const root = std.json.parseFromSliceLeaky(std.json.Value, arena, chunk, .{}) catch return;
     const v = root;
     if (v != .object) return;
     if (v.object.get("usage")) |u| {
@@ -101,7 +119,7 @@ pub fn parseOpenAIChunk(alloc: std.mem.Allocator, arena: std.mem.Allocator, chun
     if (delta.object.get("content")) |c| {
         if (c == .string and c.string.len > 0) {
             try out_text.appendSlice(c.string);
-            try emitText(cbs, out_text.items, c.string);
+            try emitText(cbs, marker_state, out_text.items, c.string);
         }
     }
     // pi openai-completions.ts:reasoning_content → reasoning → reasoning_text,
@@ -135,7 +153,6 @@ pub fn parseOpenAIChunk(alloc: std.mem.Allocator, arena: std.mem.Allocator, chun
             slot.started = true;
         }
     }
-    _ = arena;
 }
 
 pub fn finalizeToolCalls(alloc: std.mem.Allocator, acc: *std.array_list.Managed(ToolAcc)) ![]ToolCall {
@@ -199,16 +216,20 @@ fn backfillResponsesReasoning(alloc: std.mem.Allocator, output: std.json.Value, 
 /// 工具走 output_item.added + function_call_arguments.delta/done,
 /// usage 与结束在 response.completed。
 pub fn parseResponsesEvent(alloc: std.mem.Allocator, chunk: []const u8, acc: *std.array_list.Managed(ToolAcc), cbs: Callbacks, out_text: *std.array_list.Managed(u8), out_reasoning: *std.array_list.Managed(u8), out_signature: *std.array_list.Managed(u8), usage: *Usage, finish: *std.array_list.Managed(u8), err_out: *std.array_list.Managed(u8)) !void {
-    const root = std.json.parseFromSliceLeaky(std.json.Value, alloc, chunk, .{}) catch return;
+    var tmp_arena = std.heap.ArenaAllocator.init(alloc);
+    defer tmp_arena.deinit();
+    const tmp = tmp_arena.allocator();
+    const root = std.json.parseFromSliceLeaky(std.json.Value, tmp, chunk, .{}) catch return;
     const v = root;
     if (v != .object) return;
+    var marker_state = MarkerState{};
     const ty = if (v.object.get("type")) |t| (if (t == .string) t.string else "") else "";
 
     if (std.mem.eql(u8, ty, "response.output_text.delta")) {
         if (v.object.get("delta")) |d| {
             if (d == .string and d.string.len > 0) {
                 try out_text.appendSlice(d.string);
-                try emitText(cbs, out_text.items, d.string);
+                try emitText(cbs, &marker_state, out_text.items, d.string);
             }
         }
     } else if (std.mem.eql(u8, ty, "response.reasoning_summary_text.delta") or std.mem.eql(u8, ty, "response.reasoning_text.delta")) {
@@ -317,8 +338,12 @@ pub fn parseResponsesUsage(u: std.json.Value, usage: *Usage) void {
 
 /// Responses API 非流式响应解析(output items)。
 pub fn parseResponsesJson(alloc: std.mem.Allocator, body: []const u8, cbs: Callbacks, result: *RunResult, out_text: *std.array_list.Managed(u8), out_reasoning: *std.array_list.Managed(u8), out_signature: *std.array_list.Managed(u8), usage: *Usage) !void {
-    const root = std.json.parseFromSliceLeaky(std.json.Value, alloc, body, .{}) catch return;
+    var tmp_arena = std.heap.ArenaAllocator.init(alloc);
+    defer tmp_arena.deinit();
+    const tmp = tmp_arena.allocator();
+    const root = std.json.parseFromSliceLeaky(std.json.Value, tmp, body, .{}) catch return;
     if (root != .object) return;
+    var marker_state = MarkerState{};
     if (root.object.get("error")) |e| {
         if (e == .object) {
             if (e.object.get("message")) |m| {
@@ -347,7 +372,7 @@ pub fn parseResponsesJson(alloc: std.mem.Allocator, body: []const u8, cbs: Callb
                                 if (part.object.get("text")) |tx| {
                                     if (tx == .string and tx.string.len > 0) {
                                         try out_text.appendSlice(tx.string);
-                                        try emitText(cbs, out_text.items, tx.string);
+                                        try emitText(cbs, &marker_state, out_text.items, tx.string);
                                     }
                                 }
                             }
@@ -369,7 +394,7 @@ pub fn parseResponsesJson(alloc: std.mem.Allocator, body: []const u8, cbs: Callb
                     if (a == .string) try slot.args.appendSlice(a.string);
                 }
             } else if (std.mem.eql(u8, it_t, "reasoning")) {
-                try captureResponsesReasoning(alloc, item, out_signature);
+                try captureResponsesReasoning(tmp, item, out_signature);
                 if (item.object.get("summary")) |s| {
                     if (s == .array) {
                         for (s.array.items) |part| {
@@ -391,12 +416,14 @@ pub fn parseResponsesJson(alloc: std.mem.Allocator, body: []const u8, cbs: Callb
 
 /// OpenAI 流式主循环。
 pub fn runOpenAIStream(alloc: std.mem.Allocator, arena: std.mem.Allocator, stream: *httpc.Stream, cbs: Callbacks, result: *RunResult, out_text: *std.array_list.Managed(u8), out_reasoning: *std.array_list.Managed(u8), usage: *Usage) !void {
+    _ = arena;
     var acc = std.array_list.Managed(ToolAcc).init(alloc);
     defer freeToolAcc(&acc);
     var finish = std.array_list.Managed(u8).init(alloc);
     defer finish.deinit();
     var parser = httpc.SseParser.init(stream);
     defer parser.deinit();
+    var marker_state = MarkerState{};
     while (true) {
         const ev = parser.nextEvent() catch |err| {
             // 读错误:若已请求中止,按中止处理(保留 partial),否则透传
@@ -412,7 +439,9 @@ pub fn runOpenAIStream(alloc: std.mem.Allocator, arena: std.mem.Allocator, strea
         };
         if (ev) |e| {
             defer alloc.free(e);
-            try parseOpenAIChunk(alloc, arena, e, &acc, cbs, out_text, out_reasoning, usage, &finish);
+            var ev_arena = std.heap.ArenaAllocator.init(alloc);
+            defer ev_arena.deinit();
+            try parseOpenAIChunk(alloc, ev_arena.allocator(), &marker_state, e, &acc, cbs, out_text, out_reasoning, usage, &finish);
         } else break;
         if (abortRequested(cbs)) {
             result.aborted = true;
@@ -428,11 +457,15 @@ pub fn runOpenAIStream(alloc: std.mem.Allocator, arena: std.mem.Allocator, strea
 
 /// 非流式 OpenAI 响应(个别网关不支持流)。
 pub fn parseOpenAIJson(alloc: std.mem.Allocator, body: []const u8, cbs: Callbacks, result: *RunResult, out_text: *std.array_list.Managed(u8), out_reasoning: *std.array_list.Managed(u8), usage: *Usage) !void {
-    const root = std.json.parseFromSliceLeaky(std.json.Value, alloc, body, .{}) catch {
+    var tmp_arena = std.heap.ArenaAllocator.init(alloc);
+    defer tmp_arena.deinit();
+    const tmp = tmp_arena.allocator();
+    const root = std.json.parseFromSliceLeaky(std.json.Value, tmp, body, .{}) catch {
         result.error_msg = "provider returned invalid JSON";
         return;
     };
     const v = root;
+    var marker_state = MarkerState{};
     if (v == .object) {
         if (v.object.get("usage")) |u| {
             if (u == .object) {
@@ -464,14 +497,14 @@ pub fn parseOpenAIJson(alloc: std.mem.Allocator, body: []const u8, cbs: Callback
                 const choice = choices.array.items[0];
                 if (choice == .object) {
                     if (choice.object.get("finish_reason")) |fr| {
-                        if (fr == .string) result.finish_reason = fr.string;
+                        if (fr == .string) result.finish_reason = try alloc.dupe(u8, fr.string);
                     }
                     if (choice.object.get("message")) |msg| {
                         if (msg == .object) {
                             if (msg.object.get("content")) |c| {
                                 if (c == .string) {
                                     try out_text.appendSlice(c.string);
-                                    try emitText(cbs, out_text.items, c.string);
+                                    try emitText(cbs, &marker_state, out_text.items, c.string);
                                 }
                             }
                             if (ajson.firstReasoningText(msg.object)) |rc| {
@@ -499,7 +532,11 @@ pub fn parseOpenAIJson(alloc: std.mem.Allocator, body: []const u8, cbs: Callback
                                                 }
                                             }
                                         }
-                                        try calls.append(.{ .id = id, .name = name, .args = args });
+                                        try calls.append(.{
+                                            .id = try alloc.dupe(u8, id),
+                                            .name = try alloc.dupe(u8, name),
+                                            .args = try alloc.dupe(u8, args),
+                                        });
                                     }
                                     result.tool_calls = try calls.toOwnedSlice();
                                 }
@@ -514,9 +551,10 @@ pub fn parseOpenAIJson(alloc: std.mem.Allocator, body: []const u8, cbs: Callback
 
 /// Anthropic 事件解析。
 pub fn parseAnthropicEvent(alloc: std.mem.Allocator, arena: std.mem.Allocator, ev: []const u8, acc: *std.array_list.Managed(ToolAcc), cbs: Callbacks, out_text: *std.array_list.Managed(u8), out_reasoning: *std.array_list.Managed(u8), out_signature: *std.array_list.Managed(u8), redacted: *bool, usage: *Usage, finish: *std.array_list.Managed(u8)) !void {
-    const root = std.json.parseFromSliceLeaky(std.json.Value, alloc, ev, .{}) catch return;
+    const root = std.json.parseFromSliceLeaky(std.json.Value, arena, ev, .{}) catch return;
     const v = root;
     if (v != .object) return;
+    var marker_state = MarkerState{};
     const etype = ajson.jstr(v, "type") orelse return;
     if (std.mem.eql(u8, etype, "message_start")) {
         if (v.object.get("message")) |msg| {
@@ -579,7 +617,7 @@ pub fn parseAnthropicEvent(alloc: std.mem.Allocator, arena: std.mem.Allocator, e
                             if (d.object.get("text")) |txt| {
                                 if (txt == .string) {
                                     try out_text.appendSlice(txt.string);
-                                    try emitText(cbs, out_text.items, txt.string);
+                                    try emitText(cbs, &marker_state, out_text.items, txt.string);
                                 }
                             }
                         } else if (std.mem.eql(u8, t.string, "input_json_delta")) {
@@ -623,9 +661,35 @@ pub fn parseAnthropicEvent(alloc: std.mem.Allocator, arena: std.mem.Allocator, e
             }
         }
     }
-    _ = arena;
 }
 
 fn abortRequested(cbs: Callbacks) bool {
     return if (cbs.on_abort) |f| f(cbs.ctx) else false;
+}
+
+test "marker state scans tail and suppresses split markers" {
+    const Collector = struct {
+        buf: [256]u8 = undefined,
+        len: usize = 0,
+        fn onText(ctx: ?*anyopaque, text: []const u8) anyerror!void {
+            const self: *@This() = @ptrCast(@alignCast(ctx.?));
+            const n = @min(text.len, self.buf.len - self.len);
+            @memcpy(self.buf[self.len .. self.len + n], text[0..n]);
+            self.len += n;
+        }
+    };
+    var col = Collector{};
+    const cbs = Callbacks{ .ctx = &col, .on_text = Collector.onText };
+    var state = MarkerState{};
+    const a = std.testing.allocator;
+    var acc = std.ArrayList(u8).empty;
+    defer acc.deinit(a);
+    try acc.appendSlice(a, "hello ");
+    try emitText(cbs, &state, acc.items, "hello ");
+    try acc.appendSlice(a, "<|DS");
+    try emitText(cbs, &state, acc.items, "<|DS");
+    try acc.appendSlice(a, "ML|>secret");
+    try emitText(cbs, &state, acc.items, "ML|>secret");
+    try std.testing.expectEqualStrings("hello ", col.buf[0..col.len]);
+    try std.testing.expect(state.cut != null);
 }

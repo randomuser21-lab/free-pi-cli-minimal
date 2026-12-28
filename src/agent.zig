@@ -168,13 +168,37 @@ pub fn runToolSlot(slot: *ToolSlot) void {
     toolsmod.setRoot(self.cwd);
     seams.setFs(self.fs);
     defer toolsmod.clearRoot();
+    // Une arène par appel d'outil : les lectures/parsing/buffers temporaires
+    // sont libérés au retour, seul le résultat est copié dans l'allocateur de
+    // session (qui vit aussi longtemps que les messages).
+    var call_arena = util.Arena.init(self.alloc);
+    defer call_arena.deinit();
+    const ca = call_arena.allocator();
+    var res: toolsmod.Result = undefined;
     if (t.payload.len > 0) {
-        slot.result = toolsmod.runPkgCommand(self.alloc, t.payload, slot.call.args) catch |err| toolsmod.crashResult(self.alloc, slot.call.name, err);
+        res = toolsmod.runPkgCommand(ca, t.payload, slot.call.args) catch |err| toolsmod.crashResult(ca, slot.call.name, err);
     } else if (t.ctx_handler) |h| {
-        slot.result = h(@ptrCast(self), self.alloc, slot.call.args) catch |err| toolsmod.crashResult(self.alloc, slot.call.name, err);
+        res = h(@ptrCast(self), ca, slot.call.args) catch |err| toolsmod.crashResult(ca, slot.call.name, err);
     } else {
-        slot.result = t.handler(self.alloc, slot.call.args) catch |err| toolsmod.crashResult(self.alloc, slot.call.name, err);
+        res = t.handler(ca, slot.call.args) catch |err| toolsmod.crashResult(ca, slot.call.name, err);
     }
+    var out = res;
+    out.content = self.alloc.dupe(u8, res.content) catch res.content;
+    if (res.images) |imgs| {
+        if (self.alloc.alloc(toolsmod.ImageAttach, imgs.len)) |copy| {
+            for (imgs, 0..) |im, i| {
+                copy[i] = .{
+                    .data = self.alloc.dupe(u8, im.data) catch im.data,
+                    .mime = self.alloc.dupe(u8, im.mime) catch im.mime,
+                    .w = im.w,
+                    .h = im.h,
+                    .note = self.alloc.dupe(u8, im.note) catch im.note,
+                };
+            }
+            out.images = copy;
+        } else |_| {}
+    }
+    slot.result = out;
 }
 /// 有界工作者上下文: 工作线程通过原子游标贪婪领取槽位执行。
 const ToolWorkerContext = struct {

@@ -979,22 +979,25 @@ pub const Session = struct {
             if (!std.mem.eql(u8, sess.cwd, cwd)) continue;
             try out.append(sess);
         }
-        // mtime 降序稳定排序(插入排序):ext4 延迟元数据提交导致同窗口创建的
-        // 文件 mtime 可能相同,不稳定排序会打乱顺序;相等时保持发现顺序
-        var i: usize = 1;
-        while (i < out.items.len) : (i += 1) {
-            var j = i;
-            while (j > 0) : (j -= 1) {
-                const a = out.items[j - 1];
-                const b = out.items[j];
-                const ma = std.Io.Dir.cwd().statFile(util.io, a.path, .{}) catch return &.{};
-                const mb = std.Io.Dir.cwd().statFile(util.io, b.path, .{}) catch return &.{};
-                if (ma.mtime.nanoseconds >= mb.mtime.nanoseconds) break;
-                out.items[j - 1] = b;
-                out.items[j] = a;
-            }
+        // mtime 降序稳定排序:un seul stat par fichier, puis tri O(n log n).
+        // ext4 延迟元数据提交导致同窗口创建的文件 mtime 可能相同,相等时保持发现顺序.
+        const Meta = struct { mtime: i128, idx: usize };
+        var metas = std.array_list.Managed(Meta).init(alloc);
+        defer metas.deinit();
+        for (out.items, 0..) |s, idx| {
+            const st = std.Io.Dir.cwd().statFile(util.io, s.path, .{}) catch continue;
+            try metas.append(.{ .mtime = st.mtime.nanoseconds, .idx = idx });
         }
-        return out.toOwnedSlice();
+        std.mem.sort(Meta, metas.items, {}, struct {
+            fn lt(_: void, a: Meta, b: Meta) bool {
+                if (a.mtime != b.mtime) return a.mtime > b.mtime;
+                return a.idx < b.idx;
+            }
+        }.lt);
+        const sorted = try alloc.alloc(Session, metas.items.len);
+        for (metas.items, 0..) |m, i| sorted[i] = out.items[m.idx];
+        out.deinit();
+        return sorted;
     }
 
     pub fn ensureMeta(self: *Session) !void {
