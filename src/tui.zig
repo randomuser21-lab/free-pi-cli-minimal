@@ -284,6 +284,7 @@ pub const Tui = struct {
     esc_armed: bool = false,
     /// bracketed paste(ESC[200~ ... ESC[201~)进行中:字节原样入草稿,\n 不提交。
     paste_mode: bool = false,
+    paste_last_ns: i96 = 0,
     picker: ?Picker = null,
     scroll_off: usize = 0,
     search_q: []u8 = &.{},
@@ -1380,6 +1381,16 @@ pub const Tui = struct {
 
     pub fn pasteClipboard(self: *Tui) void {
         tui_input.pasteClipboard(self);
+    }
+
+    /// Flush un bracketed paste bloqué (ESC[201~ perdu sur SSH/tmux) après 1500 ms.
+    pub fn pasteWatchdog(self: *Tui) void {
+        if (!self.paste_mode) return;
+        const now = std.Io.Clock.now(.awake, util.io).nanoseconds;
+        if (self.paste_last_ns > 0 and now - self.paste_last_ns > 1_500_000_000) {
+            self.paste_mode = false;
+            self.dirty.store(true, .release);
+        }
     }
 
     pub fn hasPendingImage(self: *const Tui) bool {

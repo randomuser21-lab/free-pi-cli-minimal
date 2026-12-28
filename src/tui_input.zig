@@ -209,6 +209,7 @@ pub fn handleInput(self: *Tui, bytes: []const u8) !Action {
 
         // bracketed paste 进行中:原样收录到 ESC[201~;\r\n/\r 归一 \n。
         if (self.paste_mode) {
+            self.paste_last_ns = std.Io.Clock.now(.awake, util.io).nanoseconds;
             if (b == 0x1b and i + 5 < bytes.len and bytes[i + 1] == '[' and bytes[i + 2] == '2' and bytes[i + 3] == '0' and bytes[i + 4] == '1' and bytes[i + 5] == '~') {
                 self.paste_mode = false;
                 i += 6;
@@ -217,6 +218,19 @@ pub fn handleInput(self: *Tui, bytes: []const u8) !Action {
             if (b == '\r') { // \r\n 一并吞
                 try insertByte(self, '\n');
                 i += if (i + 1 < bytes.len and bytes[i + 1] == '\n') 2 else 1;
+                continue;
+            }
+            // sanitize (paste-polish): tab -> 4 espaces, retire les contrôles C0/DEL
+            if (b == '\t') {
+                try insertByte(self, ' ');
+                try insertByte(self, ' ');
+                try insertByte(self, ' ');
+                try insertByte(self, ' ');
+                i += 1;
+                continue;
+            }
+            if ((b < 0x20 and b != '\n') or b == 0x7f) {
+                i += 1;
                 continue;
             }
             try insertByte(self, b);
@@ -246,6 +260,7 @@ pub fn handleInput(self: *Tui, bytes: []const u8) !Action {
                 // bracketed paste 起止标记
                 if (final == '~' and std.mem.eql(u8, params, "200")) {
                     self.paste_mode = true;
+                    self.paste_last_ns = std.Io.Clock.now(.awake, util.io).nanoseconds;
                     continue;
                 }
                 if (final == '~' and std.mem.eql(u8, params, "201")) continue; // 狐尾止符

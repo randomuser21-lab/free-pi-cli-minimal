@@ -493,6 +493,7 @@ pub fn isBangMessage(s: []const u8) bool {
 /// 主循环 on_tick(每 50ms):消费 bang 结果——收尾工具卡,按需发模型。
 pub fn tuiOnTick(ctx: ?*anyopaque) void {
     const app: *App = @ptrCast(@alignCast(ctx orelse return));
+    app.tui.pasteWatchdog();
     if (!bang_ready.load(.acquire)) return;
     while (popBangResult()) |br| {
         defer {
