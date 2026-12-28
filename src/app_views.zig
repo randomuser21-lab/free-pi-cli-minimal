@@ -149,12 +149,8 @@ pub fn replayTranscript(tui: *tui_mod.Tui, msgs: []const ai.Message) void {
             pending_i = 0;
             if (m.tool_calls) |tcs| {
                 for (tcs) |tc| {
-                    if (std.mem.eql(u8, tc.name, "workflow")) {
-                        tuiOk("replay.flow", tui.appendWorkflow(tc.args));
-                    } else {
-                        const preview = main_mod.toolArgsPreview(tc.args);
-                        tuiOk("replay.tool", tui.appendTool(tc.name, preview[0..@min(preview.len, 120)]));
-                    }
+                    const preview = main_mod.toolArgsPreview(tc.args);
+                    tuiOk("replay.tool", tui.appendTool(tc.name, preview[0..@min(preview.len, 120)]));
                     if (pending_n < pending.len) {
                         pending[pending_n] = tc.name;
                         pending_n += 1;
@@ -228,104 +224,6 @@ pub fn showJobs(app: *App) void {
             dw.writer.print("    \x1b[2m↳ {s}\x1b[0m", .{views[i].detail}) catch {};
             tuiNote(app, "", dw.written());
         }
-    }
-}
-
-const FlowNodeCopy = struct {
-    id: []const u8,
-    role: []const u8,
-    last: []const u8,
-    st: tui_mod.FlowSt,
-    idx: usize,
-};
-
-pub fn showWorkflow(app: *App) void {
-    // Copier sous verrou, libérer, puis afficher : tuiNote reprend le même
-    // mutex (non récursif) → interblocage si on le garde.
-    var goal: []const u8 = "";
-    var nodes: []FlowNodeCopy = &.{};
-    var last_out: []const u8 = "";
-    var fallback_preview: ?[]const u8 = null;
-    var fallback_body: []const u8 = "";
-    {
-        app.tui.mutex.lock(util.io) catch {};
-        defer app.tui.mutex.unlock(util.io);
-        goal = app.alloc.dupe(u8, app.tui.flow_goal) catch "";
-        if (app.tui.flow_nodes.items.len > 0) {
-            if (app.alloc.alloc(FlowNodeCopy, app.tui.flow_nodes.items.len)) |arr| {
-                for (app.tui.flow_nodes.items, 0..) |n, i| {
-                    arr[i] = .{
-                        .id = app.alloc.dupe(u8, n.id) catch "",
-                        .role = app.alloc.dupe(u8, n.role) catch "",
-                        .last = app.alloc.dupe(u8, n.last) catch "",
-                        .st = n.st,
-                        .idx = n.idx,
-                    };
-                }
-                nodes = arr;
-            } else |_| {}
-        }
-        if (app.tui.flow_last_out.items.len > 0) {
-            last_out = app.alloc.dupe(u8, app.tui.flow_last_out.items) catch "";
-        }
-        if (nodes.len == 0 and last_out.len == 0) {
-            var i = app.tui.cells.items.len;
-            while (i > 0) {
-                i -= 1;
-                const c = &app.tui.cells.items[i];
-                if (c.kind == .tool and c.tool != null and std.mem.eql(u8, c.tool.?.name, "workflow")) {
-                    const tm = &c.tool.?;
-                    fallback_preview = app.alloc.dupe(u8, tm.preview) catch "";
-                    fallback_body = app.alloc.dupe(u8, tm.body.items) catch "";
-                    break;
-                }
-            }
-        }
-    }
-
-    if (nodes.len == 0 and last_out.len == 0) {
-        const preview = fallback_preview orelse {
-            tuiNote(app, "\x1b[2m", "no workflow has run in this session");
-            return;
-        };
-        var hw = std.Io.Writer.Allocating.init(app.alloc);
-        defer hw.deinit();
-        hw.writer.print("workflow: {s}", .{preview}) catch {};
-        tuiNote(app, "\x1b[1m", hw.written());
-        if (fallback_body.len > 0) {
-            tuiNotes(app, "", fallback_body);
-        }
-        return;
-    }
-
-    var hw = std.Io.Writer.Allocating.init(app.alloc);
-    defer hw.deinit();
-    if (goal.len > 0) {
-        hw.writer.print("workflow: {s} ({d} nodes)", .{ goal, nodes.len }) catch {};
-    } else {
-        hw.writer.print("workflow: ({d} nodes)", .{nodes.len}) catch {};
-    }
-    tuiNote(app, "\x1b[1m", hw.written());
-
-    for (nodes) |n| {
-        var nw = std.Io.Writer.Allocating.init(app.alloc);
-        defer nw.deinit();
-        const mark = switch (n.st) {
-            .wait => "○",
-            .run => "\x1b[33m●\x1b[0m",
-            .ok => "\x1b[32m●\x1b[0m",
-            .fail => "\x1b[31m●\x1b[0m",
-            .skip => "\x1b[2m·\x1b[0m",
-        };
-        nw.writer.print("  {s} {s}", .{ mark, n.id }) catch {};
-        if (n.role.len > 0) nw.writer.print("  \x1b[2m({s})\x1b[0m", .{n.role}) catch {};
-        if (n.last.len > 0) nw.writer.print("  \x1b[2m↳ {s}\x1b[0m", .{n.last}) catch {};
-        tuiNote(app, "", nw.written());
-    }
-
-    if (last_out.len > 0) {
-        tuiNote(app, "\x1b[2m", "--- details & output ---");
-        tuiNotes(app, "", last_out);
     }
 }
 

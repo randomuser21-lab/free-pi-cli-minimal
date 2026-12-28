@@ -779,7 +779,6 @@ pub const redoLast = app_views.redoLast;
 pub const showDiff = app_views.showDiff;
 pub const showLog = app_views.showLog;
 pub const showJobs = app_views.showJobs;
-pub const showWorkflow = app_views.showWorkflow;
 pub const showUsage = app_views.showUsage;
 pub const copyLastReply = app_views.copyLastReply;
 pub const copyToClipboard = app_views.copyToClipboard;
@@ -846,12 +845,8 @@ pub fn toolArgsPreview(args: []const u8) []const u8 {
 
 fn tuiOnToolStart(ctx: ?*anyopaque, name: []const u8, args: []const u8) anyerror!void {
     const app: *App = @ptrCast(@alignCast(ctx.?));
-    if (std.mem.eql(u8, name, "workflow")) {
-        tuiOk("stream.flow", app.tui.appendWorkflow(args));
-    } else {
-        const preview = toolArgsPreview(args);
-        tuiOk("stream.tool", app.tui.appendTool(name, preview[0..@min(preview.len, 120)]));
-    }
+    const preview = toolArgsPreview(args);
+    tuiOk("stream.tool", app.tui.appendTool(name, preview[0..@min(preview.len, 120)]));
     var ea = util.Arena.init(app.alloc);
     defer ea.deinit();
     const ealloc = ea.allocator();
@@ -952,11 +947,6 @@ fn tuiOnJobs(ctx: ?*anyopaque) void {
     showJobs(app);
 }
 
-fn tuiOnWorkflow(ctx: ?*anyopaque) void {
-    const app: *App = @ptrCast(@alignCast(ctx orelse return));
-    showWorkflow(app);
-}
-
 fn tuiOnUsage(ctx: ?*anyopaque) void {
     const app: *App = @ptrCast(@alignCast(ctx orelse return));
     showUsage(app);
@@ -997,32 +987,6 @@ fn tuiOnNotice(ctx: ?*anyopaque, text: []const u8) anyerror!void {
     tuiOk("tui.buf", buf.appendSlice("  piz  "));
     tuiOk("tui.buf", buf.appendSlice(text));
     tuiNote(app, "\x1b[2m", buf.items);
-}
-
-/// subagent 中间事件 → TUI 一行。
-///
-/// 逐 token 的正文不显示:32 路并行的文本混在一起没人读得懂,而
-/// 「3 号在跑 grep」是真进度。委派原先是纯黑盒,界面上只有一个转圈。
-fn tuiOnSubagent(ctx: ?*anyopaque, idx: usize, kind: agentmod.SubagentEvent, text: []const u8) anyerror!void {
-    switch (kind) {
-        .text, .reasoning => return,
-        else => {},
-    }
-    const app: *App = @ptrCast(@alignCast(ctx.?));
-    // 情报归卡(workflow 折叠卡内有 sub 进度),不再刷 transcript 行——
-    // 【pi-subagents 插件式】活动收敛到 Working 区摘要行,对话流保持纯净。
-    const flow_kind: []const u8 = switch (kind) {
-        .tool_start => "tool_start",
-        .tool_done => "tool_done",
-        .tool_failed => "tool_failed",
-        .notice => "notice",
-        .finished => "finished",
-        else => "",
-    };
-    if (flow_kind.len > 0) {
-        // text 仅服务 flow 卡;未入卡则随 activity 详情行落账,不刷转录
-        _ = app.tui.applyFlowEvent(idx, flow_kind, text);
-    }
 }
 
 // worker/权限/提交群已拆 app_worker.zig(评审 P2 末刀);再导出保接线零改。
@@ -1163,7 +1127,6 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
         .on_tool_end = tuiOnToolEnd,
         .on_turn_end = tuiOnTurnEnd,
         .on_notice = tuiOnNotice,
-        .on_subagent = tuiOnSubagent,
         .on_require_permission = tuiOnRequirePermission,
         .on_abort = tuiOnAbort,
         .on_connect = tuiOnConnect,
@@ -1218,7 +1181,6 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
         .on_think = tuiOnThink,
         .on_copy = tuiOnCopy,
         .on_jobs = tuiOnJobs,
-        .on_workflow = tuiOnWorkflow,
         .on_usage = tuiOnUsage,
         .on_redo = tuiOnRedo,
         .on_doctor = tuiOnDoctor,
@@ -1761,8 +1723,8 @@ test "every slash command appears in /help" {
     //
     // 命令名取自 onSubmit 里的 `eql(u8, cmd, "…")` / `startsWith(u8, cmd, "… ")`。
     const dispatched = [_][]const u8{
-        "help",  "status", "doctor", "diff", "log",  "branch", "reload", "usage",   "jobs",          "workflow", "find", "paste", "think",  "theme", "permissions", "model", "refresh", "new", "sessions", "resume",
-        "title", "tree",   "fork",   "copy", "undo", "redo",   "memory", "compact", "fast-compress", "clear",    "plan", "queue", "export", "dump",  "quit",
+        "help",  "status", "doctor", "diff", "log",  "branch", "reload", "usage",   "jobs",          "find",  "paste", "think", "theme",  "permissions", "model", "refresh", "new", "sessions", "resume",
+        "title", "tree",   "fork",   "copy", "undo", "redo",   "memory", "compact", "fast-compress", "clear", "plan",  "queue", "export", "dump",        "quit",
     };
     for (dispatched) |cmd| {
         var found = false;

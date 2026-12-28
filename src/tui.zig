@@ -18,7 +18,7 @@
 //                  output indent 6 │ / └ dim; err output uses error ink
 //      One blank between top-level blocks; zero inside a tool group.
 //
-// A tool is one cell. Folded paint is one tight line; Ctrl+O expands the
+// A tool is one cell. Folded paint is one tight line; Ctrl+T expands the
 // stored body. Slash `/` opens a ranked picker (prefix > fuzzy > desc).
 //
 // Layout: measure BottomPane first (working + picker + composer + footer),
@@ -50,7 +50,6 @@ const draw = @import("tui_draw.zig");
 const filesmod = @import("core").tools_files;
 const types = @import("tui_types.zig");
 const emit = @import("tui_emit.zig");
-const tui_flow = @import("tui_flow.zig");
 const tui_input = @import("tui_input.zig");
 pub const Theme = theme_mod.Theme;
 pub const ColorMode = theme_mod.ColorMode;
@@ -77,10 +76,6 @@ pub const CellKind = types.CellKind;
 pub const ToolStatus = types.ToolStatus;
 pub const ToolMeta = types.ToolMeta;
 
-pub const FlowSt = tui_flow.FlowSt;
-
-pub const FlowNode = tui_flow.FlowNode;
-
 pub const Cell = types.Cell;
 pub const CardFields = types.CardFields;
 
@@ -95,7 +90,6 @@ const classifyThink = emit.classifyThink;
 const thinkColor = emit.thinkColor;
 pub const thinkLabel = emit.thinkLabel;
 const countContentLines = emit.countContentLines;
-const flowGoalPreview = emit.flowGoalPreview;
 const wrapCursor = emit.wrapCursor;
 const cellRowCount = emit.cellRowCount;
 const gutterInner = emit.gutterInner;
@@ -274,10 +268,6 @@ pub const Tui = struct {
     history_path: []u8,
     think_open: bool = true,
     tools_open: bool = false,
-    flow_nodes: std.ArrayListUnmanaged(FlowNode) = .empty,
-    flow_goal: []u8 = &.{},
-    flow_active: bool = false,
-    flow_last_out: std.ArrayListUnmanaged(u8) = .empty,
     think_live: bool = false,
     last_think_len: usize = 0,
     think_level: ai.ThinkLevel = .high,
@@ -384,9 +374,6 @@ pub const Tui = struct {
         self.find_log.deinit();
         if (self.pending_image) |img| self.alloc.free(img);
         if (self.modal_secret) |*s| s.deinit(self.alloc);
-        tui_flow.resetFlow(self);
-        self.flow_nodes.deinit(self.alloc);
-        self.flow_last_out.deinit(self.alloc);
     }
 
     fn freeCells(self: *Tui) void {
@@ -688,14 +675,6 @@ pub const Tui = struct {
         tm.lines = countContentLines(body);
         const now = nowMs();
         if (tm.start_ms != 0) tm.elapsed_ms = @max(0, now - tm.start_ms);
-        if (std.mem.eql(u8, name, "workflow")) {
-            tui_flow.loadFlowFromOut(self, body);
-            self.flow_active = false;
-            tui_flow.paintFlowInto(self, tm);
-            self.flow_last_out.clearRetainingCapacity();
-            self.flow_last_out.appendSlice(self.alloc, body) catch {};
-            return;
-        }
         tm.body.clearRetainingCapacity();
         try tm.body.appendSlice(body);
         // todo 卡默认展开:列表短,折叠先遮内容(与 web 端 todo-view 一致)
@@ -724,15 +703,7 @@ pub const Tui = struct {
         return null;
     }
 
-    pub fn appendWorkflow(self: *Tui, args: []const u8) !void {
-        return tui_flow.appendWorkflow(self, args);
-    }
-
-    pub fn applyFlowEvent(self: *Tui, idx: usize, kind: []const u8, text: []const u8) bool {
-        return tui_flow.applyFlowEvent(self, idx, kind, text);
-    }
-
-    /// Ctrl+O: if any tool is folded, expand all; else fold all. Like Ctrl+T for think.
+    /// Ctrl+T (avec toggleThink): if any tool is folded, expand all; else fold all.
     pub fn toggleTools(self: *Tui) void {
         self.mutex.lock(util.io) catch {};
         defer self.mutex.unlock(util.io);
@@ -1013,14 +984,12 @@ pub const Tui = struct {
             var i: usize = 0;
             while (i < self.cells.items.len) {
                 if (self.cells.items[i].kind == .tool and
-                    self.cells.items[i].tool != null and
-                    !emit.isWorkflowTool(self.cells.items[i].tool.?))
+                    self.cells.items[i].tool != null)
                 {
                     var j = i;
                     while (j < self.cells.items.len and
                         self.cells.items[j].kind == .tool and
-                        self.cells.items[j].tool != null and
-                        !emit.isWorkflowTool(self.cells.items[j].tool.?)) : (j += 1)
+                        self.cells.items[j].tool != null) : (j += 1)
                     {}
                     var settled_end = j;
                     if (settled_end > i and self.cells.items[settled_end - 1].tool.?.status == .running) {
@@ -1237,7 +1206,7 @@ pub const Tui = struct {
             try block_aw.writer.writeAll(ANSI_DIM);
             try writeTrunc(&block_aw.writer, "enter send   tab queue   esc abort   ctrl+c quit", w);
             try block_aw.writer.writeAll(ANSI_RESET ++ "\x1b[K\r\n" ++ ANSI_DIM);
-            try writeTrunc(&block_aw.writer, "c copy  d doctor  g diff  l log  r redo  j jobs  w flow  u usage  /help", w);
+            try writeTrunc(&block_aw.writer, "c copy  d doctor  g diff  l log  r redo  j jobs  u usage  /help", w);
             try block_aw.writer.writeAll(ANSI_RESET ++ "\x1b[K\r\n");
         }
         var out_e: usize = 0;
@@ -1293,7 +1262,6 @@ pub const Tui = struct {
         on_think: ?*const fn (ctx: ?*anyopaque) void = null,
         on_copy: ?*const fn (ctx: ?*anyopaque) void = null,
         on_jobs: ?*const fn (ctx: ?*anyopaque) void = null,
-        on_workflow: ?*const fn (ctx: ?*anyopaque) void = null,
         on_usage: ?*const fn (ctx: ?*anyopaque) void = null,
         on_redo: ?*const fn (ctx: ?*anyopaque) void = null,
         on_doctor: ?*const fn (ctx: ?*anyopaque) void = null,
@@ -1315,7 +1283,6 @@ pub const Tui = struct {
         const on_think = h.on_think;
         const on_copy = h.on_copy;
         const on_jobs = h.on_jobs;
-        const on_workflow = h.on_workflow;
         const on_usage = h.on_usage;
         const on_redo = h.on_redo;
         const on_doctor = h.on_doctor;
@@ -1385,9 +1352,6 @@ pub const Tui = struct {
                             },
                             .jobs => {
                                 if (on_jobs) |f| f(ctx);
-                            },
-                            .workflow => {
-                                if (on_workflow) |f| f(ctx);
                             },
                             .usage => {
                                 if (on_usage) |f| f(ctx);

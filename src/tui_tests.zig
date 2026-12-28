@@ -343,7 +343,7 @@ test "tool cells default folded with summary, not body" {
     try t.expect(countNonEmptyLines(plain) <= 2);
 }
 
-test "Ctrl+O expands and folds tool body" {
+test "Ctrl+T expands and folds tool body" {
     const t = std.testing;
     var ui = try Tui.init(t.allocator);
     defer ui.deinit();
@@ -351,7 +351,7 @@ test "Ctrl+O expands and folds tool body" {
     try ui.appendToolEnd("bash", false, "ok line\nSECRET_BODY\n");
     try t.expect(ui.cells.items[0].tool.?.folded);
 
-    _ = try ui.handleInput(&.{0x0f});
+    _ = try ui.handleInput(&.{0x14});
     try t.expect(!ui.cells.items[0].tool.?.folded);
     const expanded = try paintCellsForTest(t.allocator, &ui, 80);
     defer t.allocator.free(expanded);
@@ -373,6 +373,25 @@ test "Ctrl+O expands and folds tool body" {
     const fold_plain = try stripForTest(t.allocator, folded);
     defer t.allocator.free(fold_plain);
     try t.expect(std.mem.indexOf(u8, fold_plain, "SECRET_BODY") == null);
+}
+
+test "Ctrl+T toggles thinking and tool output together" {
+    const t = std.testing;
+    var ui = try Tui.init(t.allocator);
+    defer ui.deinit();
+    try ui.appendThink("SECRET_THOUGHT");
+    try ui.appendTool("bash", "ls");
+    try ui.appendToolEnd("bash", false, "SECRET_BODY\n");
+    try t.expect(ui.think_open);
+    try t.expect(ui.cells.items[1].tool.?.folded);
+
+    _ = try ui.handleInput(&.{0x14});
+    try t.expect(!ui.think_open);
+    try t.expect(!ui.cells.items[1].tool.?.folded);
+
+    _ = try ui.handleInput(&.{0x14});
+    try t.expect(ui.think_open);
+    try t.expect(ui.cells.items[1].tool.?.folded);
 }
 
 test "sibling tools have no user-sized gap" {
@@ -1282,10 +1301,10 @@ test "user and tool rows carry semantic bg bands; folded tail" {
     // user 整行色带 + tool title 状态色带 + 折叠尾行
     try t.expect(std.mem.indexOf(u8, out, theme.bgUser()) != null);
     try t.expect(std.mem.indexOf(u8, out, theme.bgTool(.ok)) != null);
-    try t.expect(std.mem.indexOf(u8, out, "3 more lines, ctrl+o") != null);
+    try t.expect(std.mem.indexOf(u8, out, "3 more lines, ctrl+t") != null);
     const plain = try stripForTest(t.allocator, out);
     defer t.allocator.free(plain);
-    try t.expect(std.mem.indexOf(u8, plain, "    · (3 more lines, ctrl+o)") != null);
+    try t.expect(std.mem.indexOf(u8, plain, "    · (3 more lines, ctrl+t)") != null);
     // err 态色带
     var ui2 = try Tui.init(t.allocator);
     defer ui2.deinit();
@@ -1358,33 +1377,6 @@ test "example theme json loads and paint keeps code color" {
     const plain = try stripForTest(t.allocator, out);
     defer t.allocator.free(plain);
     try t.expect(std.mem.indexOf(u8, plain, "• item xyz") != null);
-}
-
-test "workflow rail updates in place and swallows sub events" {
-    const t = std.testing;
-    var ui = try Tui.init(t.allocator);
-    defer ui.deinit();
-    try ui.appendWorkflow("{\"goal\":\"Review pending changes\",\"nodes\":[{\"id\":\"changes\",\"role\":\"scout\"},{\"id\":\"tests\",\"role\":\"worker\"},{\"id\":\"review\",\"role\":\"reviewer\"}]}");
-    try t.expect(ui.applyFlowEvent(1, "notice", "changes"));
-    try t.expect(ui.applyFlowEvent(1, "tool_start", "git status"));
-    try t.expect(ui.applyFlowEvent(1, "finished", ""));
-    try t.expect(ui.applyFlowEvent(2, "notice", "tests"));
-    try t.expect(ui.applyFlowEvent(2, "tool_start", "bash"));
-    const live = try paintCellsForTest(t.allocator, &ui, 80);
-    defer t.allocator.free(live);
-    try t.expect(std.mem.indexOf(u8, live, "Review pending changes") != null);
-    try t.expect(std.mem.indexOf(u8, live, "changes") != null);
-    try t.expect(std.mem.indexOf(u8, live, "tests") != null);
-    try t.expect(std.mem.indexOf(u8, live, "review") != null);
-    try t.expect(std.mem.indexOf(u8, live, "bash") != null);
-    try t.expect(std.mem.indexOf(u8, live, "[sub ") == null);
-    try t.expect(std.mem.indexOf(u8, live, "│") == null);
-    try ui.appendToolEnd("workflow", false, "Workflow \"Review pending changes\" — 3/3 ok [1s]\n\n=== changes (scout) ok ===\ndiff\n\n=== tests (worker) ok ===\npass\n\n=== review (reviewer) ok ===\nlgtm\n");
-    const done = try paintCellsForTest(t.allocator, &ui, 80);
-    defer t.allocator.free(done);
-    try t.expect(std.mem.indexOf(u8, done, "3/3") != null);
-    try t.expect(std.mem.indexOf(u8, done, "lgtm") == null);
-    try t.expect(!ui.applyFlowEvent(3, "notice", "review"));
 }
 
 test "findNext jumps between matching cells" {
@@ -1543,7 +1535,7 @@ test "folded tool card stays one line, never boxed" {
     try t.expect(std.mem.indexOf(u8, plain, "╭") == null);
     try t.expect(std.mem.indexOf(u8, plain, "╰") == null);
     try t.expect(std.mem.indexOf(u8, plain, "    ▸ bash  ls") != null);
-    try t.expect(std.mem.indexOf(u8, plain, "    · (3 more lines, ctrl+o)") != null);
+    try t.expect(std.mem.indexOf(u8, plain, "    · (3 more lines, ctrl+t)") != null);
     try t.expect(countNonEmptyLines(plain) <= 2);
 }
 
@@ -1902,9 +1894,9 @@ test "tui automatically collapses consecutive completed tools" {
     try t.expect(std.mem.indexOf(u8, title, "bash") != null);
     try t.expect(std.mem.indexOf(u8, title, "read") != null);
     try t.expect(std.mem.indexOf(u8, title, "edit") != null);
-    try t.expect(std.mem.indexOf(u8, title, "[Ctrl+O]") != null);
+    try t.expect(std.mem.indexOf(u8, title, "[Ctrl+T]") != null);
 
-    // When Ctrl+O expands tools:
+    // When Ctrl+T expands tools:
     ui.toggleTools();
     ui.buildRenderPlans(plans);
     try t.expectEqual(Tui.RenderMode.normal, plans[1].mode);

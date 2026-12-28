@@ -137,23 +137,6 @@ fn formatToolStatus(buf: []u8, meta: ToolMeta, now_ms: i64, frame_ms: i64) []con
     return std.fmt.bufPrint(buf, "{s}{s}{s} {s} {d}ln", .{ ink, outcome, ink_end, et, meta.lines }) catch outcome;
 }
 
-pub fn flowGoalPreview(args: []const u8) []const u8 {
-    const key = "\"goal\":\"";
-    if (std.mem.indexOf(u8, args, key)) |i| {
-        const start = i + key.len;
-        var end = start;
-        while (end < args.len) : (end += 1) {
-            if (args[end] == '\\') {
-                end += 1;
-                continue;
-            }
-            if (args[end] == '"') break;
-        }
-        if (end > start) return args[start..end];
-    }
-    return args[0..@min(args.len, 80)];
-}
-
 fn toolTitle(meta: ToolMeta, buf: []u8, now_ms: i64) []const u8 {
     var sb: [64]u8 = undefined;
     const status = formatToolStatus(&sb, meta, now_ms, now_ms);
@@ -233,11 +216,11 @@ pub fn toolGroupTitle(cells: []const Cell, buf: []u8) []const u8 {
     };
 
     if (breakdown.len > 0) {
-        return std.fmt.bufPrint(buf, "{s}{d} commands{s} ({s})  {s}  {s}[Ctrl+O]{s}", .{
+        return std.fmt.bufPrint(buf, "{s}{d} commands{s} ({s})  {s}  {s}[Ctrl+T]{s}", .{
             ANSI_BOLD, count, ANSI_RESET, breakdown, status, ANSI_DIM, ANSI_RESET,
         }) catch "commands";
     } else {
-        return std.fmt.bufPrint(buf, "{s}{d} commands{s}  {s}  {s}[Ctrl+O]{s}", .{
+        return std.fmt.bufPrint(buf, "{s}{d} commands{s}  {s}  {s}[Ctrl+T]{s}", .{
             ANSI_BOLD, count, ANSI_RESET, status, ANSI_DIM, ANSI_RESET,
         }) catch "commands";
     }
@@ -278,7 +261,7 @@ const TOOL_BODY_REST = "        ";
 const TOOL_BODY_PAD: usize = 8;
 
 // —— boxed 展开卡(omp 形):╭─ 顶边 / │ 正文 │ / ╰─ 底边。
-// 折叠一行与窄屏(<40 列)维持旧 gutter 形;workflow/todo 特例逻辑不动。
+// 折叠一行与窄屏(<40 列)维持旧 gutter 形;todo 特例逻辑不动。
 const TOOL_BOX_MIN_WIDTH: usize = 40;
 const TOOL_BOX_BODY_MAX: usize = 20;
 
@@ -309,10 +292,6 @@ fn toolBorderInk(status: ToolStatus) []const u8 {
         .running => t.muted(),
         .ok, .err => t.fgStatus(paintStatus(status)),
     };
-}
-
-pub fn isWorkflowTool(meta: ToolMeta) bool {
-    return std.mem.eql(u8, meta.name, "workflow");
 }
 
 fn isTodoTool(meta: ToolMeta) bool {
@@ -398,17 +377,12 @@ fn toolBoxRowCount(meta: ToolMeta, width: usize) usize {
 }
 
 pub fn toolRowCount(meta: ToolMeta, width: usize) usize {
-    if (isWorkflowTool(meta)) {
-        var rows: usize = 1;
-        if (meta.body.items.len > 0) rows += countContentLines(meta.body.items);
-        return rows;
-    }
     if (toolBoxed(meta, width)) return toolBoxRowCount(meta, width);
     var tb: [512]u8 = undefined;
     const title = toolTitle(meta, &tb, nowMs());
     var rows = wrapRowCount(title, gutterInner(.tool, width));
     if (meta.folded) {
-        // 折叠尾行 `· (N more lines, ctrl+o)`
+        // 折叠尾行 `· (N more lines, ctrl+t)`
         const view = bodyView(meta.body.items);
         if (view.len > 0 and countContentLines(view) > 2) rows += 1;
         return rows;
@@ -500,22 +474,6 @@ fn emitPrefixed(
     const local = skipped.*;
     skipped.* = 0;
     emitted.* += try emitWrappedGutter(wr, first, rest, text, inner, local, limit - emitted.*, band);
-}
-
-fn emitFlow(wr: *std.Io.Writer, meta: ToolMeta, width: usize, skip: usize, limit: usize) !usize {
-    if (limit == 0) return 0;
-    var skipped = skip;
-    var emitted: usize = 0;
-    var tb: [512]u8 = undefined;
-    const title = toolTitle(meta, &tb, nowMs());
-    try emitPrefixed(wr, TOOL_HEAD_PREFIX, TOOL_HEAD_REST, title, gutterInner(.tool, width), &skipped, &emitted, limit, theme().bgTool(paintStatus(meta.status)));
-    if (meta.body.items.len == 0) return emitted;
-    var it = std.mem.splitScalar(u8, meta.body.items, '\n');
-    while (it.next()) |line| {
-        if (emitted >= limit) break;
-        try emitPrefixed(wr, "      ", "      ", line, width -| 6, &skipped, &emitted, limit, "");
-    }
-    return emitted;
 }
 
 /// 顶边:`╭─ name · preview ─── status ─╮`(name 粗体,preview dim 斜体,
@@ -738,7 +696,6 @@ fn emitToolBoxed(wr: *std.Io.Writer, meta: ToolMeta, width: usize, skip: usize, 
 }
 
 fn emitTool(wr: *std.Io.Writer, meta: ToolMeta, width: usize, skip: usize, limit: usize) !usize {
-    if (isWorkflowTool(meta)) return emitFlow(wr, meta, width, skip, limit);
     if (limit == 0) return 0;
     if (toolBoxed(meta, width)) return emitToolBoxed(wr, meta, width, skip, limit);
     var skipped = skip;
@@ -747,13 +704,13 @@ fn emitTool(wr: *std.Io.Writer, meta: ToolMeta, width: usize, skip: usize, limit
     const title = toolTitle(meta, &tb, nowMs());
     try emitPrefixed(wr, TOOL_HEAD_PREFIX, TOOL_HEAD_REST, title, gutterInner(.tool, width), &skipped, &emitted, limit, theme().bgTool(paintStatus(meta.status)));
     if (meta.folded) {
-        // pi 式折叠尾行:体有未尽之行则缀 `· (N more lines, ctrl+o)`
+        // pi 式折叠尾行:体有未尽之行则缀 `· (N more lines, ctrl+t)`
         const view = bodyView(meta.body.items);
         if (view.len > 0) {
             const n = countContentLines(view);
             if (n > 2) {
                 var tail_buf: [48]u8 = undefined;
-                const tail = std.fmt.bufPrint(&tail_buf, ANSI_DIM ++ "· ({d} more lines, ctrl+o)" ++ ANSI_RESET, .{n - 2}) catch "· (more, ctrl+o)";
+                const tail = std.fmt.bufPrint(&tail_buf, ANSI_DIM ++ "· ({d} more lines, ctrl+t)" ++ ANSI_RESET, .{n - 2}) catch "· (more, ctrl+t)";
                 try emitPrefixed(wr, "    ", "    ", tail, width -| 4, &skipped, &emitted, limit, theme().bgTool(paintStatus(meta.status)));
             }
         }

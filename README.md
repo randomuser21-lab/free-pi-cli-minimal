@@ -50,7 +50,7 @@ On FreePi, the CLI shows a fixed ad banner above the editor and a credits line i
 
 ## Slash commands
 
-`/help` lists everything. Main ones: `/login`, `/logout`, `/model`, `/permissions`, `/think`, `/theme`, `/new`, `/sessions`, `/resume`, `/fork`, `/tree`, `/undo`, `/redo`, `/compact`, `/fast-compress`, `/plan`, `/queue`, `/memory`, `/usage`, `/status`, `/doctor`, `/diff`, `/log`, `/branch`, `/reload`, `/jobs`, `/workflow`, `/find`, `/paste`, `/refresh`, `/copy`, `/export`, `/dump`, `/clear`, `/quit`.
+`/help` lists everything. Main ones: `/login`, `/logout`, `/model`, `/permissions`, `/think`, `/theme`, `/new`, `/sessions`, `/resume`, `/fork`, `/tree`, `/undo`, `/redo`, `/compact`, `/fast-compress`, `/plan`, `/queue`, `/memory`, `/usage`, `/status`, `/doctor`, `/diff`, `/log`, `/branch`, `/reload`, `/jobs`, `/find`, `/paste`, `/refresh`, `/copy`, `/export`, `/dump`, `/clear`, `/quit`.
 
 ## Documentation
 

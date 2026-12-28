@@ -26,15 +26,13 @@ Keys:
 | Esc | abort the running turn; on an empty editor, edit the last input |
 | Ctrl+C | abort; twice on an empty editor quits |
 | Ctrl+B | move running activities to the background |
-| Ctrl+T | toggle thinking blocks |
-| Ctrl+O | toggle tool output |
+| Ctrl+T | toggle thinking blocks and tool output |
 | Ctrl+L | clear the screen |
 | Ctrl+R | search the transcript |
 | Ctrl+U / Ctrl+K / Ctrl+W | clear line / kill to end / delete word |
 | Ctrl+V | paste clipboard |
 | Up / Down | history (or scroll when the transcript is scrolled) |
 | PgUp / PgDn | scroll the transcript |
-| Alt+W | workflow details |
 
 ## Print mode
 
@@ -88,7 +86,6 @@ Subcommands (first argument only): `login`, `logout`, `reload`, `branch`, `log`,
 | `/reload` | reload settings.json (keeps launch approval flags) |
 | `/usage` | token ledger |
 | `/jobs [kill <pid>]` | running and background jobs |
-| `/workflow` | workflow status and output |
 | `/find [text]` | search the transcript |
 | `/paste` | attach a clipboard image |
 | `/refresh` | fetch `/models` from providers |
