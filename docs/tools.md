@@ -24,5 +24,5 @@ The model gets nine built-in tools. Every tool runs inside the workspace root (t
 ## Output limits and compression
 
 - `read` output is capped at 24 KiB; `grep`/`find`/`ls` default to 200 results.
-- Large tool results are shaped on ingress: above 3,000 estimated tokens (12,000 for `read`) they are replaced by a head/tail excerpt, and on vision models by a dense image frame plus excerpt when that saves tokens. The shaped result is final and never rewritten, keeping the prompt cache prefix stable.
-- `/compact` folds old turns into short cards without calling the model.
+- Large tool results are shaped on ingress: above 3,000 estimated tokens (12,000 for `read`) they are replaced by a head/tail excerpt. The shaped result is final and never rewritten, keeping the prompt cache prefix stable.
+- `/compact` asks the model to summarize old turns into a single concise summary.

@@ -1,9 +1,5 @@
-// compress.zig — 快压新制:入境定形 + 折页。无 LLM。学制 pi-moke fast-compress.ts。
-//
-// 入境(shapeIngress):大 tool_result 进门即定稿(密图+摘录 / 仅摘录),此后不改。
-// 折页(compactHistory):/compact 与 85% 硬线把旧段收成短卡,不调模型。
-// 已送前缀永不动 —— 改已送消息会把 Anthropic prompt cache 从改动点起整段作废,
-// 这正是旧四层(prune/shake/snap 回溯改旧消息)被废的原因。
+// compress.zig — 入境定形:大 tool_result 进门即裁(首尾摘录),此后不改,保 prompt cache 前缀稳定。
+// 会话压缩(/compact 与 85% 硬线)由 agent.zig 调模型总结,不在这里。
 const std = @import("std");
 const ai = @import("ai.zig");
 const util = @import("util.zig");
@@ -16,19 +12,8 @@ pub const MIN_SNAP_TOKENS: usize = 3000;
 /// tools_read le plafonne déjà à 24 Ko ; le réduire à 24 lignes le forcerait
 /// à relire le fichier.
 pub const READ_MIN_SNAP_TOKENS: usize = 12_000;
-const SNAP_SAVINGS_NUM: usize = 85;
-const SNAP_SAVINGS_DEN: usize = 100;
 const SNAP_HEAD_LINES: u32 = 16;
 const SNAP_TAIL_LINES: u32 = 8;
-
-pub const Input = struct {
-    alloc: std.mem.Allocator,
-    messages: *std.array_list.Managed(ai.Message),
-    window: usize,
-    api: cfgmod.Api,
-    /// false = 文本模型,入境定形与折页都不打图(避 400,也避无故改前缀炸 cache)。
-    vision: bool = true,
-};
 
 pub fn isPlaceholder(s: []const u8) bool {
     const prefixes = [_][]const u8{
@@ -105,8 +90,7 @@ pub fn snapExcerpt(alloc: std.mem.Allocator, text: []const u8) ![]const u8 {
     return alloc.dupe(u8, util.clampUtf8(out.items, SNAP_EXCERPT_MAX));
 }
 
-/// 大工具结果进门定形:≥3000 tok 才动;vision 打密图+摘录,无 vision 仅摘录。
-/// 图比原文贵(省不到 15%)退摘录;摘录也不省则原样放行。
+/// 大工具结果进门定形:≥3000 tok 才动;替换为首尾摘录(无 LLM)。摘录不省则原样放行。
 pub fn shapeIngress(alloc: std.mem.Allocator, text: []const u8, opts: IngressOpts) !Ingress {
     const keep: Ingress = .{ .text = text };
     if (text.len == 0 or isPlaceholder(text) or skipIngressTool(opts.tool_name)) return keep;
@@ -120,14 +104,6 @@ pub fn shapeIngress(alloc: std.mem.Allocator, text: []const u8, opts: IngressOpt
     const excerpt_only: Ingress = .{ .changed = excerpt_saved > 0, .text = excerpt_notice, .tokens_saved = excerpt_saved };
 
     return if (excerpt_only.changed) excerpt_only else keep;
-}
-
-pub fn totalTokens(in: Input) usize {
-    var n: usize = 0;
-    for (in.messages.items) |m| {
-        n += est(m.content) + 16;
-    }
-    return n;
 }
 
 /// tool 消息上的密图在协议里发不出去,组装请求时拆成 tool 文本 + user 图。
@@ -150,150 +126,6 @@ pub fn appendForRequest(out: *std.array_list.Managed(ai.Message), m: ai.Message)
         return;
     }
     try out.append(m);
-}
-
-/// /compact 与 85% 硬线的折页结果:短卡 + 可选密图(打卡,不打原文)。
-pub const Fold = struct {
-    summary: []const u8,
-    image: ?[]const u8 = null,
-    width: u32 = 0,
-    height: u32 = 0,
-};
-
-const FOLD_FILE_MAX: usize = 24;
-const FOLD_INTENT_MAX: usize = 3;
-const FOLD_INTENT_CHARS: usize = 200;
-const FOLD_HEAD_LINES: usize = 16;
-const FOLD_TAIL_LINES: usize = 8;
-const FOLD_MSG_CLAMP: usize = 400;
-
-fn isOldFold(s: []const u8) bool {
-    return std.mem.startsWith(u8, s, "(Conversation compacted") or
-        std.mem.startsWith(u8, s, "[Snapcompact]") or
-        std.mem.eql(u8, s, "[Snapcompact frame]");
-}
-
-fn jsonPath(s: []const u8) ?[]const u8 {
-    const key = "\"path\"";
-    const i = std.mem.indexOf(u8, s, key) orelse return null;
-    var j = i + key.len;
-    while (j < s.len and (s[j] == ' ' or s[j] == '\t' or s[j] == ':' or s[j] == '\n' or s[j] == '\r')) j += 1;
-    if (j >= s.len or s[j] != '"') return null;
-    j += 1;
-    const start = j;
-    while (j < s.len and s[j] != '"') j += 1;
-    if (j > start) return s[start..j];
-    return null;
-}
-
-fn pushUnique(list: *std.array_list.Managed([]const u8), p: []const u8) !void {
-    if (p.len == 0 or p.len > 512) return;
-    for (list.items) |x| {
-        if (std.mem.eql(u8, x, p)) return;
-    }
-    if (list.items.len >= FOLD_FILE_MAX) return;
-    try list.append(p);
-}
-
-fn collectFiles(alloc: std.mem.Allocator, discarded: []const ai.Message) ![][]const u8 {
-    var files = std.array_list.Managed([]const u8).init(alloc);
-    for (discarded) |m| {
-        if (isOldFold(m.content)) continue;
-        if (jsonPath(m.content)) |p| try pushUnique(&files, p);
-        if (m.tool_calls) |tcs| {
-            for (tcs) |tc| {
-                if (jsonPath(tc.args)) |p| try pushUnique(&files, p);
-            }
-        }
-    }
-    return files.toOwnedSlice();
-}
-
-fn collectIntents(alloc: std.mem.Allocator, discarded: []const ai.Message) ![][]const u8 {
-    var found: [FOLD_INTENT_MAX][]const u8 = undefined;
-    var n: usize = 0;
-    var i = discarded.len;
-    while (i > 0 and n < FOLD_INTENT_MAX) {
-        i -= 1;
-        const m = discarded[i];
-        if (!std.mem.eql(u8, m.role, "user")) continue;
-        if (isOldFold(m.content)) continue;
-        found[n] = util.clampUtf8(std.mem.trim(u8, m.content, " \t\r\n"), FOLD_INTENT_CHARS);
-        n += 1;
-    }
-    const out = try alloc.alloc([]const u8, n);
-    var k: usize = 0;
-    while (k < n) : (k += 1) out[k] = found[n - 1 - k];
-    return out;
-}
-
-fn collectExcerpt(alloc: std.mem.Allocator, discarded: []const ai.Message) ![]u8 {
-    var lines = std.array_list.Managed([]const u8).init(alloc);
-    defer lines.deinit();
-    for (discarded) |m| {
-        if (isOldFold(m.content)) continue;
-        const body = util.clampUtf8(m.content, FOLD_MSG_CLAMP);
-        try lines.append(try std.fmt.allocPrint(alloc, "[{s}] {s}", .{ m.role, body }));
-    }
-    var out = std.array_list.Managed(u8).init(alloc);
-    if (lines.items.len == 0) return out.toOwnedSlice();
-    if (lines.items.len <= FOLD_HEAD_LINES + FOLD_TAIL_LINES) {
-        for (lines.items) |ln| {
-            try out.appendSlice(ln);
-            try out.append('\n');
-        }
-    } else {
-        for (lines.items[0..FOLD_HEAD_LINES]) |ln| {
-            try out.appendSlice(ln);
-            try out.append('\n');
-        }
-        try out.appendSlice("...\n");
-        const tail_start = lines.items.len - FOLD_TAIL_LINES;
-        for (lines.items[tail_start..]) |ln| {
-            try out.appendSlice(ln);
-            try out.append('\n');
-        }
-    }
-    return out.toOwnedSlice();
-}
-
-/// 把 [0..cut) 折成短卡。旧摘要占位丢弃。有 vision 且图比原文省才贴 PNG。
-pub fn compactHistory(
-    alloc: std.mem.Allocator,
-    discarded: []const ai.Message,
-    api: cfgmod.Api,
-    vision: bool,
-) !Fold {
-    var discarded_tok: usize = 0;
-    for (discarded) |m| discarded_tok += est(m.content);
-
-    const files = try collectFiles(alloc, discarded);
-    const intents = try collectIntents(alloc, discarded);
-    const excerpt = try collectExcerpt(alloc, discarded);
-
-    var card = std.array_list.Managed(u8).init(alloc);
-    try card.appendSlice(try std.fmt.allocPrint(alloc, "[Snapcompact] Fold ~{d} tok.\n", .{discarded_tok}));
-    if (files.len > 0) {
-        try card.appendSlice("FILES\n");
-        for (files) |p| {
-            try card.appendSlice(try std.fmt.allocPrint(alloc, "- {s}\n", .{p}));
-        }
-    }
-    if (intents.len > 0) {
-        try card.appendSlice("INTENTS\n");
-        for (intents) |s| {
-            try card.appendSlice(try std.fmt.allocPrint(alloc, "- {s}\n", .{s}));
-        }
-    }
-    if (excerpt.len > 0) {
-        try card.appendSlice("EXCERPT\n");
-        try card.appendSlice(excerpt);
-    }
-    const summary = try card.toOwnedSlice();
-
-    _ = vision;
-    _ = api;
-    return .{ .summary = summary, .image = null, .width = 0, .height = 0 };
 }
 
 fn countLines(text: []const u8) u32 {
@@ -349,44 +181,7 @@ pub fn modelHasVision(model: []const u8) bool {
     return false;
 }
 
-const StatusItem = struct { tok: usize, shaped: bool };
-
-fn statusItemGt(_: void, x: StatusItem, y: StatusItem) bool {
-    return x.tok > y.tok;
-}
-
-/// /fast-compress 状态:窗况一行 + 大块清单(raw = 未入境定形)。
-pub fn formatStatus(alloc: std.mem.Allocator, in: Input) []const u8 {
-    const used = totalTokens(in);
-    const pct: usize = if (in.window == 0) 0 else used * 100 / in.window;
-    const next: []const u8 = if (pct >= 85) "compact" else "idle";
-    var out = std.array_list.Managed(u8).init(alloc);
-    out.appendSlice(std.fmt.allocPrint(
-        alloc,
-        "fast-compress: {d}/{d} ({d}%) next={s} vision={s}",
-        .{ used, in.window, pct, next, if (in.vision) "yes" else "no" },
-    ) catch "fast-compress: ?") catch return "fast-compress: ?";
-    var items = std.array_list.Managed(StatusItem).init(alloc);
-    defer items.deinit();
-    for (in.messages.items) |m| {
-        if (!std.mem.eql(u8, m.role, "tool")) continue;
-        const tok = est(m.content) + 16;
-        if (tok < 80) continue;
-        items.append(.{ .tok = tok, .shaped = isPlaceholder(m.content) }) catch break;
-    }
-    std.mem.sort(StatusItem, items.items, {}, statusItemGt);
-    var raw_tok: usize = 0;
-    for (items.items) |it| {
-        if (!it.shaped) raw_tok += it.tok;
-    }
-    out.appendSlice(std.fmt.allocPrint(alloc, " raw≈{d}", .{raw_tok}) catch "") catch {};
-    for (items.items[0..@min(8, items.items.len)]) |it| {
-        out.appendSlice(std.fmt.allocPrint(alloc, "\n  {d}tok {s}", .{ it.tok, if (it.shaped) "shaped" else "raw" }) catch "") catch {};
-    }
-    return out.toOwnedSlice() catch "fast-compress: ?";
-}
-
-test "placeholder detector covers every fast-compress marker" {
+test "placeholder detector covers every shaping marker" {
     const t = std.testing;
     try t.expect(isPlaceholder("[Output truncated - 12 tokens]"));
     try t.expect(isPlaceholder("[Superseded by a newer read of a.ts]"));
@@ -424,43 +219,6 @@ test "hasVision catalog says DeepSeek V4 cannot see images" {
         .context_window = 1_000_000,
     };
     try t.expect(!hasVision(&ds, "deepseek-v4-flash"));
-}
-
-test "formatStatus reports window state and big blocks" {
-    const t = std.testing;
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    var msgs = std.array_list.Managed(ai.Message).init(a);
-    try msgs.append(.{ .role = "user", .content = "hi" });
-    const in = Input{ .alloc = a, .messages = &msgs, .window = 1000, .api = .openai_completions, .vision = false };
-    const s = formatStatus(a, in);
-    try t.expect(std.mem.indexOf(u8, s, "fast-compress:") != null);
-    try t.expect(std.mem.indexOf(u8, s, "vision=no") != null);
-    try t.expect(std.mem.indexOf(u8, s, "next=") != null);
-}
-
-test "compactHistory builds a short card and skips old summaries" {
-    const t = std.testing;
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const blob = "s" ** 4000;
-    const msgs = [_]ai.Message{
-        .{ .role = "system", .content = "(Conversation compacted. Summary:)\n" ++ blob },
-        .{ .role = "assistant", .content = "{\"path\":\"src/foo.zig\"}", .tool_calls = &[_]ai.ToolCall{.{ .name = "read", .args = "{\"path\":\"src/foo.zig\"}" }} },
-        .{ .role = "user", .content = "fix the parser" },
-        .{ .role = "user", .content = "then run tests" },
-    };
-    const fold = try compactHistory(a, &msgs, .openai_completions, false);
-    try t.expect(std.mem.startsWith(u8, fold.summary, "[Snapcompact]"));
-    try t.expect(std.mem.indexOf(u8, fold.summary, "FILES") != null);
-    try t.expect(std.mem.indexOf(u8, fold.summary, "src/foo.zig") != null);
-    try t.expect(std.mem.indexOf(u8, fold.summary, "INTENTS") != null);
-    try t.expect(std.mem.indexOf(u8, fold.summary, "fix the parser") != null);
-    try t.expect(std.mem.indexOf(u8, fold.summary, "then run tests") != null);
-    try t.expect(std.mem.indexOf(u8, fold.summary, blob) == null);
-    try t.expect(fold.image == null);
 }
 
 test "shapeIngress keeps small and placeholder results untouched" {

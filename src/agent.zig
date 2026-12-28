@@ -28,7 +28,7 @@ fn newMsgList(alloc: std.mem.Allocator) !std.array_list.Managed(ai.Message) {
     try msgs.ensureTotalCapacity(MESSAGES_PRECAP);
     return msgs;
 }
-/// 极简核心:单档——总 token 超 85% 窗口 → compact(密图秒压,增量边界 + cut point)。
+/// 极简核心:单档——总 token 超 85% 窗口 → compact(模型总结,增量边界 + cut point)。
 /// 增强能力(工具输出预剪枝等)由内置插件承担(plugins.zig)。
 pub const CTX_HARD_PERCENT = 85;
 /// compact 时保留的最近消息预算(窗口 20%)
@@ -1176,7 +1176,7 @@ pub const Agent = struct {
                         if (ing.tokens_saved > 0) {
                             if (self.cbs.on_notice) |f| {
                                 var nb: [96]u8 = undefined;
-                                const msg = std.fmt.bufPrint(&nb, "fast-compress: ingress snap −{d} tok", .{ing.tokens_saved}) catch "fast-compress: ingress snap";
+                                const msg = std.fmt.bufPrint(&nb, "tool output shaped −{d} tok", .{ing.tokens_saved}) catch "tool output shaped";
                                 f(self.cbs.ctx, msg) catch |err| util.debugCatch("on_notice.ingress", err);
                             }
                         }
@@ -1338,11 +1338,11 @@ pub const Agent = struct {
         return true;
     }
 
-    /// 压缩历史:密图 + 摘录替换被裁段,不调模型。
+    /// 压缩历史:让模型总结被裁段,以单条摘要消息替换。
     pub fn compact(self: *Agent) ![]const u8 {
-        // 折页切点(不调模型):
-        // - 只折上次压缩后的增量(boundary = 最后一个旧摘要之后)
-        // - 增量 ≤ 保留预算(20% 窗口)则全保留
+        // 切点:
+        // - 只总结上次压缩后的增量(boundary = 最后一个旧摘要之后)
+        // - 增量 ≤ 保留预算(20% 窗口)则全保留,不调模型
         // - 切点只落在 user/assistant,不切断 tool 对
         const w = self.ctxWindow();
         // 保留预算按 token 算,不再是「token × 4 当字节」—— 后者对中文会把
@@ -1376,7 +1376,57 @@ pub const Agent = struct {
         }
         if (!has_content) return "(Nothing new to summarize; recent context already kept.)";
 
-        const fold = try compress.compactHistory(self.alloc, self.messages.items[0..cut], self.provider.api, self.hasVision());
+        // 摘要请求:system + previous summary + [0..cut) + 总结指令(保留区不进请求)
+        var all = std.array_list.Managed(ai.Message).init(self.alloc);
+        defer all.deinit();
+        try all.append(.{ .role = "system", .content = self.system_prompt });
+        for (self.messages.items[0..cut]) |m| {
+            if (std.mem.eql(u8, m.role, "system") and std.mem.startsWith(u8, m.content, "(Conversation compacted")) {
+                // previous summary 以用户上下文注入(分级摘要思路)
+                try all.append(.{ .role = "user", .content = try std.fmt.allocPrint(self.alloc, "Previous summary of this conversation:\n{s}", .{m.content}) });
+            } else {
+                try compress.appendForRequest(&all, m);
+            }
+        }
+        try all.append(.{
+            .role = "user",
+            .content = "Compress the conversation so far into a single concise summary. Preserve all decisions, file paths, commands, tool results, and unfinished work. Output only the summary.",
+        });
+
+        // 摘要请求超窗兜底:估算超窗则从头删完整消息组重试(不留下孤立 tool 消息)
+        var attempt: usize = 0;
+        while (attempt < 5) : (attempt += 1) {
+            var req_tokens: usize = estTokensOf(self.system_prompt);
+            for (all.items) |m| req_tokens += estTokensOf(m.content) + 16;
+            if (req_tokens <= w) break;
+            if (all.items.len <= 3) break;
+            _ = all.orderedRemove(1);
+            while (all.items.len > 2 and std.mem.eql(u8, all.items[1].role, "tool")) {
+                _ = all.orderedRemove(1);
+            }
+        }
+        const cbs = ai.Callbacks{
+            .ctx = self.cbs.ctx,
+            .on_abort = self.cbs.on_abort,
+            .on_connect = self.cbs.on_connect,
+        };
+        const result = try self.llm_run(
+            self.alloc,
+            self.alloc,
+            self.provider,
+            self.key,
+            self.url,
+            self.model,
+            all.items,
+            &.{},
+            self.llmOpts(.{ .callbacks = cbs, .cache_key = self.cwd }),
+        );
+        self.cur_stream_fd.store(-1, .release);
+        if (result.aborted) return "(compaction aborted)";
+        if (result.error_msg) |emsg| return emsg;
+        const summary = std.mem.trim(u8, result.text, " \t\r\n");
+        if (summary.len == 0) return "(compaction returned an empty summary)";
+
         self.compacts += 1;
         var keep = std.array_list.Managed(ai.Message).init(self.alloc);
         defer keep.deinit();
@@ -1387,22 +1437,11 @@ pub const Agent = struct {
         self.messages.clearRetainingCapacity();
         try self.messages.append(.{
             .role = "system",
-            .content = try std.fmt.allocPrint(self.alloc, "(Conversation compacted. Summary:)\n{s}", .{fold.summary}),
+            .content = try std.fmt.allocPrint(self.alloc, "(Conversation compacted. Summary:)\n{s}", .{summary}),
         });
-        if (fold.image) |img| {
-            try self.messages.append(.{
-                .role = "user",
-                .content = "[Snapcompact frame]",
-                .image = img,
-                .image_mime = "image/png",
-                .image_w = fold.width,
-                .image_h = fold.height,
-                .image_file = sessionmod.persistImageFile(self.alloc, img, "image/png"),
-            });
-        }
         try self.messages.appendSlice(keep.items);
         // 压缩审计落 sidecar(借 dsh compaction/* 仅日志事件之意):折因有据,回放不染。
-        sessionmod.Session.logCompaction(self.alloc, self.cwd, cut, keep.items.len, self.compacts, w, self.estTokens(), fold.summary);
+        sessionmod.Session.logCompaction(self.alloc, self.cwd, cut, keep.items.len, self.compacts, w, self.estTokens(), summary);
         // pi/dsh 式:压缩成功给一行通知(对话流唯一痕迹;点开摘要仍进历史)
         if (self.cbs.on_notice) |f| {
             var nb: [128]u8 = undefined;
@@ -1411,8 +1450,8 @@ pub const Agent = struct {
         }
         // 结构化检查点事件(web 渲染为可展开行;摘要文本与计数齐)
         if (self.cbs.on_compact) |f| {
-            f(self.cbs.ctx, fold.summary, cut, self.estTokens()) catch |err| util.debugCatch("on_compact.checkpoint", err);
+            f(self.cbs.ctx, summary, cut, self.estTokens()) catch |err| util.debugCatch("on_compact.checkpoint", err);
         }
-        return fold.summary;
+        return summary;
     }
 };

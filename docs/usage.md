@@ -103,8 +103,7 @@ Subcommands (first argument only): `login`, `logout`, `reload`, `branch`, `log`,
 | `/undo` | remove the last turn |
 | `/redo` | resend the last input |
 | `/memory [set <text> \| clear]` | cross-session memory |
-| `/compact` | snapcompact the context without an LLM call |
-| `/fast-compress` | fast-compress status |
+| `/compact` | summarize old context with the model |
 | `/plan <goal>` | write PLAN.md then run |
 | `/queue` | clear the queued messages |
 | `/export` | export the session as HTML |

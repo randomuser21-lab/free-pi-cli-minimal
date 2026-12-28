@@ -6,7 +6,6 @@ const cfgmod = @import("core").config;
 const ai = @import("core").ai;
 const sessionmod = @import("core").session;
 const toolsmod = @import("core").tools;
-const compress = @import("core").compress;
 const tui_mod = @import("tui");
 const cmd_help = @import("cmd_help.zig");
 const cmd_diff = @import("cmd_diff.zig");
@@ -178,19 +177,8 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
         return true;
     }
     if (std.mem.eql(u8, cmd, "compact")) {
-        tuiNote(app, "\x1b[2m", "snapcompact…");
+        tuiNote(app, "\x1b[2m", "compacting…");
         main_mod.spawnWorker(app, "", true);
-        return true;
-    }
-    if (std.mem.eql(u8, cmd, "fast-compress")) {
-        const msg = compress.formatStatus(app.alloc, .{
-            .alloc = app.alloc,
-            .messages = &app.agent.messages,
-            .window = app.agent.ctxWindow(),
-            .api = app.agent.provider.api,
-            .vision = app.agent.hasVision(),
-        });
-        tuiNote(app, "\x1b[2m", msg);
         return true;
     }
     if (std.mem.eql(u8, cmd, "redo")) {

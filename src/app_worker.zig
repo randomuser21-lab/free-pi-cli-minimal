@@ -139,8 +139,13 @@ pub fn workerMain(wctx: *WorkerCtx) void {
                 break :blk "";
             };
             if (err_msg == null) {
-                tuiNote(app, "\x1b[2m", "conversation compacted");
-                _ = summary;
+                if (app.agent.compacts != compacts_before) {
+                    tuiNote(app, "\x1b[2m", "conversation compacted");
+                } else if (std.mem.startsWith(u8, summary, "(Nothing new")) {
+                    tuiNote(app, "\x1b[2m", summary);
+                } else {
+                    tuiNote(app, "\x1b[31m", summary);
+                }
             }
         } else {
             const img = app.tui.takePendingImage();

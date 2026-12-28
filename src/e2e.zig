@@ -187,7 +187,7 @@ fn handleRequest(state: *MockState, conn: *std.Io.net.Stream) !void {
         try buf.appendSlice("data: [DONE]\n\n");
         resp = try buf.toOwnedSlice();
     } else if (req_no == 6 or req_no == 7) {
-        // 第六轮:密图 compact 后的正常请求(不再占用一轮 LLM 摘要)
+        // 第六/七轮:compact 后的正常请求(压缩摘要请求已在上面分支处理)
         var buf = std.array_list.Managed(u8).init(alloc);
         defer buf.deinit();
         try buf.appendSlice(try sseEvent(alloc, "{\"choices\":[{\"delta\":{\"content\":\"COMPACT-OK\"},\"finish_reason\":null}]}"));
@@ -293,10 +293,10 @@ pub fn testFullLoop() !void {
         try t.expect(std.mem.indexOf(u8, m.content, "piz-e2e-marker") == null);
     }
 
-    // 自动 compaction:塞大消息触发 → 总结请求 → 后续正常
+    // 自动 compaction:塞大消息触发 → 模型总结请求 → 后续正常
     var comp_agent = try agentmod.Agent.initOpts(a, &cfg, "mock", "mock-model", "/tmp", .{});
     // 迭代压缩场景:2 条 250KB 旧摘要 + 3 条 60KB 新 user(增量 180KB > 保留预算 102.4K 字符)
-    // → 增量超过保留预算:折页旧段,近窗留下,不调模型
+    // → 增量超过保留预算:让模型总结旧段,近窗留下
     for (0..2) |_| {
         try comp_agent.messages.append(.{ .role = "system", .content = "(Conversation compacted. Summary:)\n" ++ ("s" ** (250 * 1024)) });
     }
@@ -306,6 +306,7 @@ pub fn testFullLoop() !void {
     const comp_result = try comp_agent.send("continue");
     try t.expect(comp_result.error_msg == null);
     try t.expect(std.mem.indexOf(u8, comp_result.text, "COMPACT-OK") != null);
+    try t.expect(state.req6_was_compact.load(.acquire));
     // compact 后:summary 置前 + 保留最近消息(codex 式),随后模型回复
     try t.expect(comp_agent.messages.items.len >= 3);
     // summary 存在(可能被 trim 占位前插),最近消息保留

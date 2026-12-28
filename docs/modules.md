@@ -27,7 +27,7 @@ Each module has one responsibility and keeps its tests next to it or in the modu
 | `session.zig` | JSONL sessions, mirror metadata, undo/fork/compaction rewrite |
 | `config.zig` | `~/.piz` config, providers, auth, settings |
 | `catalog.zig` | FreePi `/client-version` catalogue with cache and timeout |
-| `compress.zig` | ingress shaping and compaction |
+| `compress.zig` | ingress shaping of large tool results |
 | `ads/*.zig` | ads API, secret redaction, Gravity pixel, meter, credits, notices |
 | `ads_ui.zig`, `ad_context.zig` | background ad fetch/impression, ad context builder |
 | `tui*.zig` | terminal UI: layout, input, rendering, footer, measure |
