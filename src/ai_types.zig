@@ -79,4 +79,5 @@ pub const Options = struct {
     client_version: ?[]const u8 = null,
     ad_context: ?[]const u8 = null,
     turn_id: ?[]const u8 = null,
+    ad_token: ?[]const u8 = null,
 };

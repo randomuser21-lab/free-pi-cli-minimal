@@ -17,6 +17,7 @@ const cmd_help = @import("cmd_help.zig");
 const cmd_doctor = @import("cmd_doctor.zig");
 const cmd_diff = @import("cmd_diff.zig");
 const cmd_slash = @import("cmd_slash.zig");
+const ads_ui = @import("ads_ui.zig");
 const app_pickers = @import("app_pickers.zig");
 const app_views = @import("app_views.zig");
 const app_worker = @import("app_worker.zig");
@@ -104,6 +105,8 @@ pub const App = struct {
     last_usage: ai.Usage = .{},
     freepi_credits: ?[]u8 = null,
     credits_dirty: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    ads_pending: ads_ui.Pending = .{},
+    ads_gravity: ?@import("core").ads.gravity.GravityPixel = null,
     /// 会话累计 token(状态栏 t/s)
     tokens_total: usize = 0,
     /// 会话分项累计(页脚 pi 式 ↑↓ R W):入/出/缓存写
@@ -220,6 +223,58 @@ pub const App = struct {
             .pct = pct,
             .hot = pct > 85,
         }) catch |err| util.debugCatch("footer.ident", err);
+    }
+
+    pub fn spawnAds(self: *App, slot: @import("core").ads.api.AdSlot, trigger: ?@import("core").ads.api.AdTrigger) void {
+        if (!std.mem.eql(u8, self.agent.provider.name, "free-pi")) return;
+        const tok = self.agent.key orelse return;
+        if (tok.len == 0) return;
+        var ga = util.Arena.init(self.alloc);
+        defer ga.deinit();
+        const gctx: ?[]const u8 = if (self.ads_gravity) |*g| (g.context(ga.allocator()) catch null) else null;
+        ads_ui.spawnFetch(&self.ads_pending, &self.tui.dirty, self.agent.provider.base_url, tok, self.agent.session_id, @import("core").catalog.CLI_VERSION, gctx, slot, trigger, slot == .@"inline");
+    }
+
+    pub fn consumeAd(self: *App) void {
+        const adsmod = @import("core").ads;
+        self.ads_pending.mu.lock(util.io) catch return;
+        const arena = self.ads_pending.arena;
+        const ad = self.ads_pending.ad;
+        self.ads_pending.arena = null;
+        self.ads_pending.ad = null;
+        self.ads_pending.mu.unlock(util.io);
+        defer if (arena) |ar| {
+            ar.deinit();
+            std.heap.page_allocator.destroy(ar);
+        };
+        const shown = ad orelse return;
+        if (arena == null) return;
+        const a = self.alloc;
+        const headline = a.dupe(u8, shown.creative.headline) catch return;
+        const body = a.dupe(u8, shown.creative.body) catch return;
+        const cta = a.dupe(u8, shown.creative.cta) catch return;
+        const accent = a.dupe(u8, shown.creative.accent) catch return;
+        const click_url = a.dupe(u8, shown.click_url) catch return;
+        const click_token = a.dupe(u8, shown.click_token) catch return;
+        const cfg = adsmod.config.loadConfig(util.environ_map);
+        var widget = adsmod.style.AdWidget.init(
+            .{ .headline = headline, .body = body, .cta = cta, .accent = accent },
+            click_url,
+            @intCast(@max(1, cfg.ad_min_columns)),
+            null,
+        );
+        const cols = if (self.tui.width > 0) self.tui.width else 80;
+        const lines = widget.render(a, cols, adsmod.style.ansi_theme) catch return;
+        var joined = std.ArrayList(u8).empty;
+        for (lines, 0..) |line, i| {
+            if (i > 0) joined.append(a, '\n') catch {};
+            joined.appendSlice(a, line) catch {};
+            a.free(line);
+        }
+        a.free(lines);
+        self.agent.turn_state.noteRenderedAd(click_token);
+        _ = self.tui.appendLine("", "", joined.items) catch {};
+        joined.deinit(a);
     }
 
     /// Récupère GET /me et met à jour la ligne de créditsFreePi du footer.
@@ -447,6 +502,7 @@ fn tuiOnToolEnd(ctx: ?*anyopaque, name: []const u8, is_error: bool, summary: []c
 fn tuiOnPaint(ctx: ?*anyopaque) void {
     const app: *App = @ptrCast(@alignCast(ctx orelse return));
     if (app.models_sync.done.load(.acquire)) mergeModelsSync(app);
+    if (app.ads_pending.done.swap(false, .acq_rel)) app.consumeAd();
     if (app.credits_dirty.swap(false, .acq_rel)) app.refreshFreepiCredits();
     app.refreshFooter();
 }
@@ -689,6 +745,14 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
     rebuildSlashCatalog(&app);
     app.est_ctx.store(agent.estTokens(), .release);
     app.refreshFreepiCredits();
+    if (std.mem.eql(u8, agent.provider.name, "free-pi")) {
+        if (agent.key) |k| {
+            if (k.len > 0) {
+                app.ads_gravity = @import("core").ads.gravity.GravityPixel.init(alloc, k, util.environ_map, util.io) catch null;
+                app.spawnAds(.banner, .launch);
+            }
+        }
+    }
     // 接线回调:流式输出 + 工具行 + 权限询问(此前缺失,交互模式流式显示依赖于此)
     agent.cbs = .{
         .ctx = &app,

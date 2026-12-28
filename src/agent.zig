@@ -601,6 +601,7 @@ pub const Agent = struct {
         o.session_id = self.session_id;
         o.client_version = @import("catalog.zig").CLI_VERSION;
         o.turn_id = self.turn_state.startTurn(util.io);
+        o.ad_token = self.turn_state.takeRenderedAdToken();
         // 环境变量优先于 settings(对齐上游 PI_CACHE_RETENTION)。
         if (util.getEnv("PIZ_CACHE_RETENTION")) |s| {
             if (cfgmod.CacheRetention.parse(s)) |r| o.cache_retention = r;
