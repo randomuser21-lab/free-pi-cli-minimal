@@ -11,6 +11,14 @@ pub const RunResult = types.RunResult;
 pub const Usage = types.Usage;
 pub const ToolCall = types.ToolCall;
 
+/// Index de tool_call borné : un index négatif ou démesuré ne doit pas
+/// allouer des gigaoctets de slots (revue : 1,6 Go en 1,5 s).
+fn toolIndex(v: std.json.Value) usize {
+    if (v != .integer) return 0;
+    if (v.integer <= 0) return 0;
+    return @intCast(@min(v.integer, 256));
+}
+
 pub const ToolAcc = struct {
     id: std.array_list.Managed(u8),
     name: std.array_list.Managed(u8),
@@ -132,7 +140,7 @@ pub fn parseOpenAIChunk(alloc: std.mem.Allocator, arena: std.mem.Allocator, mark
         if (tcs != .array) return;
         for (tcs.array.items) |tc| {
             if (tc != .object) continue;
-            const idx = if (tc.object.get("index")) |i| (if (i == .integer) @as(usize, @intCast(i.integer)) else 0) else 0;
+            const idx = if (tc.object.get("index")) |i| toolIndex(i) else 0;
             while (acc.items.len <= idx) {
                 try acc.append(.{ .id = std.array_list.Managed(u8).init(alloc), .name = std.array_list.Managed(u8).init(alloc), .args = std.array_list.Managed(u8).init(alloc) });
             }
@@ -580,7 +588,7 @@ pub fn parseAnthropicEvent(alloc: std.mem.Allocator, arena: std.mem.Allocator, e
             }
         }
     } else if (std.mem.eql(u8, etype, "content_block_start")) {
-        const idx = if (v.object.get("index")) |i| (if (i == .integer) @as(usize, @intCast(i.integer)) else 0) else 0;
+        const idx = if (v.object.get("index")) |i| toolIndex(i) else 0;
         while (acc.items.len <= idx) {
             try acc.append(.{ .id = std.array_list.Managed(u8).init(alloc), .name = std.array_list.Managed(u8).init(alloc), .args = std.array_list.Managed(u8).init(alloc) });
         }
@@ -608,7 +616,7 @@ pub fn parseAnthropicEvent(alloc: std.mem.Allocator, arena: std.mem.Allocator, e
             }
         }
     } else if (std.mem.eql(u8, etype, "content_block_delta")) {
-        const idx = if (v.object.get("index")) |i| (if (i == .integer) @as(usize, @intCast(i.integer)) else 0) else 0;
+        const idx = if (v.object.get("index")) |i| toolIndex(i) else 0;
         if (v.object.get("delta")) |d| {
             if (d == .object) {
                 if (d.object.get("type")) |t| {
@@ -692,4 +700,22 @@ test "marker state scans tail and suppresses split markers" {
     try emitText(cbs, &state, acc.items, "ML|>secret");
     try std.testing.expectEqualStrings("hello ", col.buf[0..col.len]);
     try std.testing.expect(state.cut != null);
+}
+
+test "negative and huge tool_call indexes are clamped" {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var acc = std.array_list.Managed(ToolAcc).init(a);
+    var out_text = std.array_list.Managed(u8).init(a);
+    var out_reasoning = std.array_list.Managed(u8).init(a);
+    var finish = std.array_list.Managed(u8).init(a);
+    var usage = Usage{};
+    var state = MarkerState{};
+    const cbs = Callbacks{};
+    const chunk = "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":-1,\"id\":\"c1\",\"function\":{\"name\":\"bash\",\"arguments\":\"{}\"}},{\"index\":999999999,\"id\":\"c2\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]}}]}";
+    try parseOpenAIChunk(a, a, &state, chunk, &acc, cbs, &out_text, &out_reasoning, &usage, &finish);
+    try t.expect(acc.items.len <= 257);
+    try t.expectEqualStrings("c1", acc.items[0].id.items);
 }

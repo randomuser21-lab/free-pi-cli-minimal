@@ -793,12 +793,43 @@ fn asTextBytes(value: anytype) ?[]const u8 {
     };
 }
 
+/// Remplace les octets UTF-8 invalides par U+FFFD pour ne pas perdre la fin
+/// du message lors de la sauvegarde en session.
+fn utf8Sanitize(alloc: std.mem.Allocator, s: []const u8) ![]u8 {
+    var out = std.array_list.Managed(u8).init(alloc);
+    errdefer out.deinit();
+    var i: usize = 0;
+    while (i < s.len) {
+        const n = std.unicode.utf8ByteSequenceLength(s[i]) catch {
+            try out.appendSlice("\u{FFFD}");
+            i += 1;
+            continue;
+        };
+        if (i + n > s.len) {
+            try out.appendSlice("\u{FFFD}");
+            i += 1;
+            continue;
+        }
+        _ = std.unicode.utf8Decode(s[i..][0..n]) catch {
+            try out.appendSlice("\u{FFFD}");
+            i += 1;
+            continue;
+        };
+        try out.appendSlice(s[i .. i + n]);
+        i += n;
+    }
+    return out.toOwnedSlice();
+}
+
 /// 将任意 JSON 可序列化值转成字符串。
-/// 文本非法 UTF-8 时先按字符边界截,避免 Stringify 退化成整数数组。
+/// 文本非法 UTF-8 时把坏字节替换成 U+FFFD,避免 Stringify 退化成整数数组。
 pub fn jsonString(alloc: std.mem.Allocator, value: anytype) ![]u8 {
     if (asTextBytes(value)) |bytes| {
-        if (!std.unicode.utf8ValidateSlice(bytes))
-            return std.json.Stringify.valueAlloc(alloc, utf8Prefix(bytes, bytes.len), .{});
+        if (!std.unicode.utf8ValidateSlice(bytes)) {
+            const clean = try utf8Sanitize(alloc, bytes);
+            defer alloc.free(clean);
+            return std.json.Stringify.valueAlloc(alloc, clean, .{});
+        }
     }
     return std.json.Stringify.valueAlloc(alloc, value, .{});
 }
@@ -812,6 +843,11 @@ test "jsonString keeps invalid utf-8 as a JSON string" {
     defer t.allocator.free(j);
     try t.expect(j.len >= 1 and j[0] == '"');
     try t.expect(std.mem.indexOfScalar(u8, j, '[') == null);
+    const mixed = "ok\xfftail";
+    const j2 = try jsonString(t.allocator, mixed);
+    defer t.allocator.free(j2);
+    try t.expect(std.mem.indexOf(u8, j2, "tail") != null);
+    try t.expect(std.mem.indexOf(u8, j2, "\u{FFFD}") != null);
 }
 
 test "template render" {

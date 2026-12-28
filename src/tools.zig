@@ -315,3 +315,23 @@ test "write requires content and multi_edit merges duplicate paths" {
     const got = try std.Io.Dir.cwd().readFileAlloc(util.io, try util.joinPath(a, root, "m.txt"), a, .limited(64));
     try t.expectEqualStrings("1 2 three", got);
 }
+
+test "edit matches multi-line LF oldText in a CRLF file" {
+    const t = std.testing;
+    try util.testInit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = util.Arena.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const cwd_abs = try std.process.currentPathAlloc(util.io, a);
+    const root = try std.fmt.allocPrint(a, "{s}/.zig-cache/tmp/{s}", .{ cwd_abs, tmp.sub_path });
+    setRoot(root);
+    defer clearRoot();
+    try tmp.dir.writeFile(util.io, .{ .sub_path = "crlf.txt", .data = "one\r\ntwo\r\nthree\r\n" });
+    const args = "{\"path\":\"crlf.txt\",\"edits\":[{\"oldText\":\"one\\ntwo\",\"newText\":\"ONE\\nTWO\"}]}";
+    const r = try toolEdit(a, args);
+    try t.expect(!r.is_error);
+    const got = try std.Io.Dir.cwd().readFileAlloc(util.io, try util.joinPath(a, root, "crlf.txt"), a, .limited(64));
+    try t.expectEqualStrings("ONE\r\nTWO\r\nthree\r\n", got);
+}

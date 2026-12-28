@@ -104,6 +104,15 @@ fn stripCr(arena: std.mem.Allocator, s: []const u8) []const u8 {
     return out.toOwnedSlice() catch s;
 }
 
+fn toCrlf(arena: std.mem.Allocator, s: []const u8) []const u8 {
+    var out = std.array_list.Managed(u8).init(arena);
+    for (s) |b| {
+        if (b == '\n') out.append('\r') catch return s;
+        out.append(b) catch return s;
+    }
+    return out.toOwnedSlice() catch s;
+}
+
 fn prepareEdit(arena: std.mem.Allocator, hay: []const u8, old_text: []const u8, new_text: []const u8) struct { old: []const u8, new: []const u8 } {
     if (countMatches(hay, old_text) > 0) return .{ .old = old_text, .new = new_text };
     const so = stripReadLineNums(arena, old_text);
@@ -114,6 +123,13 @@ fn prepareEdit(arena: std.mem.Allocator, hay: []const u8, old_text: []const u8, 
     const nocr_old = stripCr(arena, so);
     if (countMatches(hay, nocr_old) > 0) {
         return .{ .old = nocr_old, .new = stripCr(arena, stripReadLineNums(arena, new_text)) };
+    }
+    // CRLF 文件 + LF 多行 old_text: 转成 CRLF 再匹配,保留文件原有换行风格
+    if (std.mem.indexOf(u8, hay, "\r\n") != null and std.mem.indexOfScalar(u8, so, '\r') == null and std.mem.indexOfScalar(u8, so, '\n') != null) {
+        const crlf_old = toCrlf(arena, so);
+        if (countMatches(hay, crlf_old) > 0) {
+            return .{ .old = crlf_old, .new = toCrlf(arena, stripCr(arena, stripReadLineNums(arena, new_text))) };
+        }
     }
     if (!std.mem.eql(u8, so, old_text)) {
         return .{ .old = so, .new = stripReadLineNums(arena, new_text) };
