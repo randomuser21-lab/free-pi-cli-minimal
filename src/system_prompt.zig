@@ -57,6 +57,7 @@ const tools_info = [_]ToolInfo{
     .{ .name = "find", .snippet = "Find files by glob pattern (respects .gitignore)" },
     .{ .name = "ls", .snippet = "List directory contents" },
     .{ .name = "multi_edit", .snippet = "Make multiple precise file edits in one call" },
+    .{ .name = "skill", .snippet = "List or load installed skills" },
 };
 
 pub const Options = struct {
@@ -69,6 +70,8 @@ pub const Options = struct {
     append_md: []const u8 = "",
     /// AGENTS.md combiné (projet + global).
     agents_md: []const u8 = "",
+    /// Index des skills (chargé depuis les dossiers skills).
+    skills_md: []const u8 = "",
 };
 
 fn enabled(opts: Options, name: []const u8) bool {
@@ -130,6 +133,13 @@ pub fn build(alloc: std.mem.Allocator, opts: Options) ![]u8 {
         try out.writeAll("<project_context>\nProject-specific instructions and guidelines:\n\n<project_instructions path=\"AGENTS.md\">\n");
         try out.writeAll(opts.agents_md);
         try out.writeAll("\n</project_instructions>\n</project_context>\n\n");
+    }
+
+    // skills
+    if (opts.skills_md.len > 0) {
+        try out.writeAll("<skills>\n");
+        try out.writeAll(opts.skills_md);
+        try out.writeAll("\n</skills>\n\n");
     }
 
     // cwd

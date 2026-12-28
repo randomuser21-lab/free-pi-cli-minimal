@@ -6,6 +6,7 @@ const util = @import("core").util;
 const cfgmod = @import("core").config;
 const sessionmod = @import("core").session;
 const tui_mod = @import("tui");
+const mp = @import("core").model_picker;
 const main_mod = @import("main.zig");
 
 const App = main_mod.App;
@@ -108,42 +109,81 @@ pub fn refreshProviderModels(app: *App) void {
 }
 
 pub fn openModelPicker(app: *App) void {
-    var specs = std.array_list.Managed([]u8).init(app.alloc);
+    const Row = struct {
+        spec: []u8,
+        hint: []u8,
+        entry: mp.Entry,
+    };
+    var rows = std.array_list.Managed(Row).init(app.alloc);
     defer {
-        for (specs.items) |s| app.alloc.free(s);
-        specs.deinit();
+        for (rows.items) |r| {
+            app.alloc.free(r.spec);
+            app.alloc.free(r.hint);
+        }
+        rows.deinit();
     }
-    var hints = std.array_list.Managed([]u8).init(app.alloc);
-    defer {
-        for (hints.items) |s| app.alloc.free(s);
-        hints.deinit();
-    }
-    var items = std.array_list.Managed(tui_mod.PickerItem).init(app.alloc);
-    defer items.deinit();
-    var sel: usize = 0;
     for (app.cfg.providers) |*p| {
         if (p.api_key == null) continue;
         for (p.models) |m| {
             const spec = std.fmt.allocPrint(app.alloc, "{s}/{s}", .{ p.name, m }) catch continue;
-            specs.append(spec) catch {
+            const meta = cfgmod.metaFor(p, m);
+            const caps = modelCapsHint(app.alloc, p, m) catch "";
+            var hw = std.Io.Writer.Allocating.init(app.alloc);
+            const badge = if (meta.access == .unknown) "" else modelBadge(meta.access);
+            if (badge.len > 0) {
+                if (meta.access == .free_unlimited) hw.writer.writeAll("🔥 ") catch {};
+                hw.writer.writeAll(badge) catch {};
+                if (meta.usage_x) |u| hw.writer.print(" · {s}x", .{u}) catch {};
+                if (caps.len > 0) hw.writer.writeAll(" · ") catch {};
+            }
+            hw.writer.writeAll(caps) catch {};
+            if (caps.len > 0) app.alloc.free(caps);
+            const hint: []u8 = hw.toOwnedSlice() catch (app.alloc.dupe(u8, "") catch continue);
+            rows.append(.{
+                .spec = spec,
+                .hint = hint,
+                .entry = .{
+                    .id = m,
+                    .display_name = meta.display_name,
+                    .access = meta.access,
+                    .usage_x = meta.usage_x,
+                    .healthy = meta.healthy,
+                },
+            }) catch {
                 app.alloc.free(spec);
+                app.alloc.free(hint);
                 continue;
             };
-            if (std.mem.eql(u8, p.name, app.agent.provider.name) and std.mem.eql(u8, m, app.agent.model))
-                sel = specs.items.len - 1;
-            var hint: []const u8 = "";
-            if (modelCapsHint(app.alloc, p, m)) |h| {
-                hints.append(h) catch app.alloc.free(h);
-                hint = h;
-            } else |_| {}
-            items.append(.{ .label = spec, .hint = hint, .value = spec }) catch |err| util.debugCatch("picker.model", err);
         }
+    }
+    const def: []const u8 = app.agent.model;
+    const Ctx = struct { def: []const u8 };
+    std.mem.sort(Row, rows.items, Ctx{ .def = def }, struct {
+        fn cmp(ctx: Ctx, a: Row, b: Row) bool {
+            return mp.lessThan({}, a.entry, b.entry, ctx.def);
+        }
+    }.cmp);
+    var items = std.array_list.Managed(tui_mod.PickerItem).init(app.alloc);
+    defer items.deinit();
+    var sel: usize = 0;
+    for (rows.items, 0..) |r, i| {
+        if (std.mem.eql(u8, r.entry.id, app.agent.model)) sel = i;
+        items.append(.{ .label = r.spec, .hint = r.hint, .value = r.spec }) catch |err| util.debugCatch("picker.model", err);
     }
     if (items.items.len == 0) {
         tuiNote(app, "\x1b[2m", "no models configured");
         return;
     }
     tuiOk("tui.picker", app.tui.openPicker("model", "模型", items.items, sel));
+}
+
+fn modelBadge(access: cfgmod.Access) []const u8 {
+    return switch (access) {
+        .free_unlimited => "Free Unlimited",
+        .free => "Free Daily Allowance",
+        .premium_only => "Credit-only",
+        .unknown => "",
+    };
 }
 
 pub fn openResumePicker(app: *App) void {

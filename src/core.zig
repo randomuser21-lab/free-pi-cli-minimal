@@ -14,6 +14,7 @@ pub const seams = @import("seams.zig");
 pub const usage_log = @import("usage_log.zig");
 pub const system_prompt = @import("system_prompt.zig");
 pub const rtk = @import("rtk.zig");
+pub const model_picker = @import("model_picker.zig");
 pub const rg = @import("rg.zig");
 pub const fff = @import("fff.zig");
 
@@ -40,6 +41,7 @@ test {
     _ = @import("usage_log.zig");
     _ = @import("system_prompt.zig");
     _ = @import("rtk.zig");
+    _ = @import("model_picker.zig");
     _ = @import("rg.zig");
     _ = @import("fff.zig");
 }

@@ -14,7 +14,7 @@ const rootForSpawn = tpath.rootForSpawn;
 const absWorkspace = tpath.absWorkspace;
 const artifactDir = tpath.artifactDir;
 
-const MAX_TOOL_OUTPUT = 16 * 1024;
+const MAX_TOOL_OUTPUT = 24 * 1024;
 
 pub const Result = struct {
     content: []const u8,
@@ -425,7 +425,7 @@ pub fn pkgToolStub(_: std.mem.Allocator, _: []const u8) !Result {
 
 pub fn toolBash(arena: std.mem.Allocator, args: []const u8) !Result {
     const v = try parseArgs(arena, args);
-    var command = jstr(v, "command") orelse return .{ .content = "error: missing 'command' argument", .is_error = true };
+    var command = jstr(v, "command") orelse jstr(v, "cmd") orelse return .{ .content = "error: missing 'command' argument", .is_error = true };
     var timeout_ms: i64 = 30_000;
     if (v.object.get("timeout")) |t| {
         if (t == .integer) {

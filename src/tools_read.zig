@@ -10,7 +10,7 @@ const jint = tjson.jint;
 const resolvePath = tpath.resolvePath;
 const diskRead = tpath.diskRead;
 
-const MAX_TOOL_OUTPUT = 16 * 1024;
+const MAX_TOOL_OUTPUT = 24 * 1024;
 
 pub const ImageAttach = struct {
     data: []const u8,
@@ -124,7 +124,7 @@ fn withLinkNote(arena: std.mem.Allocator, path: []const u8, r: Result) !Result {
 
 pub fn toolRead(arena: std.mem.Allocator, args: []const u8) !Result {
     const v = try parseArgs(arena, args);
-    const path = resolvePath(arena, jstr(v, "path") orelse return .{ .content = "error: missing 'path' argument", .is_error = true });
+    const path = resolvePath(arena, jstr(v, "path") orelse jstr(v, "file_path") orelse jstr(v, "file") orelse return .{ .content = "error: missing 'path' argument", .is_error = true });
     const content = diskRead(arena, path, 16 * 1024 * 1024) catch |err| {
         return .{ .content = try std.fmt.allocPrint(arena, "error reading {s}: {s}", .{ path, @errorName(err) }), .is_error = true };
     };

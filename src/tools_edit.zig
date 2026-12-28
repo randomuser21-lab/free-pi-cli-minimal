@@ -11,7 +11,7 @@ const resolvePath = tpath.resolvePath;
 const diskRead = tpath.diskRead;
 const diskWrite = tpath.diskWrite;
 
-const MAX_TOOL_OUTPUT = 16 * 1024;
+const MAX_TOOL_OUTPUT = 24 * 1024;
 
 pub const Result = struct {
     content: []const u8,

@@ -157,6 +157,8 @@ pub const ThinkingLevelMap = struct {
 /// 来源只有两处,都不发 `/models` 请求:OpenAI 形的列表通常只有 id,没有窗口。
 ///   1. models.json 对象项(camelCase 或 OpenRouter 形 snake_case)
 ///   2. catalogMeta 里写死的已知模型
+pub const Access = enum { unknown, free_unlimited, free, premium_only };
+
 pub const ModelMeta = struct {
     context_window: u32 = 0,
     max_output: u32 = 0,
@@ -166,6 +168,10 @@ pub const ModelMeta = struct {
     /// models.json 或目录写过 thinkingLevelMap。
     think_map_set: bool = false,
     compat: Compat = .{},
+    access: Access = .unknown,
+    usage_x: ?[]const u8 = null,
+    display_name: ?[]const u8 = null,
+    healthy: ?bool = null,
 };
 
 /// 思考请求形状。词表抄 pi `thinkingFormat`,只留渠道实际会碰到的几档
@@ -328,6 +334,17 @@ pub fn parseModelMeta(obj: std.json.ObjectMap) ModelMeta {
                 }
             }
         }
+    }
+    if (jsonPick(obj, &.{ "access", "tier" })) |v| {
+        if (v == .string) {
+            if (std.mem.eql(u8, v.string, "free_unlimited")) m.access = .free_unlimited else if (std.mem.eql(u8, v.string, "free")) m.access = .free else if (std.mem.eql(u8, v.string, "premium_only")) m.access = .premium_only;
+        }
+    }
+    if (jsonPick(obj, &.{ "usage_x", "usageX" })) |v| {
+        if (v == .string) m.usage_x = v.string;
+    }
+    if (jsonPick(obj, &.{ "display_name", "displayName", "name" })) |v| {
+        if (v == .string) m.display_name = v.string;
     }
     return m;
 }
@@ -854,6 +871,10 @@ pub fn metaFor(provider: *const Provider, model: []const u8) ModelMeta {
             out.think_map_set = true;
         }
         out.compat = overlayCompat(out.compat, meta.compat);
+        if (meta.access != .unknown) out.access = meta.access;
+        if (meta.usage_x) |u| out.usage_x = u;
+        if (meta.display_name) |d| out.display_name = d;
+        if (meta.healthy) |h| out.healthy = h;
         break;
     }
     if (out.context_window == 0) out.context_window = provider.context_window;

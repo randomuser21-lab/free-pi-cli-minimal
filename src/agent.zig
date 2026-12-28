@@ -458,6 +458,7 @@ pub const Agent = struct {
         // 系统提示 aligné FreePi/pi (preamble + tools + rules + addendum + project_context + cwd)
         const agents_md = util.loadAgentsMd(alloc) catch "";
         const append_md = util.appendSystemMd(alloc, cwd) catch "";
+        const skills_md = util.loadSkillsIndex(alloc) catch "";
         var system_md: ?[]const u8 = opts.system_override;
         if (system_md == null) {
             if (try util.systemMdPath(alloc, cwd)) |sys_path| {
@@ -473,6 +474,7 @@ pub const Agent = struct {
             .system_md = system_md,
             .append_md = append_md,
             .agents_md = agents_md,
+            .skills_md = skills_md,
         });
         return .{
             .alloc = alloc,

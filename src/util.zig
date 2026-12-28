@@ -605,6 +605,18 @@ pub fn loadSkillsIndex(alloc: std.mem.Allocator) ![]u8 {
     return outw.toOwnedSlice();
 }
 
+/// Charge le contenu d'un skill par nom (SKILL.md) depuis les dossiers skills.
+pub fn loadSkillContent(alloc: std.mem.Allocator, name: []const u8) !?[]u8 {
+    if (name.len == 0 or std.mem.indexOfScalar(u8, name, '/') != null or std.mem.indexOf(u8, name, "..") != null) return null;
+    const cfg_dir = try configDir(alloc);
+    const cand = try joinPath(alloc, try joinPath(alloc, try joinPath(alloc, cfg_dir, "skills"), name), "SKILL.md");
+    if (std.Io.Dir.cwd().readFileAlloc(io, cand, alloc, .limited(512 * 1024))) |c| return c else |_| {}
+    const cwd = std.process.currentPathAlloc(io, alloc) catch return null;
+    const proj = try joinPath(alloc, try joinPath(alloc, try joinPath(alloc, try joinPath(alloc, cwd, PROJECT_DIR), "skills"), name), "SKILL.md");
+    if (std.Io.Dir.cwd().readFileAlloc(io, proj, alloc, .limited(512 * 1024))) |c| return c else |_| {}
+    return null;
+}
+
 /// 读 ~/.piz/memory.md(如有),供注入系统提示。
 pub fn loadMemoryMd(alloc: std.mem.Allocator) ![]u8 {
     const cfg_dir = try configDir(alloc);

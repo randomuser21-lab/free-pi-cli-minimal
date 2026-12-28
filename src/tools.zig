@@ -11,7 +11,7 @@ const tedit = @import("tools_edit.zig");
 const tread = @import("tools_read.zig");
 const twrite = @import("tools_write.zig");
 
-pub const MAX_TOOL_OUTPUT = 16 * 1024;
+pub const MAX_TOOL_OUTPUT = 24 * 1024;
 pub const jstr = tjson.jstr;
 pub const jint = tjson.jint;
 pub const jbool = tjson.jbool;
@@ -167,6 +167,22 @@ pub fn toolMultiEdit(arena: std.mem.Allocator, args: []const u8) !Result {
     return .{ .content = r.content, .is_error = r.is_error };
 }
 
+
+/// skill: {name?} — liste les skills ou charge le SKILL.md demandé.
+pub fn toolSkill(arena: std.mem.Allocator, args: []const u8) !Result {
+    const v = parseArgs(arena, args) catch return .{ .content = "error: invalid json", .is_error = true };
+    const name = jstr(v, "name") orelse jstr(v, "id");
+    if (name) |n| {
+        if (try util.loadSkillContent(arena, n)) |content| {
+            return .{ .content = content };
+        }
+        return .{ .content = try std.fmt.allocPrint(arena, "skill '{s}' not found", .{n}), .is_error = true };
+    }
+    const idx = try util.loadSkillsIndex(arena);
+    if (idx.len == 0) return .{ .content = "no skills installed" };
+    return .{ .content = idx };
+}
+
 pub const tools = [_]Tool{
     .{
         .name = "read",
@@ -231,6 +247,14 @@ pub const tools = [_]Tool{
         \\{"type":"object","properties":{"files":{"type":"array","description":"Files to edit.","items":{"type":"object","properties":{"path":{"type":"string","description":"File path."},"edits":{"type":"array","description":"Edits applied in order.","items":{"type":"object","properties":{"oldText":{"type":"string","description":"Exact text to replace; must occur exactly once unless replaceAll."},"newText":{"type":"string","description":"Replacement text."},"replaceAll":{"type":"boolean","description":"Replace every occurrence (default false)."}},"required":["oldText","newText"]}}},"required":["path","edits"]}},"dryRun":{"type":"boolean","description":"Validate and preview without writing (default false)."}},"required":["files"]}
         ,
         .handler = toolMultiEdit,
+    },
+    .{
+        .name = "skill",
+        .desc = "List installed skills or load one by name. The returned SKILL.md contains instructions to follow for the task.",
+        .schema =
+        \\{"type":"object","properties":{"name":{"type":"string","description":"Skill name to load. Omit to list installed skills."}},"required":[]}
+        ,
+        .handler = toolSkill,
     },
 };
 
