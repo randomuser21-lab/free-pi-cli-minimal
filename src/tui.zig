@@ -1232,7 +1232,7 @@ pub const Tui = struct {
             const masked = maskSecret(&mask_buf, sm.input.items);
             var tbuf: [96]u8 = undefined;
             const mtitle = std.fmt.bufPrint(&tbuf, "login — {s}", .{sm.provider}) catch "login";
-            modal_cur = try draw.writeModalSecret(&fw.writer, mtitle, "粘贴 API key,Enter 提交(输入以 • 掩码):", masked, w, h);
+            modal_cur = try draw.writeModalSecret(&fw.writer, mtitle, "Paste API key, Enter to submit (input masked with •):", masked, w, h);
         } else if (self.picker != null and self.picker.?.modal) {
             modal_cur = try draw.writeModalPicker(&fw.writer, &self.picker.?, w, h);
         }

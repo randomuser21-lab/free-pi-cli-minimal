@@ -68,18 +68,15 @@ pub const ThinkLevel = enum {
             return .off;
         if (std.mem.eql(u8, s, "minimal") or std.mem.eql(u8, s, "min"))
             return .minimal;
-        if (std.mem.eql(u8, s, "low") or std.mem.eql(u8, s, "light") or
-            std.mem.eql(u8, s, "浅"))
+        if (std.mem.eql(u8, s, "low") or std.mem.eql(u8, s, "light"))
             return .low;
-        if (std.mem.eql(u8, s, "medium") or std.mem.eql(u8, s, "mid") or
-            std.mem.eql(u8, s, "中"))
+        if (std.mem.eql(u8, s, "medium") or std.mem.eql(u8, s, "mid"))
             return .medium;
         if (std.mem.eql(u8, s, "high"))
             return .high;
         if (std.mem.eql(u8, s, "xhigh"))
             return .xhigh;
-        if (std.mem.eql(u8, s, "max") or std.mem.eql(u8, s, "deep") or
-            std.mem.eql(u8, s, "深"))
+        if (std.mem.eql(u8, s, "max") or std.mem.eql(u8, s, "deep"))
             return .max;
         return null;
     }
@@ -938,9 +935,9 @@ pub const Config = struct {
     /// 启动时点名解析失败的配置文件。走 stderr:stdout 留给管道下游。
     pub fn warnBroken(self: *const Config) void {
         for (self.broken_files) |name| {
-            util.errLog(self.allocator(), "config", "~/.piz/{s}", "语法错误,已按不存在处理");
+            util.errLog(self.allocator(), "config", "~/.piz/{s}", "syntax error, treated as missing");
             std.debug.print(
-                "piz: ~/.piz/{s} 有语法错误,已按「不存在」处理。修好它才会生效。\n",
+                "free-pi-cli: ~/.piz/{s} has a syntax error, treated as missing. Fix it to take effect.\n",
                 .{name},
             );
         }

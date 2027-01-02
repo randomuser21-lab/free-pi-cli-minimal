@@ -175,7 +175,7 @@ pub fn openModelPicker(app: *App) void {
         tuiNote(app, "\x1b[2m", "no models configured");
         return;
     }
-    tuiOk("tui.picker", app.tui.openPicker("model", "模型", items.items, sel));
+    tuiOk("tui.picker", app.tui.openPicker("model", "Model", items.items, sel));
 }
 
 fn modelBadge(access: cfgmod.Access) []const u8 {
@@ -277,7 +277,7 @@ pub fn openLoginPicker(app: *App) void {
     for (loginmod.builtinProviders, 0..) |b, i| {
         const mark = if (providerConfigured(app, b.name)) " ✓" else "";
         const label = std.fmt.allocPrint(app.alloc, "{s}{s}", .{ b.name, mark }) catch b.name;
-        const hint = std.fmt.allocPrint(app.alloc, "{s}{s}", .{ b.note, if (b.oauth) " · 订阅走 web" else "" }) catch b.note;
+        const hint = std.fmt.allocPrint(app.alloc, "{s}{s}", .{ b.note, if (b.oauth) " · subscription via web" else "" }) catch b.note;
         items.append(.{ .label = label, .hint = hint, .value = b.name }) catch continue;
         if (std.mem.eql(u8, b.name, app.agent.provider.name)) sel = i;
     }
@@ -293,10 +293,10 @@ pub fn openLoginPicker(app: *App) void {
         if (known) continue;
         const mark = if (providerConfigured(app, p.name)) " ✓" else "";
         const label = std.fmt.allocPrint(app.alloc, "{s}{s}", .{ p.name, mark }) catch p.name;
-        items.append(.{ .label = label, .hint = "自定义 provider", .value = p.name }) catch continue;
+        items.append(.{ .label = label, .hint = "custom provider", .value = p.name }) catch continue;
     }
     if (items.items.len == 0) return;
-    tuiOk("picker.login", app.tui.openPicker("login", "login — 选择 provider", items.items, sel));
+    tuiOk("picker.login", app.tui.openPicker("login", "login — choose provider", items.items, sel));
     if (app.tui.picker) |*p| p.modal = true;
 }
 
@@ -305,9 +305,9 @@ pub fn openLoginMethodPicker(app: *App, provider: []const u8) void {
     const api_label = std.fmt.allocPrint(app.alloc, "{s} --apikey", .{provider}) catch return;
     const oauth_label = std.fmt.allocPrint(app.alloc, "{s} --oauth", .{provider}) catch return;
     const items = [_]tui_mod.PickerItem{
-        .{ .label = "API key", .hint = "掩码输入,写 auth.json", .value = api_label },
-        .{ .label = "订阅 / OAuth", .hint = "piz web → Settings → Account", .value = oauth_label },
+        .{ .label = "API key", .hint = "masked input, writes auth.json", .value = api_label },
+        .{ .label = "Subscription / OAuth", .hint = "web UI → Settings → Account", .value = oauth_label },
     };
-    tuiOk("picker.login2", app.tui.openPicker("login", "login — 凭据方式", &items, 0));
+    tuiOk("picker.login2", app.tui.openPicker("login", "login — credential type", &items, 0));
     if (app.tui.picker) |*p| p.modal = true;
 }

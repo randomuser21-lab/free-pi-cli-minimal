@@ -556,7 +556,7 @@ pub fn formatCard(alloc: std.mem.Allocator, lines: []const []const u8, width: us
 const CARD_HINT = ANSI_DIM ++ "/model  /status" ++ ANSI_RESET;
 
 pub fn formatSessionCard(alloc: std.mem.Allocator, info: SessionInfo, width: usize) ![]u8 {
-    const title = try std.fmt.allocPrint(alloc, "{s}>_ {s}{s}piz{s}  {s}(v{s}){s}", .{
+    const title = try std.fmt.allocPrint(alloc, "{s}>_ {s}{s}free-pi-cli{s}  {s}(v{s}){s}", .{
         ANSI_DIM, ANSI_RESET, ANSI_BOLD, ANSI_RESET, ANSI_DIM, info.version, ANSI_RESET,
     });
     defer alloc.free(title);
@@ -665,7 +665,7 @@ pub fn formatWelcomeCard(alloc: std.mem.Allocator, info: WelcomeInfo, width: usi
     errdefer w.deinit();
     if (box_w < 16) {
         // 极窄:画盒必崩,纯文本降级
-        try w.writer.print("{s}piz{s} {s}v{s}{s}\n", .{ ANSI_BOLD, ANSI_RESET, mu, info.version, ANSI_RESET });
+        try w.writer.print("{s}free-pi-cli{s} {s}v{s}{s}\n", .{ ANSI_BOLD, ANSI_RESET, mu, info.version, ANSI_RESET });
         try w.writer.print("{s}Welcome back!{s}\n", .{ ANSI_BOLD, ANSI_RESET });
         try w.writer.print("{s}{s}", .{ truncateToVisible(info.model, box_w), ANSI_RESET });
         if (info.provider.len > 0) try w.writer.print(" {s}{s}{s}", .{ mu, truncateToVisible(info.provider, box_w), ANSI_RESET });
@@ -684,7 +684,7 @@ pub fn formatWelcomeCard(alloc: std.mem.Allocator, info: WelcomeInfo, width: usi
     const left_w: usize = if (wide) WELCOME_LEFT_W else inner;
     const right_w: usize = if (wide) inner - left_w - 1 else 0;
 
-    const title = try std.fmt.allocPrint(alloc, "─── {s}piz{s} {s}v{s}{s} ", .{ ANSI_BOLD, ANSI_RESET, mu, info.version, ANSI_RESET });
+    const title = try std.fmt.allocPrint(alloc, "─── {s}free-pi-cli{s} {s}v{s}{s} ", .{ ANSI_BOLD, ANSI_RESET, mu, info.version, ANSI_RESET });
     defer alloc.free(title);
     try writeTitledEdge(&w.writer, mu, "╭", "╮", title, inner);
 
@@ -773,7 +773,7 @@ pub fn formatWelcomeCard(alloc: std.mem.Allocator, info: WelcomeInfo, width: usi
 }
 
 pub fn formatStatusCard(alloc: std.mem.Allocator, info: StatusInfo, width: usize) ![]u8 {
-    const title = try std.fmt.allocPrint(alloc, "{s}>_ {s}{s}piz{s}  {s}(v{s}){s}", .{
+    const title = try std.fmt.allocPrint(alloc, "{s}>_ {s}{s}free-pi-cli{s}  {s}(v{s}){s}", .{
         ANSI_DIM, ANSI_RESET, ANSI_BOLD, ANSI_RESET, ANSI_DIM, info.version, ANSI_RESET,
     });
     defer alloc.free(title);

@@ -792,7 +792,7 @@ test "encodeAdContext cuts at codepoints and redacts" {
         }
     };
     const redactor = Redactor{ .func = Redact.run };
-    const long = "x" ** 1500 ++ "界界界";
+    const long = "x" ** 1500 ++ "あああ";
     const enc = (try encodeAdContextWith(a, long, "ok", 0, redactor)).?;
     const dec_size = std.base64.url_safe_no_pad.Decoder.calcSizeForSlice(enc) catch unreachable;
     const dec = try a.alloc(u8, dec_size);

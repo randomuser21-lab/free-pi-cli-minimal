@@ -9,25 +9,25 @@ const cfgmod = @import("core").config;
 const freepi_auth = @import("core").freepi_auth;
 
 const usage =
-    \\piz login                      选择 provider(列表)并保存凭据
-    \\piz login <provider>           该 provider 交互存凭据
-    \\piz login <provider> <api-key> 直写 key(脚本用)
-    \\piz login --list               已配置 provider 与凭据状态
-    \\piz login --clear <provider>   删除单个凭据
-    \\piz login --clear --all        清空全部凭据
-    \\piz logout [provider] [--all]  /login 的清除面(pi 风格)
+    \\free-pi-cli login                      choose a provider (list) and save credentials
+    \\free-pi-cli login <provider>           interactively save credentials for a provider
+    \\free-pi-cli login <provider> <api-key> write the key directly (for scripts)
+    \\free-pi-cli login --list               configured providers and credential status
+    \\free-pi-cli login --clear <provider>   delete one credential
+    \\free-pi-cli login --clear --all        clear all credentials
+    \\free-pi-cli logout [provider] [--all]  the clearing side of /login (pi style)
     \\
-    \\写 ~/.piz/auth.json。key 也可放 models.json 或 <PROVIDER>_API_KEY 环境变量。
-    \\订阅类(OpenRouter/XAI/Codex)走 piz web → Settings → Account;CLI 只存 API key。
+    \\Writes ~/.piz/auth.json. Keys can also live in models.json or the <PROVIDER>_API_KEY env var.
+    \\Subscription providers (OpenRouter/XAI/Codex) go through the web UI; the CLI only stores API keys.
     \\
 ;
 
 /// 内置 provider 表(选择器排序;models.json 里配置过的会追加)。
 const builtin = [_]BuiltinProvider{
-    .{ .name = "openai", .oauth = true, .note = "Codex 订阅(OAuth)或 API key" },
+    .{ .name = "openai", .oauth = true, .note = "Codex subscription (OAuth) or API key" },
     .{ .name = "anthropic", .oauth = false, .note = "API key" },
-    .{ .name = "xai", .oauth = true, .note = "Grok 订阅(web)或 API key" },
-    .{ .name = "openrouter", .oauth = true, .note = "OAuth(web)或 API key" },
+    .{ .name = "xai", .oauth = true, .note = "Grok subscription (web) or API key" },
+    .{ .name = "openrouter", .oauth = true, .note = "OAuth (web) or API key" },
     .{ .name = "deepseek", .oauth = false, .note = "API key" },
     .{ .name = "groq", .oauth = false, .note = "API key" },
     .{ .name = "mistral", .oauth = false, .note = "API key" },
@@ -75,7 +75,7 @@ fn readLineRaw(buf: []u8) ?[]const u8 {
 /// 该 provider 的交互分支:先问凭据类型(cur 类),再存或指路。
 fn interactFor(cfg: *cfgmod.Config, name: []const u8) void {
     if (!cfgmod.authProviderOk(name)) {
-        std.debug.print("piz login: bad provider name '{s}'\n", .{name});
+        std.debug.print("free-pi-cli login: bad provider name '{s}'\n", .{name});
         std.process.exit(2);
     }
     var oauth = false;
@@ -86,14 +86,14 @@ fn interactFor(cfg: *cfgmod.Config, name: []const u8) void {
         }
     }
     if (oauth and !cfgHasKey(cfg, name)) {
-        std.debug.print("\n{s} 支持订阅/OAuth —— 走 Web UI(浏览器登录):\n", .{name});
-        std.debug.print("  piz web\n  然后 Settings → Account → Sign in\n\n", .{});
-        std.debug.print("或者在这里直接存 API key [y/N]: ", .{});
+        std.debug.print("\n{s} supports subscription/OAuth — use the Web UI (browser sign-in):\n", .{name});
+        std.debug.print("  free-pi-cli web\n  then Settings → Account → Sign in\n\n", .{});
+        std.debug.print("Or store an API key here instead [y/N]: ", .{});
         var buf: [8]u8 = undefined;
         const line = readLineRaw(&buf) orelse "";
         const t = std.mem.trim(u8, line, " \t\r\n");
         if (!(t.len == 1 and (t[0] == 'y' or t[0] == 'Y'))) {
-            std.debug.print("未存。跑 piz web 用 OAuth,或 piz login {s} 后重来。\n", .{name});
+            std.debug.print("Not saved. Run free-pi-cli web for OAuth, or rerun: free-pi-cli login {s}.\n", .{name});
             return;
         }
     }
@@ -111,12 +111,12 @@ fn askKeyAndSave(cfg: *cfgmod.Config, name: []const u8) void {
     if (util.stdinIsTty()) std.debug.print("API key for {s}: ", .{name});
     var buf: [4096]u8 = undefined;
     const line = readLineRaw(&buf) orelse {
-        std.debug.print("\npiz login: no key\n", .{});
+        std.debug.print("\nfree-pi-cli login: no key\n", .{});
         std.process.exit(2);
     };
     const t = std.mem.trim(u8, line, " \t\r\n");
     if (t.len == 0) {
-        std.debug.print("\npiz login: empty key\n", .{});
+        std.debug.print("\nfree-pi-cli login: empty key\n", .{});
         std.process.exit(2);
     }
     saveKey(cfg, name, t);
@@ -124,7 +124,7 @@ fn askKeyAndSave(cfg: *cfgmod.Config, name: []const u8) void {
 
 fn saveKey(cfg: *cfgmod.Config, name: []const u8, key: []const u8) void {
     cfg.saveAuth(name, key) catch |e| {
-        std.debug.print("piz login: write auth.json failed: {s}\n", .{@errorName(e)});
+        std.debug.print("free-pi-cli login: write auth.json failed: {s}\n", .{@errorName(e)});
         std.process.exit(1);
     };
     std.debug.print("saved {s} → ~/.piz/auth.json (type=api_key)\n", .{name});
@@ -149,12 +149,12 @@ fn interactiveSelect(arena: std.mem.Allocator, cfg: *cfgmod.Config) void {
         }
     }
     if (names.items.len == 0) {
-        std.debug.print("piz login: 无可用 provider。先在 models.json 配置,或从内置名单挑选:\n", .{});
+        std.debug.print("free-pi-cli login: no provider available. Configure one in models.json or pick from the built-in list:\n", .{});
         for (builtin) |b| std.debug.print("  {s}\n", .{b.name});
         std.process.exit(1);
     }
     while (true) {
-        std.debug.print("\n选择 provider(输入编号;q 退出):\n", .{});
+        std.debug.print("\nChoose a provider (number; q to quit):\n", .{});
         for (names.items, 0..) |n, i| {
             var mark: []const u8 = " ";
             var oauth_mark: []const u8 = "";
@@ -167,7 +167,7 @@ fn interactiveSelect(arena: std.mem.Allocator, cfg: *cfgmod.Config) void {
             }
             // 非内置(仅 models.json)也标 key 状态
             if (std.mem.eql(u8, mark, " ") and cfgHasKey(cfg, n)) mark = "*";
-            std.debug.print("  {d:>2}. {s}{s} {s} {s}\n", .{ i + 1, n, if (std.mem.eql(u8, mark, "*")) "  ✓" else "   ", oauth_mark, if (std.mem.eql(u8, mark, "*")) "已存 key" else "" });
+            std.debug.print("  {d:>2}. {s}{s} {s} {s}\n", .{ i + 1, n, if (std.mem.eql(u8, mark, "*")) "  ✓" else "   ", oauth_mark, if (std.mem.eql(u8, mark, "*")) "key saved" else "" });
         }
         std.debug.print("> ", .{});
         var buf: [64]u8 = undefined;
@@ -190,7 +190,7 @@ fn interactiveSelect(arena: std.mem.Allocator, cfg: *cfgmod.Config) void {
                 }
             }
         }
-        std.debug.print("无效选择\n", .{});
+        std.debug.print("invalid choice\n", .{});
     }
 }
 
@@ -206,7 +206,7 @@ fn listKeys(cfg: *cfgmod.Config) void {
         std.debug.print("no providers\n", .{});
         return;
     }
-    std.debug.print("provider          凭据\n", .{});
+    std.debug.print("provider          credentials\n", .{});
     for (cfg.providers) |p| {
         const mark: []const u8 = if (p.api_key != null) "key set" else "no key";
         std.debug.print("{s:<18} {s}\n", .{ p.name, mark });
@@ -216,7 +216,7 @@ fn listKeys(cfg: *cfgmod.Config) void {
     if (freepi_auth.loadCredentials(arena.allocator()) catch null) |_| {
         std.debug.print("{s:<18} {s}\n", .{ "free-pi", "signed in" });
     }
-    std.debug.print("\nFreePi: piz login free-pi (device GitHub) | piz logout free-pi\n", .{});
+    std.debug.print("\nFreePi: free-pi-cli login free-pi (GitHub device) | free-pi-cli logout free-pi\n", .{});
 }
 
 /// piz login / piz logout 主入口。
@@ -248,7 +248,7 @@ pub fn run(alloc: std.mem.Allocator, args: *std.process.Args.Iterator) void {
     const a = arena.allocator();
     var cfg = cfgmod.Config{ .arena = &arena };
     cfg.load() catch |e| {
-        std.debug.print("piz login: load config failed: {s}\n", .{@errorName(e)});
+        std.debug.print("free-pi-cli login: load config failed: {s}\n", .{@errorName(e)});
         std.process.exit(1);
     };
 
@@ -269,12 +269,12 @@ pub fn run(alloc: std.mem.Allocator, args: *std.process.Args.Iterator) void {
     };
 
     if (!cfgmod.authProviderOk(name)) {
-        std.debug.print("piz login: bad provider name '{s}'\n", .{name});
+        std.debug.print("free-pi-cli login: bad provider name '{s}'\n", .{name});
         std.process.exit(2);
     }
     if (std.mem.eql(u8, name, "free-pi")) {
         freepi_auth.runLogin(a) catch |e| {
-            std.debug.print("piz login free-pi: {s}\n", .{@errorName(e)});
+            std.debug.print("free-pi-cli login free-pi: {s}\n", .{@errorName(e)});
             std.process.exit(1);
         };
         return;
@@ -295,7 +295,7 @@ pub fn runLogout(alloc: std.mem.Allocator, args: *std.process.Args.Iterator) voi
         if (std.mem.eql(u8, a, "--all")) {
             all = true;
         } else if (std.mem.eql(u8, a, "-h") or std.mem.eql(u8, a, "--help")) {
-            std.debug.print("piz logout [provider] [--all]\n  清 auth.json 凭据;无参=全清(带确认,TTY 下)\n", .{});
+            std.debug.print("free-pi-cli logout [provider] [--all]\n  Clear auth.json credentials; no arg = clear all (with confirmation on a TTY)\n", .{});
             return;
         } else if (provider == null) {
             provider = a;
@@ -305,23 +305,23 @@ pub fn runLogout(alloc: std.mem.Allocator, args: *std.process.Args.Iterator) voi
     defer arena.deinit();
     if (provider != null and std.mem.eql(u8, provider.?, "free-pi")) {
         freepi_auth.logout(arena.allocator()) catch |e| {
-            std.debug.print("piz logout free-pi: {s}\n", .{@errorName(e)});
+            std.debug.print("free-pi-cli logout free-pi: {s}\n", .{@errorName(e)});
             std.process.exit(1);
         };
         return;
     }
     var cfg = cfgmod.Config{ .arena = &arena };
     cfg.load() catch |e| {
-        std.debug.print("piz logout: load config failed: {s}\n", .{@errorName(e)});
+        std.debug.print("free-pi-cli logout: load config failed: {s}\n", .{@errorName(e)});
         std.process.exit(1);
     };
     if (provider == null and !all and util.stdinIsTty()) {
-        std.debug.print("清空全部凭据(auth.json 全删)? [y/N]: ", .{});
+        std.debug.print("Clear all credentials (delete all of auth.json)? [y/N]: ", .{});
         var buf: [8]u8 = undefined;
         const line = readLineRaw(&buf) orelse "";
         const t = std.mem.trim(u8, line, " \t\r\n");
         if (!(t.len == 1 and (t[0] == 'y' or t[0] == 'Y'))) {
-            std.debug.print("未清。指定 provider 如: piz logout deepseek\n", .{});
+            std.debug.print("Not cleared. Name a provider, e.g.: free-pi-cli logout deepseek\n", .{});
             return;
         }
         all = true;
@@ -333,14 +333,14 @@ pub fn runLogout(alloc: std.mem.Allocator, args: *std.process.Args.Iterator) voi
 fn logout(cfg: *cfgmod.Config, provider: ?[]const u8, all: bool) void {
     if (all or provider == null) {
         cfg.clearAuthAll() catch |e| {
-            std.debug.print("piz logout: failed: {s}\n", .{@errorName(e)});
+            std.debug.print("free-pi-cli logout: failed: {s}\n", .{@errorName(e)});
             std.process.exit(1);
         };
         std.debug.print("cleared all credentials in auth.json\n", .{});
         return;
     }
     cfg.clearAuth(provider.?) catch |e| {
-        std.debug.print("piz logout: failed: {s}\n", .{@errorName(e)});
+        std.debug.print("free-pi-cli logout: failed: {s}\n", .{@errorName(e)});
         std.process.exit(1);
     };
     std.debug.print("cleared {s} from auth.json\n", .{provider.?});

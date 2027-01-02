@@ -1234,7 +1234,7 @@ test "wrap hard-breaks on newline (multiline composer)" {
     try t.expectEqual(@as(usize, 3), wrapRowCount("ab\ncdefgh", 3));
 }
 
-test "wrapMoveVertical: 同列跨行/钉行尾/超界不动" {
+test "wrapMoveVertical: same column across lines, pinned at line end, out-of-bounds untouched" {
     const t = std.testing;
     const s = "ab\ncdef\ng";
     // 行1 col1(idx 4) → 行0 col1 = idx 1

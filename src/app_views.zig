@@ -271,8 +271,8 @@ pub fn copyLastReply(app: *App) void {
     };
     if (copyToClipboard(app.alloc, text)) {
         tuiNote(app, "\x1b[2m", "copied to clipboard");
-    } else if (util.writeFile("/tmp/piz-copy.txt", text)) |_| {
-        tuiNote(app, "\x1b[2m", "no clipboard tool — saved to /tmp/piz-copy.txt");
+    } else if (util.writeFile("/tmp/free-pi-cli-copy.txt", text)) |_| {
+        tuiNote(app, "\x1b[2m", "no clipboard tool — saved to /tmp/free-pi-cli-copy.txt");
     } else |_| {}
 }
 

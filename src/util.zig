@@ -38,7 +38,7 @@ pub fn getEnv(key: []const u8) ?[]const u8 {
 pub fn debugLog(comptime fmt: []const u8, args: anytype) void {
     const flag = getEnv("PIZ_DEBUG") orelse return;
     if (flag.len == 0) return;
-    std.debug.print("piz: " ++ fmt ++ "\n", args);
+    std.debug.print("free-pi-cli: " ++ fmt ++ "\n", args);
 }
 
 /// 入口层 `catch {}` 的统一落点:带位置和 error 名。
@@ -48,7 +48,7 @@ pub fn debugCatch(comptime where: []const u8, err: anyerror) void {
 
 /// 无条件打 stderr。用于进程级失败(如 web 服务线程死掉)。
 pub fn warn(comptime fmt: []const u8, args: anytype) void {
-    std.debug.print("piz: " ++ fmt ++ "\n", args);
+    std.debug.print("free-pi-cli: " ++ fmt ++ "\n", args);
 }
 
 pub fn readFile(alloc: std.mem.Allocator, path: []const u8) ![]u8 {
@@ -680,14 +680,14 @@ test "clampUtf8 never splits a codepoint" {
     // 纯 ASCII 精确截断
     try t.expectEqualStrings("abcd", clampUtf8("abcdefgh", 4));
     // 中文每字 3 字节:上限 4 只能容一个字,第二个字整体丢掉
-    try t.expectEqualStrings("中", clampUtf8("中文", 4));
-    try t.expectEqualStrings("中", clampUtf8("中文", 5));
-    try t.expectEqualStrings("中文", clampUtf8("中文", 6));
+    try t.expectEqualStrings("き", clampUtf8("きく", 4));
+    try t.expectEqualStrings("き", clampUtf8("きく", 5));
+    try t.expectEqualStrings("きく", clampUtf8("きく", 6));
     // emoji 4 字节
     try t.expectEqualStrings("", clampUtf8("😀x", 3));
     try t.expectEqualStrings("😀", clampUtf8("😀x", 4));
     // 结果必须始终是合法 UTF-8 -- 这是整个函数存在的理由
-    const zh = "会话标题很长很长很长很长很长";
+    const zh = "けこさしすせすせすせすせすせ";
     var n: usize = 0;
     while (n <= zh.len + 2) : (n += 1) {
         try t.expect(std.unicode.utf8ValidateSlice(clampUtf8(zh, n)));
@@ -697,10 +697,10 @@ test "clampUtf8 never splits a codepoint" {
 test "utf8Suffix keeps a valid tail" {
     const t = std.testing;
     try t.expectEqualStrings("cdef", utf8Suffix("abcdef", 4));
-    try t.expectEqualStrings("文", utf8Suffix("中文", 3));
-    try t.expectEqualStrings("中文", utf8Suffix("中文", 6));
+    try t.expectEqualStrings("く", utf8Suffix("きく", 3));
+    try t.expectEqualStrings("きく", utf8Suffix("きく", 6));
     try t.expectEqualStrings("x", utf8Suffix("😀x", 1));
-    try t.expect(std.unicode.utf8ValidateSlice(utf8Suffix("会话标题", 5)));
+    try t.expect(std.unicode.utf8ValidateSlice(utf8Suffix("けこさし", 5)));
 }
 
 test "joinPath" {
@@ -818,7 +818,7 @@ pub fn jsonString(alloc: std.mem.Allocator, value: anytype) ![]u8 {
 
 test "jsonString keeps invalid utf-8 as a JSON string" {
     const t = std.testing;
-    const zh = "你好世界";
+    const zh = "そたちあ";
     const cut = zh[0..5];
     try t.expect(!std.unicode.utf8ValidateSlice(cut));
     const j = try jsonString(t.allocator, cut);
@@ -878,7 +878,7 @@ test "cwdSlug" {
     const a = arena.allocator();
     try t.expectEqualStrings("--home-telagod-project-pi-zig--", try cwdSlug(a, "/home/telagod/project/pi-zig"));
     try t.expectEqualStrings("--tmp--", try cwdSlug(a, "/tmp"));
-    try t.expectEqualStrings("--home-telagod-桌面--", try cwdSlug(a, "/home/telagod/桌面"));
+    try t.expectEqualStrings("--home-telagod-つて--", try cwdSlug(a, "/home/telagod/つて"));
 }
 
 test "skills index + memory.md" {

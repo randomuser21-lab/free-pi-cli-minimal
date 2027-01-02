@@ -733,7 +733,7 @@ pub const App = struct {
         };
         // 无 key 之切换:请求将静默失败,先明告
         if (self.agent.key == null) {
-            tuiNote(self, "\x1b[33m", "warning: no API key for this provider — /login 或 auth.json");
+            tuiNote(self, "\x1b[33m", "warning: no API key for this provider — /login or auth.json");
         }
     }
 
@@ -923,7 +923,7 @@ fn mergeModelsSync(app: *App) void {
         std.heap.page_allocator.destroy(s);
     }
     if (added > 0 or fail > 0) {
-        const msg = std.fmt.allocPrint(app.alloc, "模型表已同步: +{d}{s}", .{ added, if (fail > 0) "(有供应商取败)" else "" }) catch return;
+        const msg = std.fmt.allocPrint(app.alloc, "model table synced: +{d}{s}", .{ added, if (fail > 0) "(some providers failed)" else "" }) catch return;
         defer app.alloc.free(msg);
         // 极简:同步是内部事务,打 stderr 不入 transcript(pi 式:启动细则 console)
         std.debug.print("{s}\n", .{msg});
@@ -984,7 +984,7 @@ fn tuiOnNotice(ctx: ?*anyopaque, text: []const u8) anyerror!void {
     const app: *App = @ptrCast(@alignCast(ctx.?));
     var buf = std.array_list.Managed(u8).init(app.alloc);
     defer buf.deinit();
-    tuiOk("tui.buf", buf.appendSlice("  piz  "));
+    tuiOk("tui.buf", buf.appendSlice("  free-pi-cli  "));
     tuiOk("tui.buf", buf.appendSlice(text));
     tuiNote(app, "\x1b[2m", buf.items);
 }
@@ -1019,7 +1019,7 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
     // 会话:指定 id → 恢复;-c → 续载最新;默认新会话(不带旧上下文开工)
     var sess = if (opts.session_id) |id| blk: {
         const found = (try sessionmod.Session.findByIdOrIndex(alloc, abs_cwd, id)) orelse {
-            std.debug.print("piz: session '{s}' not found in {s}\n", .{ id, abs_cwd });
+            std.debug.print("free-pi-cli: session '{s}' not found in {s}\n", .{ id, abs_cwd });
             std.process.exit(1);
         };
         break :blk found;
@@ -1154,7 +1154,7 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
         const upname = std.ascii.upperString(up[0..@min(agent.provider.name.len, 63)], agent.provider.name);
         var bw = std.Io.Writer.Allocating.init(alloc);
         defer bw.deinit();
-        tuiOk("tui.wr", bw.writer.print("no API key for {s} — /login 交互配置,或写 ~/.piz/auth.json / {s}_API_KEY", .{ agent.provider.name, upname }));
+        tuiOk("tui.wr", bw.writer.print("no API key for {s} — /login, or write ~/.piz/auth.json / {s}_API_KEY", .{ agent.provider.name, upname }));
         tuiNote(&app, "\x1b[33m", bw.written());
     }
     // 欢迎卡已画(cells 非空)就不再多注一行引路:Recent sessions 已在卡里。
@@ -1164,7 +1164,7 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
             var p = prev;
             defer p.deinit();
             if (!std.mem.eql(u8, p.path, sess.path)) {
-                tuiNote(&app, "\x1b[2m", "new session · piz -c 续载上次");
+                tuiNote(&app, "\x1b[2m", "new session · free-pi-cli -c resumes the last one");
             }
         }
     }
@@ -1202,7 +1202,7 @@ pub fn runInteractive(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []cons
 
     // 先离开备用屏再印,否则提示跟着 alt screen 一起没了。
     tui.restoreTerminal();
-    std.debug.print("resume: piz -s {s}\n", .{sess.sessionId()});
+    std.debug.print("resume: free-pi-cli -s {s}\n", .{sess.sessionId()});
 }
 
 // ---------- CLI ----------
@@ -1236,9 +1236,9 @@ pub fn main(init: std.process.Init) !void {
     // 只在「有旧配置且无新配置」时提示一次,不自动搬 —— 搬动用户配置是破坏性操作。
     if (util.legacyConfigDir(alloc)) |legacy| {
         std.debug.print(
-            \\piz: 配置目录已改为 ~/.piz(不再与官方 pi 共用 {s})。
-            \\     迁移:cp -r {s} ~/.piz
-            \\     或用 PIZ_DIR={s} 继续指向旧目录。
+            \\free-pi-cli: config dir is now ~/.piz (no longer shared with upstream pi {s}).
+            \\     migrate: cp -r {s} ~/.piz
+            \\     or set PIZ_DIR={s} to keep using the old dir.
             \\
         , .{ legacy, legacy, legacy });
     }
@@ -1258,12 +1258,12 @@ pub fn main(init: std.process.Init) !void {
             print_mode = true;
         } else if (std.mem.eql(u8, arg, "-m") or std.mem.eql(u8, arg, "--model")) {
             opts.model_name = args.next() orelse {
-                std.debug.print("piz: missing value for {s}\n", .{arg});
+                std.debug.print("free-pi-cli: missing value for {s}\n", .{arg});
                 std.process.exit(1);
             };
         } else if (std.mem.eql(u8, arg, "--provider")) {
             opts.provider_name = args.next() orelse {
-                std.debug.print("piz: missing value for --provider\n", .{});
+                std.debug.print("free-pi-cli: missing value for --provider\n", .{});
                 std.process.exit(1);
             };
         } else if (std.mem.eql(u8, arg, "-n") or std.mem.eql(u8, arg, "--new")) {
@@ -1278,24 +1278,24 @@ pub fn main(init: std.process.Init) !void {
             opts.ask = true;
         } else if (std.mem.eql(u8, arg, "-t") or std.mem.eql(u8, arg, "--title")) {
             opts.title = args.next() orelse {
-                std.debug.print("piz: missing value for {s}\n", .{arg});
+                std.debug.print("free-pi-cli: missing value for {s}\n", .{arg});
                 std.process.exit(1);
             };
         } else if (std.mem.eql(u8, arg, "-s") or std.mem.eql(u8, arg, "--session")) {
             opts.session_id = args.next() orelse {
-                std.debug.print("piz: missing value for {s}\n", .{arg});
+                std.debug.print("free-pi-cli: missing value for {s}\n", .{arg});
                 std.process.exit(1);
             };
         } else if (std.mem.eql(u8, arg, "-a") or std.mem.eql(u8, arg, "--async")) {
             opts.async_run = true;
         } else if (std.mem.eql(u8, arg, "-i") or std.mem.eql(u8, arg, "--input")) {
             input_file = args.next() orelse {
-                std.debug.print("piz: missing value for {s}\n", .{arg});
+                std.debug.print("free-pi-cli: missing value for {s}\n", .{arg});
                 std.process.exit(1);
             };
         } else if (std.mem.eql(u8, arg, "-o") or std.mem.eql(u8, arg, "--output")) {
             const fmt = args.next() orelse {
-                std.debug.print("piz: missing value for {s}\n", .{arg});
+                std.debug.print("free-pi-cli: missing value for {s}\n", .{arg});
                 std.process.exit(1);
             };
             if (std.mem.eql(u8, fmt, "text")) {
@@ -1305,7 +1305,7 @@ pub fn main(init: std.process.Init) !void {
             } else if (std.mem.eql(u8, fmt, "jsonl")) {
                 opts.output_format = .jsonl;
             } else {
-                std.debug.print("piz: unknown output format {s} (text|json|jsonl)\n", .{fmt});
+                std.debug.print("free-pi-cli: unknown output format {s} (text|json|jsonl)\n", .{fmt});
                 std.process.exit(1);
             }
         } else if (std.mem.eql(u8, arg, "--models")) {
@@ -1329,11 +1329,11 @@ pub fn main(init: std.process.Init) !void {
             defer arena.deinit();
             var cfg = cfgmod.Config{ .arena = &arena };
             cfg.load() catch {
-                std.debug.print("piz: reload failed\n", .{});
+                std.debug.print("free-pi-cli: reload failed\n", .{});
                 std.process.exit(1);
             };
             const text = cfg.reloadSettings() catch {
-                std.debug.print("piz: reload failed\n", .{});
+                std.debug.print("free-pi-cli: reload failed\n", .{});
                 std.process.exit(1);
             };
             std.debug.print("{s}", .{text});
@@ -1342,7 +1342,7 @@ pub fn main(init: std.process.Init) !void {
         } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "branch")) {
             const here = std.process.currentPathAlloc(util.io, alloc) catch ".";
             const text = cmd_diff.formatBranch(alloc, here) catch {
-                std.debug.print("piz: branch failed\n", .{});
+                std.debug.print("free-pi-cli: branch failed\n", .{});
                 std.process.exit(1);
             };
             std.debug.print("{s}", .{text});
@@ -1352,7 +1352,7 @@ pub fn main(init: std.process.Init) !void {
             const narg = args.next() orelse "";
             const here = std.process.currentPathAlloc(util.io, alloc) catch ".";
             const text = cmd_diff.formatLog(alloc, here, cmd_diff.parseLogCount(narg)) catch {
-                std.debug.print("piz: log failed\n", .{});
+                std.debug.print("free-pi-cli: log failed\n", .{});
                 std.process.exit(1);
             };
             std.debug.print("{s}", .{text});
@@ -1361,7 +1361,7 @@ pub fn main(init: std.process.Init) !void {
         } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "diff")) {
             const here = std.process.currentPathAlloc(util.io, alloc) catch ".";
             const text = cmd_diff.format(alloc, here) catch {
-                std.debug.print("piz: diff failed\n", .{});
+                std.debug.print("free-pi-cli: diff failed\n", .{});
                 std.process.exit(1);
             };
             std.debug.print("{s}", .{text});
@@ -1369,7 +1369,7 @@ pub fn main(init: std.process.Init) !void {
         } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "doctor")) {
             const here = std.process.currentPathAlloc(util.io, alloc) catch ".";
             const text = cmd_doctor.format(alloc, .{ .version = VERSION, .cwd = here }) catch {
-                std.debug.print("piz: doctor failed\n", .{});
+                std.debug.print("free-pi-cli: doctor failed\n", .{});
                 std.process.exit(1);
             };
             std.debug.print("{s}", .{text});
@@ -1378,7 +1378,7 @@ pub fn main(init: std.process.Init) !void {
             // 与 TUI /usage 同源:usage-ledger 插件落的 ~/.piz/usage.jsonl。
             const uselog = @import("core").usage_log;
             const sum = uselog.summarize(alloc, 8) catch {
-                std.debug.print("piz: cannot read usage.jsonl\n", .{});
+                std.debug.print("free-pi-cli: cannot read usage.jsonl\n", .{});
                 std.process.exit(1);
             };
             var inb: [16]u8 = undefined;
@@ -1415,11 +1415,11 @@ pub fn main(init: std.process.Init) !void {
             std.process.exit(0);
         } else if (!print_mode and !seen_positional and std.mem.eql(u8, arg, "memory")) {
             const mem_path = util.configDir(alloc) catch {
-                std.debug.print("piz: no config dir\n", .{});
+                std.debug.print("free-pi-cli: no config dir\n", .{});
                 std.process.exit(1);
             };
             const full = util.joinPath(alloc, mem_path, "memory.md") catch {
-                std.debug.print("piz: cannot build path\n", .{});
+                std.debug.print("free-pi-cli: cannot build path\n", .{});
                 std.process.exit(1);
             };
             const content = std.Io.Dir.cwd().readFileAlloc(util.io, full, alloc, .limited(512 * 1024)) catch {
@@ -1439,12 +1439,12 @@ pub fn main(init: std.process.Init) !void {
                 } else if (dir == null) {
                     dir = rest;
                 } else {
-                    std.debug.print("piz: unexpected argument {s}\n", .{rest});
+                    std.debug.print("free-pi-cli: unexpected argument {s}\n", .{rest});
                     std.process.exit(1);
                 }
             }
         } else if (arg.len > 0 and arg[0] == '-') {
-            std.debug.print("piz: unknown option {s}\n{s}", .{ arg, HELP });
+            std.debug.print("free-pi-cli: unknown option {s}\n{s}", .{ arg, HELP });
             std.process.exit(1);
         } else if (print_mode) {
             seen_positional = true;
@@ -1453,17 +1453,17 @@ pub fn main(init: std.process.Init) !void {
             seen_positional = true;
             dir = arg;
         } else {
-            std.debug.print("piz: unexpected argument {s}\n", .{arg});
+            std.debug.print("free-pi-cli: unexpected argument {s}\n", .{arg});
             std.process.exit(1);
         }
     }
 
     if (input_file != null and !print_mode) {
-        std.debug.print("piz: -i/--input requires -p/--print\n", .{});
+        std.debug.print("free-pi-cli: -i/--input requires -p/--print\n", .{});
         std.process.exit(1);
     }
     if (opts.async_run and !print_mode) {
-        std.debug.print("piz: -a/--async requires -p/--print\n", .{});
+        std.debug.print("free-pi-cli: -a/--async requires -p/--print\n", .{});
         std.process.exit(1);
     }
 
@@ -1471,7 +1471,7 @@ pub fn main(init: std.process.Init) !void {
     if (print_mode) {
         if (input_file) |fpath| {
             print_prompt = std.Io.Dir.cwd().readFileAlloc(util.io, fpath, alloc, .limited(4 * 1024 * 1024)) catch |err| {
-                std.debug.print("piz: cannot read {s}: {s}\n", .{ fpath, @errorName(err) });
+                std.debug.print("free-pi-cli: cannot read {s}: {s}\n", .{ fpath, @errorName(err) });
                 std.process.exit(1);
             };
         } else if (prompt_parts.items.len > 0) {
@@ -1562,7 +1562,7 @@ fn explainAndExit(e: anyerror, cfg: *cfgmod.Config, opts: RunOptions) noreturn {
     switch (e) {
         error.UnknownProvider => {
             const want = opts.provider_name orelse util.getEnv("PIZ_PROVIDER") orelse "(default)";
-            std.debug.print("piz: unknown provider '{s}'.\n", .{want});
+            std.debug.print("free-pi-cli: unknown provider '{s}'.\n", .{want});
             if (cfg.providers.len == 0) {
                 std.debug.print("  No providers are configured. Create ~/.piz/models.json, for example:\n" ++
                     "    {{\"providers\":[{{\"name\":\"deepseek\",\"baseUrl\":\"https://api.deepseek.com\",\"models\":[\"deepseek-v4-flash\"]}}]}}\n" ++
@@ -1573,9 +1573,9 @@ fn explainAndExit(e: anyerror, cfg: *cfgmod.Config, opts: RunOptions) noreturn {
                 std.debug.print("\n  Pick one with --provider <name> or PIZ_PROVIDER.\n", .{});
             }
         },
-        error.FileNotFound => std.debug.print("piz: a required file is missing (check -i path and ~/.piz/models.json)\n", .{}),
-        error.OutOfMemory => std.debug.print("piz: out of memory\n", .{}),
-        else => std.debug.print("piz: {s}\n", .{@errorName(e)}),
+        error.FileNotFound => std.debug.print("free-pi-cli: a required file is missing (check -i path and ~/.piz/models.json)\n", .{}),
+        error.OutOfMemory => std.debug.print("free-pi-cli: out of memory\n", .{}),
+        else => std.debug.print("free-pi-cli: {s}\n", .{@errorName(e)}),
     }
     std.process.exit(1);
 }
@@ -1585,7 +1585,7 @@ fn printModels() void {
     var cfg_arena = util.Arena.init(std.heap.page_allocator);
     var cfg = cfgmod.Config{ .arena = &cfg_arena };
     cfg.load() catch {
-        std.debug.print("piz: failed to load config\n", .{});
+        std.debug.print("free-pi-cli: failed to load config\n", .{});
         std.process.exit(1);
     };
     cfg.warnBroken();
@@ -1733,7 +1733,7 @@ test "every slash command appears in /help" {
             }
         }
         if (!found) {
-            std.debug.print("命令 /{s} 能用但没在 SLASH_ITEMS 里\n", .{cmd});
+            std.debug.print("command /{s} works but is not in SLASH_ITEMS\n", .{cmd});
             return error.CommandMissingFromHelp;
         }
     }

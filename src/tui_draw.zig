@@ -202,7 +202,7 @@ pub fn writeModalPicker(wr: *std.Io.Writer, p: *Picker, cols: usize, rows: usize
     try modalEdge(wr, g.l, g.t, g.w, 0, "╭─", "╮", p.title);
     var r: usize = 1;
     if (n == 0) {
-        try modalLine(wr, g.l, g.t, g.w, r, ANSI_DIM ++ "  无匹配项 (no matching items)");
+        try modalLine(wr, g.l, g.t, g.w, r, ANSI_DIM ++ "  no matching items");
         r += 1;
     } else {
         // 窗口:以 sel 为中心滚
@@ -256,7 +256,7 @@ pub fn writeModalSecret(wr: *std.Io.Writer, title: []const u8, label: []const u8
     fw.writeAll(masked) catch {};
     try modalLine(wr, g.l, g.t, g.w, 2, fw.buffered());
     try modalLine(wr, g.l, g.t, g.w, 3, "");
-    try modalLine(wr, g.l, g.t, g.w, 4, ANSI_DIM ++ "(Esc 取消)");
+    try modalLine(wr, g.l, g.t, g.w, 4, ANSI_DIM ++ "(Esc cancels)");
     try modalEdge(wr, g.l, g.t, g.w, 5, "╰─", "╯", "");
     return .{ .row = g.t + 2, .col = g.l + 1 + 1 + 2 + visibleCols(masked) };
 }
@@ -356,7 +356,7 @@ pub fn writeStatusIndicator(wr: *std.Io.Writer, views: []const activity.View, st
     }
     if (sub_total > shown) {
         var nb: [48]u8 = undefined;
-        const more = std.fmt.bufPrint(&nb, "  … +{d} more · j 查看", .{sub_total - shown}) catch "  … more";
+        const more = std.fmt.bufPrint(&nb, "  … +{d} more · j to view", .{sub_total - shown}) catch "  … more";
         try wr.writeAll(ANSI_DIM);
         try writeTrunc(wr, more, width);
         try wr.writeAll(ANSI_RESET ++ "\x1b[K\r\n");

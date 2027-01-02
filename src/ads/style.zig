@@ -393,9 +393,9 @@ test "CJK card fits within terminal width" {
     defer arena.deinit();
     const a = arena.allocator();
     const creative = AdCreative{
-        .headline = "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界",
-        .body = "漢字漢字漢字漢字",
-        .cta = "始める",
+        .headline = "ああああああああああああああああああああああああああああああああああああああああ",
+        .body = "いういういういう",
+        .cta = "えおか",
     };
     for ([_]usize{ 60, 80 }) |columns| {
         var widget = AdWidget.init(creative, "https://x/c/1", 60, null);

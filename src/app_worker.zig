@@ -92,9 +92,9 @@ pub fn tuiOnMessage(ctx: ?*anyopaque, msg: *const ai.Message) void {
         app.save_warned = true;
         var wbuf = std.array_list.Managed(u8).init(app.alloc);
         defer wbuf.deinit();
-        tuiOk("tui.wbuf", wbuf.appendSlice("⚠ 会话保存失败("));
+        tuiOk("tui.wbuf", wbuf.appendSlice("⚠ session save failed("));
         tuiOk("tui.wbuf", wbuf.appendSlice(@errorName(e)));
-        tuiOk("tui.wbuf", wbuf.appendSlice("),重启后可能丢失 —— 检查磁盘空间与 ~/.piz/sessions 权限"));
+        tuiOk("tui.wbuf", wbuf.appendSlice("), may be lost on restart — check disk space and ~/.piz/sessions permissions"));
         tuiNote(app, "\x1b[31m", wbuf.items);
     };
 }
@@ -186,9 +186,9 @@ pub fn workerMain(wctx: *WorkerCtx) void {
             app.sess.rewriteAll(app.agent.messages.items) catch |e| {
                 var wbuf = std.array_list.Managed(u8).init(app.alloc);
                 defer wbuf.deinit();
-                tuiOk("tui.wbuf", wbuf.appendSlice("⚠ 会话保存失败("));
+                tuiOk("tui.wbuf", wbuf.appendSlice("⚠ session save failed("));
                 tuiOk("tui.wbuf", wbuf.appendSlice(@errorName(e)));
-                tuiOk("tui.wbuf", wbuf.appendSlice("),重启后可能丢失 —— 检查磁盘空间与 ~/.piz/sessions 权限"));
+                tuiOk("tui.wbuf", wbuf.appendSlice("), may be lost on restart — check disk space and ~/.piz/sessions permissions"));
                 tuiNote(app, "\x1b[31m", wbuf.items);
             };
         }
@@ -263,9 +263,9 @@ pub fn onSubmit(tui: *tui_mod.Tui, line: []const u8) anyerror!void {
         defer bw.deinit();
         const head = expanded[0..@min(expanded.len, 72)];
         if (app.queue.items.len == 1)
-            tuiOk("tui.wr", bw.writer.print("→ 待发  {s}", .{head}))
+            tuiOk("tui.wr", bw.writer.print("→ queued  {s}", .{head}))
         else
-            tuiOk("tui.wr", bw.writer.print("→ 待发 {d}  {s}", .{ app.queue.items.len, head }));
+            tuiOk("tui.wr", bw.writer.print("→ queued {d}  {s}", .{ app.queue.items.len, head }));
         if (keep_img) tuiOk("tui.wr", bw.writer.writeAll("  [image]"));
         tuiNote(app, "\x1b[2m", bw.written());
         // Un message en file est un nouveau message utilisateur : une pub par message.
@@ -364,7 +364,7 @@ pub fn saveLogin(app: *App, name: []const u8, key: []const u8) void {
     }
     var bw = std.Io.Writer.Allocating.init(app.alloc);
     defer bw.deinit();
-    const cur = if (std.mem.eql(u8, app.agent.provider.name, name)) "(当前 provider,已热生效)" else "";
+    const cur = if (std.mem.eql(u8, app.agent.provider.name, name)) "(current provider, hot-applied)" else "";
     tuiOk("tui.wr", bw.writer.print("saved {s} in auth.json {s}", .{ name, cur }));
     tuiNote(app, "\x1b[2m", bw.written());
     if (std.mem.eql(u8, name, "free-pi") and std.mem.eql(u8, app.agent.provider.name, "free-pi")) {
@@ -568,7 +568,7 @@ pub fn tuiOnTick(ctx: ?*anyopaque) void {
             app.beginUserMessage(msg);
             var bw = std.Io.Writer.Allocating.init(app.alloc);
             defer bw.deinit();
-            tuiOk("tui.wr", bw.writer.print("→ 待发  !{s}", .{br.cmd}));
+            tuiOk("tui.wr", bw.writer.print("→ queued  !{s}", .{br.cmd}));
             tuiNote(app, "\x1b[2m", bw.written());
             continue;
         }

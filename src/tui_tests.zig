@@ -431,7 +431,7 @@ test "consumeSameCsi counts a wheel burst" {
 
 test "utf8 helpers" {
     const t = std.testing;
-    const s = "a中b";
+    const s = "aきb";
     try t.expectEqual(@as(usize, 1), utf8LenAt(s, 0));
     try t.expectEqual(@as(usize, 3), utf8LenAt(s, 1));
     try t.expectEqual(@as(usize, 3), utf8PrevLen(s, 4));
@@ -442,10 +442,10 @@ test "backspace deletes one CJK codepoint without OOB" {
     const t = std.testing;
     var buf = std.array_list.Managed(u8).init(t.allocator);
     defer buf.deinit();
-    try buf.appendSlice("你好");
+    try buf.appendSlice("そた");
     var cursor: usize = buf.items.len;
     deleteUtf8Before(&buf, &cursor);
-    try t.expectEqualStrings("你", buf.items);
+    try t.expectEqualStrings("そ", buf.items);
     try t.expectEqual(@as(usize, 3), cursor);
     deleteUtf8Before(&buf, &cursor);
     try t.expectEqualStrings("", buf.items);
@@ -458,8 +458,8 @@ test "soft wrap counts CJK columns and does not truncate" {
     const t = std.testing;
     try t.expectEqual(@as(usize, 1), wrapRowCount("hello", 80));
     try t.expectEqual(@as(usize, 2), wrapRowCount("0123456789", 5));
-    try t.expectEqual(@as(usize, 1), wrapRowCount("工作目录是哪里啊", 20));
-    try t.expectEqual(@as(usize, 2), wrapRowCount("工作目录是哪里啊", 8));
+    try t.expectEqual(@as(usize, 1), wrapRowCount("となにぬねのはひ", 20));
+    try t.expectEqual(@as(usize, 2), wrapRowCount("となにぬねのはひ", 8));
     try t.expectEqual(@as(usize, 1), thinkRowCount("abc", false, 80));
     try t.expectEqual(@as(usize, 1), thinkRowCount("abc", true, 80));
     try t.expect(classifyThink(0) == .off);
@@ -518,7 +518,7 @@ test "footer identity has hierarchy and never drops model" {
     const ident = FooterIdent{
         .model = "deepseek/v4-flash",
         .think = "max",
-        .cwd = "~/桌面",
+        .cwd = "~/つて",
         .session = "1786748577703",
         .used = 12_000,
         .window = 128_000,
@@ -537,7 +537,7 @@ test "footer identity has hierarchy and never drops model" {
     const secondary = try stripForTest(t.allocator, rows.secondary);
     defer t.allocator.free(secondary);
     // pi 式:行 1 = cwd (+branch),hint 右端;行 2 = stats 左,model · think 右
-    try t.expect(std.mem.indexOf(u8, primary, "~/桌面") != null);
+    try t.expect(std.mem.indexOf(u8, primary, "~/つて") != null);
     try t.expect(std.mem.indexOf(u8, primary, "? for shortcuts") != null);
     try t.expect(std.mem.indexOf(u8, secondary, "deepseek/v4-flash · max") != null);
     try t.expect(std.mem.indexOf(u8, secondary, "ctx 9% 12k/128k") != null);
@@ -566,7 +566,7 @@ test "footer identity has hierarchy and never drops model" {
     defer br_rows.deinit(t.allocator);
     const br_p = try stripForTest(t.allocator, br_rows.primary);
     defer t.allocator.free(br_p);
-    try t.expect(std.mem.indexOf(u8, br_p, "~/桌面 (main)") != null);
+    try t.expect(std.mem.indexOf(u8, br_p, "~/つて (main)") != null);
 
     // 极窄(<40)顶边纯线,页脚维持 pi 双行:地点截断不画崩,行 2 仍在
     const tight = try formatFooterRows(t.allocator, ident, "? for shortcuts", 18, true);
@@ -715,20 +715,20 @@ test "session card renders at paint width" {
     try t.expect(std.mem.indexOf(u8, wide, "╭") != null);
     try t.expect(std.mem.indexOf(u8, wide, "╰") != null);
     try t.expect(std.mem.indexOf(u8, wide, ">_ ") != null);
-    try t.expect(std.mem.indexOf(u8, wide, "piz") != null);
+    try t.expect(std.mem.indexOf(u8, wide, "free-pi-cli") != null);
     try t.expect(std.mem.indexOf(u8, wide, "model:") != null);
     try t.expect(std.mem.indexOf(u8, wide, "deepseek/flash") != null);
     try t.expect(std.mem.indexOf(u8, wide, "/model") != null);
     try t.expect(std.mem.indexOf(u8, wide, "/status") != null);
     try t.expect(std.mem.indexOf(u8, wide, "1786735635034") != null);
-    try t.expect(std.mem.indexOf(u8, wide, ANSI_BOLD ++ "piz") != null);
+    try t.expect(std.mem.indexOf(u8, wide, ANSI_BOLD ++ "free-pi-cli") != null);
     try t.expect(std.mem.indexOf(u8, wide, ANSI_BOLD ++ "deepseek/flash") != null);
     const wide_plain = try stripForTest(t.allocator, wide);
     defer t.allocator.free(wide_plain);
-    try t.expect(std.mem.indexOf(u8, wide_plain, ">_ piz").? < std.mem.indexOf(u8, wide_plain, "model:").?);
+    try t.expect(std.mem.indexOf(u8, wide_plain, ">_ free-pi-cli").? < std.mem.indexOf(u8, wide_plain, "model:").?);
     try t.expect(std.mem.indexOf(u8, wide_plain, "model:").? < std.mem.indexOf(u8, wide_plain, "directory:").?);
     try t.expect(std.mem.indexOf(u8, wide_plain, "session:").? < std.mem.indexOf(u8, wide_plain, "/model").?);
-    try t.expect(std.mem.indexOf(u8, narrow, "piz") != null);
+    try t.expect(std.mem.indexOf(u8, narrow, "free-pi-cli") != null);
     try t.expect(cardInner(80) == 56);
     try t.expect(cardInner(40) == 36);
     try t.expect(wide.len != narrow.len);
@@ -806,14 +806,14 @@ test "welcome card renders two columns at 100 cols" {
             .{ .title = "refactor session store", .when = "2d · 8t" },
             .{ .title = "fix login flow", .when = "5d · 3t" },
         },
-        .tip = "piz -c 续载上次会话",
+        .tip = "free-pi-cli -c resumes the last session",
     };
     const out = try tui.formatWelcomeCard(a, info, 100);
     defer a.free(out);
     try t.expect(std.mem.indexOf(u8, out, "╭") != null);
     try t.expect(std.mem.indexOf(u8, out, "╰") != null);
     try t.expect(std.mem.indexOf(u8, out, "┴") != null); // 双栏分隔落到下沿
-    try t.expect(std.mem.indexOf(u8, out, "piz") != null);
+    try t.expect(std.mem.indexOf(u8, out, "free-pi-cli") != null);
     try t.expect(std.mem.indexOf(u8, out, "v0.1.0") != null);
     try t.expect(std.mem.indexOf(u8, out, "Welcome back!") != null);
     try t.expect(std.mem.indexOf(u8, out, "█") != null); // logo 块元素
@@ -827,8 +827,8 @@ test "welcome card renders two columns at 100 cols" {
     try t.expect(std.mem.indexOf(u8, out, "2d · 8t") != null);
     try t.expect(std.mem.indexOf(u8, out, "deepseek/flash") != null);
     try t.expect(std.mem.indexOf(u8, out, " Tip: ") != null);
-    try t.expect(std.mem.indexOf(u8, out, "piz -c 续载上次会话") != null);
-    try t.expect(std.mem.indexOf(u8, out, ANSI_BOLD ++ "piz") != null);
+    try t.expect(std.mem.indexOf(u8, out, "free-pi-cli -c resumes the last session") != null);
+    try t.expect(std.mem.indexOf(u8, out, ANSI_BOLD ++ "free-pi-cli") != null);
     const plain = try stripForTest(a, out);
     defer a.free(plain);
     var it = std.mem.splitScalar(u8, plain, '\n');
@@ -858,7 +858,7 @@ test "welcome card degrades to single column at 50 cols" {
         .model = "deepseek/flash",
         .provider = "deepseek",
         .recents = &.{.{ .title = "refactor session store", .when = "2d · 8t" }},
-        .tip = "!cmd 直跑 shell 并把输出喂给模型;!!cmd 只跑不喂",
+        .tip = "!cmd runs shell and feeds the output to the model; !!cmd runs without feeding",
     };
     const out = try tui.formatWelcomeCard(a, info, 50);
     defer a.free(out);
@@ -982,11 +982,11 @@ test "joinFit drops trailing segments then truncates" {
 test "picker moves, confirms, and stays exclusive" {
     const t = std.testing;
     const items = [_]PickerItem{
-        .{ .label = "yolo", .hint = "不询问", .value = "yolo" },
-        .{ .label = "ask", .hint = "危险工具先问", .value = "ask" },
+        .{ .label = "yolo", .hint = "never ask", .value = "yolo" },
+        .{ .label = "ask", .hint = "ask first", .value = "ask" },
         .{ .label = "read-only", .value = "read-only" },
     };
-    var p = try Picker.init(t.allocator, "permissions", "授权", &items, 0);
+    var p = try Picker.init(t.allocator, "permissions", "Authorization", &items, 0);
     defer p.deinit(t.allocator);
     try t.expectEqual(@as(usize, 0), p.sel);
     p.move(1);
@@ -1196,7 +1196,7 @@ test "measureBottom keeps a 3-row composer above the footer" {
     const ident = FooterIdent{
         .model = "deepseek/v4-flash",
         .think = "max",
-        .cwd = "~/桌面",
+        .cwd = "~/つて",
         .session = "1786748577703",
         .used = 12_000,
         .window = 128_000,
@@ -1236,7 +1236,7 @@ test "composer box closes and cursor stays on the inner row" {
     try t.expectEqual(@as(usize, 1), visibleCols("▎"));
     try t.expectEqual(@as(usize, 1), visibleCols("▸"));
     try t.expectEqual(@as(usize, 1), visibleCols("›"));
-    try t.expectEqual(@as(usize, 2), visibleCols("桌"));
+    try t.expectEqual(@as(usize, 2), visibleCols("つ"));
     try t.expectEqual(@as(usize, 2), visibleCols("🚀"));
     try t.expectEqual(@as(usize, 2), visibleCols("🤖"));
     try t.expectEqual(@as(usize, 79), composerBoxWidth(80));
@@ -1248,7 +1248,7 @@ test "composer box closes and cursor stays on the inner row" {
         defer t.allocator.free(empty);
         try expectComposerClosed(t.allocator, empty, cols);
 
-        const cjk = try paintComposerBox(t.allocator, "在~/桌面写点东西", cols, 1, 0);
+        const cjk = try paintComposerBox(t.allocator, "ふ~/つてへほまみ", cols, 1, 0);
         defer t.allocator.free(cjk);
         try expectComposerClosed(t.allocator, cjk, cols);
 
@@ -1265,7 +1265,7 @@ test "composer box closes and cursor stays on the inner row" {
         try ui.setFooterIdentity(.{
             .model = "deepseek/v4-flash",
             .think = "max",
-            .cwd = "~/桌面",
+            .cwd = "~/つて",
             .session = "1786748577703",
         });
         const idle = ui.measureBottom(0, false, &.{});
@@ -1292,8 +1292,8 @@ test "user and tool rows carry semantic bg bands; folded tail" {
     const t = std.testing;
     var ui = try Tui.init(t.allocator);
     defer ui.deinit();
-    try ui.appendUser("帮我看下这个 bug");
-    try ui.appendText("某去查日志。");
+    try ui.appendUser("むめもやゆよ bug");
+    try ui.appendText("らりるれろわ");
     try ui.appendTool("read", "src/main.zig");
     try ui.appendToolEnd("read", false, "one\ntwo\nthree\nfour\nfive");
     const out = try paintCellsForTest(t.allocator, &ui, 80);
@@ -1810,11 +1810,11 @@ test "modal picker: search filters items, confirm takes filtered" {
 test "maskSecret: bullets only, one per char, utf8-safe" {
     const t = std.testing;
     var buf: [128]u8 = undefined;
-    const m = tui.maskSecret(&buf, "sk-中12");
+    const m = tui.maskSecret(&buf, "sk-き12");
     // 6 字符(ASCII×5 + 中×1)→ 6 个 •
     try t.expectEqual(@as(usize, 6 * 3), m.len);
     try t.expect(std.mem.indexOf(u8, m, "sk") == null);
-    try t.expect(std.mem.indexOf(u8, m, "中") == null);
+    try t.expect(std.mem.indexOf(u8, m, "き") == null);
     var n: usize = 0;
     var it = std.mem.tokenizeSequence(u8, m, "\u{2022}");
     _ = &it;

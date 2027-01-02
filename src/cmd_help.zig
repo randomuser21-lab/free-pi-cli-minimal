@@ -6,52 +6,52 @@ const tui_mod = @import("tui");
 const slashName = tui_mod.slashName;
 
 pub const USAGE =
-    \\piz — pi 的 Zig 重写:极简终端编码 agent
+    \\free-pi-cli — Zig rewrite of pi: minimal terminal coding agent
     \\
-    \\用法:
-    \\  piz [目录] [选项]         交互模式
-    \\  piz -p "提示词" [选项]    一次性问答(print 模式)
-    \\  echo "提示词" | piz -p
+    \\Usage:
+    \\  free-pi-cli [dir] [options]        interactive mode
+    \\  free-pi-cli -p "prompt" [options]   one-shot Q&A (print mode)
+    \\  echo "prompt" | free-pi-cli -p
     \\
-    \\选项:
-    \\  -p, --print      print 模式,流式输出到 stdout
-    \\  -m, --model M    指定模型
-    \\      --provider P 指定 provider
-    \\  -n, --new        新会话(默认行为,每次启动都是新会话)
-    \\  -c, --continue   续载最近会话
-    \\  -t, --title T    新会话标题
-    \\  -r, --read-only  只读:危险工具直接拒
-    \\  -x, --execute    全权(默认):工具不询问
-    \\      --ask        危险工具先问(Codex on-request)
-    \\  -i, --input FILE 从文件读提示词(print 模式)
-    \\  -s, --session ID  恢复指定会话(id 或 sessions 清单序号;id 见退出提示、/sessions、-a)
-    \\  -a, --async       print 模式后台运行,立即返回会话 id 与日志路径
-    \\  -o, --output FMT  print 模式输出格式:text|json|jsonl(默认 text)
-    \\      --models     列出可用模型
-    \\      --           之后的参数不再当选项(提示词以 '-' 开头时用)
-    \\  login 子命令: piz login [provider] [api-key] | piz login --list
-    \\    (写 ~/.piz/auth.json;只收 API key,无 OAuth 订阅登录)
-    \\  logout 子命令: piz logout [provider] [--all]
-    \\    (清除 auth.json 凭据)
-    \\  doctor 子命令: piz doctor
-    \\  diff 子命令: piz diff
-    \\    (git status -sb 与 diff --stat,不需开启 git-awareness)
-    \\  log 子命令: piz log [n]
-    \\    (git log --oneline,默认 20 条,最多 50)
-    \\  branch 子命令: piz branch
-    \\    (当前分支与最近本地分支,不切换)
-    \\  usage 子命令: piz usage
-    \\    (token 台账汇总,与 /usage 同源)
-    \\  sessions 子命令: piz sessions
-    \\    (本目录的会话清单,与 /sessions 同源)
-    \\  memory 子命令: piz memory
-    \\    (查看跨会话 memory.md,与 /memory 同源)
-    \\  reload 子命令: piz reload
-    \\  -v, --version    版本
-    \\  -h, --help       帮助
+    \\Options:
+    \\  -p, --print      print mode, stream to stdout
+    \\  -m, --model M    model to use
+    \\      --provider P provider to use
+    \\  -n, --new        new session (default: every start is a new session)
+    \\  -c, --continue   resume the latest session
+    \\  -t, --title T    title for the new session
+    \\  -r, --read-only  read-only: dangerous tools are refused
+    \\  -x, --execute    full access (default): tools run without asking
+    \\      --ask        ask before dangerous tools (Codex on-request)
+    \\  -i, --input FILE read the prompt from a file (print mode)
+    \\  -s, --session ID resume a session (id or /sessions index; ids shown on exit, in /sessions, with -a)
+    \\  -a, --async      print mode in background; returns session id and log path immediately
+    \\  -o, --output FMT print output format: text|json|jsonl (default text)
+    \\      --models     list available models
+    \\      --           later args are not options (for prompts starting with '-')
+    \\  login subcommand: free-pi-cli login [provider] [api-key] | free-pi-cli login --list
+    \\    (writes ~/.piz/auth.json; API key only, no OAuth subscription login)
+    \\  logout subcommand: free-pi-cli logout [provider] [--all]
+    \\    (clears auth.json credentials)
+    \\  doctor subcommand: free-pi-cli doctor
+    \\  diff subcommand: free-pi-cli diff
+    \\    (git status -sb and diff --stat; no git-awareness needed)
+    \\  log subcommand: free-pi-cli log [n]
+    \\    (git log --oneline, default 20, max 50)
+    \\  branch subcommand: free-pi-cli branch
+    \\    (current branch and recent local branches; does not switch)
+    \\  usage subcommand: free-pi-cli usage
+    \\    (token ledger summary, same source as /usage)
+    \\  sessions subcommand: free-pi-cli sessions
+    \\    (sessions in this folder, same source as /sessions)
+    \\  memory subcommand: free-pi-cli memory
+    \\    (cross-session memory.md, same source as /memory)
+    \\  reload subcommand: free-pi-cli reload
+    \\  -v, --version    version
+    \\  -h, --help       help
     \\
-    \\配置:~/.piz/settings.json、auth.json、models.json
-    \\环境变量:PIZ_DIR、PIZ_PROVIDER、PIZ_MODEL、<PROVIDER>_API_KEY、OPPI_BASH_TIMEOUT、OPPI_MAX_OUTPUT_CHARS、OPPI_OUTPUT_DIR
+    \\Config: ~/.piz/settings.json, auth.json, models.json
+    \\Env: PIZ_DIR, PIZ_PROVIDER, PIZ_MODEL, <PROVIDER>_API_KEY, OPPI_BASH_TIMEOUT, OPPI_MAX_OUTPUT_CHARS, OPPI_OUTPUT_DIR
     \\
 ;
 
@@ -77,13 +77,13 @@ pub fn welcomeNote(alloc: std.mem.Allocator, n_msgs: usize, title: ?[]const u8) 
 
 /// 开场卡下挂的轮换 Tip 池:只写真功能(omp "Tip: Did you know?" 位)。
 pub const WELCOME_TIPS = [_][]const u8{
-    "piz -c 续载上次会话;piz -s <id> 恢复指定会话(id 见 /sessions)",
-    "!cmd 直跑 shell 并把输出喂给模型;!!cmd 只跑不喂",
-    "@./path 把文件嵌进提示词,输入 @ 后 Tab 补全路径",
-    "/compact 让模型总结压缩上下文;/undo 撤上一轮",
-    "? 空输入时开快捷键浮层;Ctrl+T 折叠思考与工具输出",
-    "/export 把整段对话导出成 HTML;/copy 复制上条回复",
-    "/resume 弹出本目录会话切换器;/title 给当前会话起名",
+    "free-pi-cli -c resumes your last session; -s <id> restores one (see /sessions)",
+    "!cmd runs shell and feeds the output to the model; !!cmd runs without feeding",
+    "@./path embeds a file in your prompt; Tab completes paths after @",
+    "/compact summarizes and shrinks the context; /undo drops the last turn",
+    "? on empty input opens shortcuts; Ctrl+T folds thinking and tool output",
+    "/export saves the conversation as HTML; /copy copies the last reply",
+    "/resume picks a session in this folder; /title names the current session",
 };
 
 pub fn tildePath(alloc: std.mem.Allocator, abs: []const u8) ![]u8 {
@@ -326,7 +326,7 @@ test "writeCatalogJson lists unique slash names" {
 test "USAGE lists print and login without removed commands" {
     const t = std.testing;
     try t.expect(std.mem.indexOf(u8, USAGE, "--print") != null);
-    try t.expect(std.mem.indexOf(u8, USAGE, "piz login") != null);
+    try t.expect(std.mem.indexOf(u8, USAGE, "free-pi-cli login") != null);
     try t.expect(std.mem.indexOf(u8, USAGE, "piz web") == null);
     try t.expect(std.mem.indexOf(u8, USAGE, "piz pkg") == null);
     try t.expect(std.mem.indexOf(u8, USAGE, "--plugin") == null);

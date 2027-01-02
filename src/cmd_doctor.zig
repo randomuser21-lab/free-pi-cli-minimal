@@ -22,7 +22,7 @@ pub fn format(alloc: std.mem.Allocator, info: Info) ![]u8 {
     var aw = std.Io.Writer.Allocating.init(alloc);
     errdefer aw.deinit();
     const w = &aw.writer;
-    try w.print("piz doctor v{s}\n", .{info.version});
+    try w.print("free-pi-cli doctor v{s}\n", .{info.version});
     try w.print("cwd          {s}\n", .{info.cwd});
     if (util.configDir(alloc)) |cfg| {
         try w.print("config       {s}\n", .{cfg});
@@ -53,7 +53,7 @@ test "format lists cwd and web search" {
     defer arena.deinit();
     const a = arena.allocator();
     const out = try format(a, .{ .version = "0.1.0", .cwd = "/tmp" });
-    try t.expect(std.mem.indexOf(u8, out, "piz doctor v0.1.0") != null);
+    try t.expect(std.mem.indexOf(u8, out, "free-pi-cli doctor v0.1.0") != null);
     try t.expect(std.mem.indexOf(u8, out, "cwd          /tmp") != null);
     try t.expect(std.mem.indexOf(u8, out, "web search") != null);
 }

@@ -335,7 +335,7 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
         var ww = std.Io.Writer.Allocating.init(app.alloc);
         defer ww.deinit();
         const w = &ww.writer;
-        if (is_export) try w.writeAll("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>piz session</title></head><body>");
+        if (is_export) try w.writeAll("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>free-pi-cli session</title></head><body>");
         for (app.agent.messages.items) |m| {
             const role = m.role;
             const body = std.mem.replaceOwned(u8, app.alloc, m.content, "&", "&amp;") catch continue;
@@ -350,18 +350,18 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
         }
         if (is_export) try w.writeAll("</body></html>\n");
         if (is_export) {
-            const fname = "piz-export.html";
+            const fname = "free-pi-cli-export.html";
             std.Io.Dir.cwd().writeFile(util.io, .{ .sub_path = fname, .data = ww.written() }) catch {
                 tuiNote(app, "\x1b[31m", "export failed");
                 return true;
             };
-            tuiNote(app, "\x1b[2m", "exported to piz-export.html");
+            tuiNote(app, "\x1b[2m", "exported to free-pi-cli-export.html");
         } else {
             if (main_mod.copyToClipboard(app.alloc, ww.written())) {
                 tuiNote(app, "\x1b[2m", "session copied to clipboard");
             } else {
                 tuiNote(app, "\x1b[31m", "no clipboard tool (wl-copy/xclip); /tmp fallback");
-                std.Io.Dir.cwd().writeFile(util.io, .{ .sub_path = "/tmp/piz-dump.txt", .data = ww.written() }) catch |err| util.debugCatch("dump.file", err);
+                std.Io.Dir.cwd().writeFile(util.io, .{ .sub_path = "/tmp/free-pi-cli-dump.txt", .data = ww.written() }) catch |err| util.debugCatch("dump.file", err);
             }
         }
         return true;
@@ -574,7 +574,7 @@ pub fn dispatch(tui: *tui_mod.Tui, app: *App, cmd: []const u8) anyerror!bool {
         const tail = std.mem.trim(u8, it.rest(), " ");
         // /login <name> --oauth:订阅指路 web
         if (std.mem.eql(u8, tail, "--oauth")) {
-            tuiNote(app, "\x1b[2m", "订阅/OAuth 走 piz web → Settings → Account(CLI/TUI 只存 API key)");
+            tuiNote(app, "\x1b[2m", "subscriptions/OAuth go through the web UI → Settings → Account (CLI/TUI only stores API keys)");
             return true;
         }
         // /login <name> [--apikey]:掩码输入;OAuth 可用的先分流凭据方式

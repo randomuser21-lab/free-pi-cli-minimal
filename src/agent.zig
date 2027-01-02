@@ -377,7 +377,7 @@ fn salvageText(
     if (result.text.len > 0 or output.len == 0) return;
     const text = std.fmt.allocPrint(
         alloc,
-        "(模型未给出结论,以下是最后一次 {s} 的原始输出)\n\n{s}",
+        "(the model gave no conclusion; raw output of the last {s} follows)\n\n{s}",
         .{ tool_name, output },
     ) catch return;
     result.text = text;

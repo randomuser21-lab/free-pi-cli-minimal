@@ -125,9 +125,9 @@ test "classifyCsi arrows and delete" {
     try t.expectEqual(CsiKey.page_up, classifyCsi("5", '~'));
 }
 
-test "utf8PrevLen walks back a CJK scalar" {
+test "utf8PrevLen walks back a wide scalar" {
     const t = std.testing;
-    const s = "中";
+    const s = "き";
     try t.expectEqual(s.len, utf8PrevLen(s, s.len));
     try t.expectEqual(@as(usize, 1), utf8LenAt("a", 0));
 }

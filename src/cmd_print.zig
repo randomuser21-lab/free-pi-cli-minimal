@@ -128,7 +128,7 @@ fn printOnMessage(ctx: ?*anyopaque, msg: *const ai.Message) void {
     const sess: *sessionmod.Session = @ptrCast(@alignCast(ctx orelse return));
     sess.saveMessage(msg) catch |e| {
         if (print_save_warned.swap(true, .acq_rel)) return;
-        std.debug.print("piz: session save failed ({s})\n", .{@errorName(e)});
+        std.debug.print("free-pi-cli: session save failed ({s})\n", .{@errorName(e)});
     };
 }
 
@@ -142,7 +142,7 @@ pub fn runPrint(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []const u8, 
     // 与交互模式同一语义:默认新会话(一次性问答);-c 续载,-s 指定,-t 起名
     var sess = if (opts.session_id) |id| blk: {
         const found = (try sessionmod.Session.findByIdOrIndex(alloc, abs_cwd, id)) orelse {
-            std.debug.print("piz: session '{s}' not found in {s}\n", .{ id, abs_cwd });
+            std.debug.print("free-pi-cli: session '{s}' not found in {s}\n", .{ id, abs_cwd });
             std.process.exit(1);
         };
         break :blk found;
@@ -167,7 +167,7 @@ pub fn runPrint(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cwd: []const u8, 
     if (approval == .read_only) agent.read_only = true;
     if (approval == .ask) agent.cbs.on_require_permission = printDenyAsk;
     if (agent.key == null) {
-        std.debug.print("piz: no API key for provider '{s}'. Set ~/.piz/auth.json, models.json apiKey, or env.\n", .{agent.provider.name});
+        std.debug.print("free-pi-cli: no API key for provider '{s}'. Set ~/.piz/auth.json, models.json apiKey, or env.\n", .{agent.provider.name});
         std.process.exit(1);
     }
     const loaded = try sess.loadMessages();
@@ -308,7 +308,7 @@ fn printOnToolEnd(ctx: ?*anyopaque, name: []const u8, is_error: bool, summary: [
 fn printOnNotice(ctx: ?*anyopaque, text: []const u8) anyerror!void {
     _ = ctx;
     var buf: [640]u8 = undefined;
-    const s = std.fmt.bufPrint(&buf, "\x1b[2m  piz  {s}\x1b[0m\n", .{util.clampUtf8(text, 512)}) catch return;
+    const s = std.fmt.bufPrint(&buf, "\x1b[2m  free-pi-cli  {s}\x1b[0m\n", .{util.clampUtf8(text, 512)}) catch return;
     writeLocked(std.Io.File.stderr(), s);
 }
 
@@ -332,7 +332,7 @@ fn printOnSubagent(ctx: ?*anyopaque, idx: usize, kind: agentmod.SubagentEvent, t
         .tool_start => "tool",
         .tool_done => "ok",
         .tool_failed => "err",
-        .notice => "piz",
+        .notice => "free-pi-cli",
         .finished => "done",
         else => "-",
     };
@@ -458,7 +458,7 @@ test "async argv inserts session flags before dashdash" {
 /// -a 异步:建新会话 → spawn 自身(去 -a,加 -s <id> -n) → 立即返回。
 pub fn runAsync(alloc: std.mem.Allocator, cwd: []const u8, prompt: []const u8, orig_args: []const []const u8) !void {
     if (prompt.len == 0) {
-        std.debug.print("piz: -a requires a prompt (argument or -i file)\n", .{});
+        std.debug.print("free-pi-cli: -a requires a prompt (argument or -i file)\n", .{});
         std.process.exit(1);
     }
     const abs_cwd = std.process.currentPathAlloc(util.io, alloc) catch cwd;
@@ -472,7 +472,7 @@ pub fn runAsync(alloc: std.mem.Allocator, cwd: []const u8, prompt: []const u8, o
     const cfg_dir = try util.configDir(alloc);
     const logs_dir = try util.joinPath(alloc, cfg_dir, "logs");
     std.Io.Dir.cwd().createDirPath(util.io, logs_dir) catch |err| util.debugCatch("print.logs", err);
-    const log_path = try std.fmt.allocPrint(alloc, "{s}/piz-{s}.log", .{ logs_dir, id });
+    const log_path = try std.fmt.allocPrint(alloc, "{s}/free-pi-cli-{s}.log", .{ logs_dir, id });
     var logf = try std.Io.Dir.cwd().createFile(util.io, log_path, .{ .truncate = true, .permissions = @enumFromInt(0o600) });
     defer logf.close(util.io);
 
@@ -488,6 +488,6 @@ pub fn runAsync(alloc: std.mem.Allocator, cwd: []const u8, prompt: []const u8, o
         .expand_arg0 = .expand,
     });
     _ = child;
-    std.debug.print("async: session {s} started — resume with: piz -s {s} -p \"...\"\nlog: {s}\n", .{ id, id, log_path });
+    std.debug.print("async: session {s} started — resume with: free-pi-cli -s {s} -p \"...\"\nlog: {s}\n", .{ id, id, log_path });
     std.process.exit(0);
 }

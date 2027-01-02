@@ -176,7 +176,7 @@ pub fn formatBranch(alloc: std.mem.Allocator, cwd: []const u8) ![]u8 {
 }
 
 fn scratchPath(a: std.mem.Allocator, tag: []const u8) ![]u8 {
-    const path = try std.fmt.allocPrint(a, "/tmp/piz-{s}-{d}", .{ tag, std.Thread.getCurrentId() });
+    const path = try std.fmt.allocPrint(a, "/tmp/free-pi-cli-{s}-{d}", .{ tag, std.Thread.getCurrentId() });
     std.Io.Dir.cwd().createDirPath(util.io, path) catch return error.SkipZigTest;
     return path;
 }

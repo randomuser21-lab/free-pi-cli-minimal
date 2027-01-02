@@ -25,11 +25,11 @@ pub fn deriveTitle(alloc: std.mem.Allocator, text: []const u8) ?[]const u8 {
             if (rest.len > 0) {
                 raw = rest;
             } else {
-                if (std.mem.eql(u8, cmd, "doctor")) return alloc.dupe(u8, "诊断环境与依赖") catch null;
-                if (std.mem.eql(u8, cmd, "diff")) return alloc.dupe(u8, "工作区变更比对") catch null;
-                if (std.mem.eql(u8, cmd, "log")) return alloc.dupe(u8, "系统执行日志") catch null;
-                if (std.mem.eql(u8, cmd, "usage")) return alloc.dupe(u8, "Token开销统计") catch null;
-                if (std.mem.eql(u8, cmd, "jobs")) return alloc.dupe(u8, "后台任务列表") catch null;
+                if (std.mem.eql(u8, cmd, "doctor")) return alloc.dupe(u8, "diagnostics") catch null;
+                if (std.mem.eql(u8, cmd, "diff")) return alloc.dupe(u8, "workspace diff") catch null;
+                if (std.mem.eql(u8, cmd, "log")) return alloc.dupe(u8, "system log") catch null;
+                if (std.mem.eql(u8, cmd, "usage")) return alloc.dupe(u8, "token usage") catch null;
+                if (std.mem.eql(u8, cmd, "jobs")) return alloc.dupe(u8, "background jobs") catch null;
                 return alloc.dupe(u8, cmd) catch null;
             }
         }
@@ -209,7 +209,7 @@ pub fn saveWeb(alloc: std.mem.Allocator, cwd: []const u8, name: []const u8, mode
 }
 
 /// loadWeb 在超大文件上插入的折叠提示。saveWebTs 见到它就禁止当 undo 整文件重写。
-pub const WEB_FOLD_NOTICE = "[会话历史折叠] 当前上下文仅含本会话近尾内容(前文未载入,完整历史在会话文件中)。如需完整历史重新载入,请直接引用旧会话。";
+pub const WEB_FOLD_NOTICE = "[session history folded] This context only contains the tail of this session (earlier history was not loaded; the full history is in the session file). To reload the full history, reference the old session directly.";
 
 /// 折叠窗口下的保存参数:in-memory 只是尾窗,不能按 messages.len < count0 当 undo。
 pub const SaveWebWindow = struct {
@@ -223,7 +223,7 @@ pub const SaveWebWindow = struct {
 fn looksFolded(messages: []const ai.Message) bool {
     if (messages.len == 0) return false;
     const m = messages[0];
-    return std.mem.eql(u8, m.role, "system") and std.mem.startsWith(u8, m.content, "[会话历史折叠]");
+    return std.mem.eql(u8, m.role, "system") and std.mem.startsWith(u8, m.content, "[session history folded]");
 }
 
 /// saveWeb 带显式更新时间(毫秒粒度)。v2:常规路径追加(只写新消息),
@@ -1449,7 +1449,7 @@ pub const Session = struct {
             var anchored = std.array_list.Managed(ai.Message).init(self.alloc);
             try anchored.append(.{
                 .role = "system",
-                .content = try std.fmt.allocPrint(self.alloc, "[会话历史折叠] 当前上下文仅含本会话近尾内容(前文未载入,完整历史在会话文件中)。如需完整历史重新载入,请直接引用旧会话。", .{}),
+                .content = try std.fmt.allocPrint(self.alloc, "[session history folded] This context only contains the tail of this session (earlier history was not loaded; the full history is in the session file). To reload the full history, reference the old session directly.", .{}),
             });
             try anchored.appendSlice(out.items);
             out = anchored;

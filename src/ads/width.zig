@@ -217,10 +217,10 @@ test "ascii width" {
 }
 
 test "CJK and emoji are two cells" {
-    try std.testing.expectEqual(@as(usize, 2), visibleWidth("界"));
-    try std.testing.expectEqual(@as(usize, 4), visibleWidth("漢字"));
+    try std.testing.expectEqual(@as(usize, 2), visibleWidth("あ"));
+    try std.testing.expectEqual(@as(usize, 4), visibleWidth("いう"));
     try std.testing.expectEqual(@as(usize, 2), visibleWidth("🚀"));
-    try std.testing.expectEqual(@as(usize, 6), visibleWidth("界界界"));
+    try std.testing.expectEqual(@as(usize, 6), visibleWidth("あああ"));
 }
 
 test "ANSI escapes are zero width" {
@@ -239,9 +239,9 @@ test "truncate fits width" {
     try std.testing.expectEqualStrings("hell…", s2);
     try std.testing.expect(visibleWidth(s2) <= 5);
 
-    const s3 = try truncateToWidth(a, "界界界", 5, "…");
+    const s3 = try truncateToWidth(a, "あああ", 5, "…");
     defer a.free(s3);
-    try std.testing.expectEqualStrings("界界…", s3);
+    try std.testing.expectEqualStrings("ああ…", s3);
     try std.testing.expect(visibleWidth(s3) <= 5);
 }
 

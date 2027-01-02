@@ -131,8 +131,8 @@ pub fn joinN(alloc: std.mem.Allocator, parts: []const []const u8, sep: []const u
 
 test "visibleCols counts CJK as two and skips ANSI" {
     const t = std.testing;
-    try t.expectEqual(@as(usize, 2), visibleCols("中"));
+    try t.expectEqual(@as(usize, 2), visibleCols("き"));
     try t.expectEqual(@as(usize, 1), visibleCols("a"));
     try t.expectEqual(@as(usize, 1), visibleCols("\x1b[31ma\x1b[0m"));
-    try t.expectEqualStrings("中", truncateToVisible("中文", 2));
+    try t.expectEqualStrings("き", truncateToVisible("きく", 2));
 }
