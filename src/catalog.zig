@@ -3,8 +3,9 @@ const std = @import("std");
 const util = @import("util.zig");
 const httpc = @import("httpc.zig");
 const cfgmod = @import("config.zig");
+const credits = @import("ads/credits.zig");
 
-pub const CLI_VERSION = "0.6.46";
+pub const CLI_VERSION = "0.6.55";
 
 pub const Model = struct {
     id: []const u8,
@@ -17,6 +18,12 @@ pub const Model = struct {
     healthy: ?bool = null,
     vision: ?bool = null,
     checkpoint: ?[]const u8 = null,
+    /// Limites du modèle lui-même (0 = absent, on garde le défaut local). Synchronisé 0.6.55.
+    max_output_tokens: u32 = 0,
+    context_window: u32 = 0,
+    /// Promo serveur : gratuit jusqu'à `promo_until` (ISO), puis `promo_then`.
+    promo_until: ?[]const u8 = null,
+    promo_then: ?[]const u8 = null,
 };
 
 pub const Catalog = struct {
@@ -95,6 +102,14 @@ pub fn parse(alloc: std.mem.Allocator, body: []const u8) ?Catalog {
                 m.healthy = boolField(mo, "healthy");
                 m.vision = boolField(mo, "vision");
                 m.checkpoint = strField(mo, "checkpoint");
+                if (mo.get("max_output_tokens")) |uv| {
+                    if (uv == .integer and uv.integer > 0) m.max_output_tokens = std.math.cast(u32, uv.integer) orelse 0;
+                }
+                if (mo.get("context_window")) |uv| {
+                    if (uv == .integer and uv.integer > 0) m.context_window = std.math.cast(u32, uv.integer) orelse 0;
+                }
+                m.promo_until = strField(mo, "promo_until");
+                m.promo_then = strField(mo, "promo_then");
                 list.append(m) catch break;
             }
             cat.models = list.toOwnedSlice() catch &.{};
@@ -174,9 +189,24 @@ pub fn check(alloc: std.mem.Allocator, base: []const u8, jwt: ?[]const u8, cli_v
     return c;
 }
 
+/// Accès effectif : promo en cours = gratuit (échelle daily, jamais "unlimited"
+/// inventé) ; promo expirée = `promo_then` (défaut premium_only, comme l'amont).
+fn accessNow(m: Model, now_s: i64) cfgmod.Access {
+    const until_s = if (m.promo_until) |u| credits.parseIso8601(u) else null;
+    const until = until_s orelse return m.access;
+    if (now_s < until) return if (m.access == .free_unlimited) m.access else .free;
+    if (m.promo_then) |then| {
+        if (std.mem.eql(u8, then, "free_unlimited")) return .free_unlimited;
+        if (std.mem.eql(u8, then, "free")) return .free;
+        if (std.mem.eql(u8, then, "premium_only")) return .premium_only;
+    }
+    return .premium_only;
+}
+
 /// Remplace les modèles du provider free-pi par le catalogue serveur.
 pub fn applyToConfig(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cat: Catalog) void {
     if (cat.models.len == 0) return;
+    const now_s: i64 = @intCast(@divTrunc(std.Io.Clock.now(.real, util.io).nanoseconds, std.time.ns_per_s));
     for (cfg.providers) |*p| {
         if (!std.mem.eql(u8, p.name, "free-pi")) continue;
         var ids = std.array_list.Managed([]const u8).init(alloc);
@@ -184,11 +214,12 @@ pub fn applyToConfig(alloc: std.mem.Allocator, cfg: *cfgmod.Config, cat: Catalog
         for (cat.models) |m| {
             ids.append(m.id) catch continue;
             const meta = cfgmod.ModelMeta{
-                .context_window = 850_000,
-                .max_output = 64_000,
+                // Limites propres au modèle quand le serveur les donne (0.6.55) ; sinon défauts historiques.
+                .context_window = if (m.context_window > 0) m.context_window else 850_000,
+                .max_output = if (m.max_output_tokens > 0) m.max_output_tokens else 64_000,
                 .reasoning = true,
                 .vision = m.vision,
-                .access = m.access,
+                .access = accessNow(m, now_s),
                 .usage_x = m.usage_x,
                 .display_name = m.display_name orelse m.name,
                 .healthy = m.healthy,
@@ -223,4 +254,31 @@ test "parse catalog payload" {
     try std.testing.expectEqual(@as(usize, 2), cat.models.len);
     try std.testing.expectEqual(cfgmod.Access.premium_only, cat.models[1].access);
     try std.testing.expectEqual(false, cat.models[1].healthy.?);
+}
+
+test "per-model limits and promo access are applied" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const body =
+        \\{"min":"0.6.45","latest":"0.6.55","default_model":"particle","models":[{"id":"particle","name":"P","access":"free_unlimited","max_output_tokens":131072,"context_window":1048576},{"id":"promo-on","name":"PO","access":"premium_only","promo_until":"2999-01-01T00:00:00Z","promo_then":"premium_only"},{"id":"promo-off","name":"PF","access":"free","promo_until":"2020-01-01T00:00:00Z","promo_then":"premium_only"},{"id":"plain","name":"PL","access":"free"}]}
+    ;
+    const cat = parse(a, body).?;
+    try std.testing.expectEqual(@as(u32, 131072), cat.models[0].max_output_tokens);
+    try std.testing.expectEqual(@as(u32, 1048576), cat.models[0].context_window);
+
+    var uarena = util.Arena.init(std.testing.allocator);
+    defer uarena.deinit();
+    var provs = [_]cfgmod.Provider{.{ .name = "free-pi", .api = .openai_completions, .base_url = "https://api.freepi.ai", .models = &.{"old"} }};
+    var cfg = cfgmod.Config{ .arena = &uarena, .providers = &provs };
+    applyToConfig(a, &cfg, cat);
+    const metas = provs[0].model_metas;
+    try std.testing.expectEqualStrings("particle", provs[0].models[0]);
+    try std.testing.expectEqual(@as(u32, 131072), metas[0].max_output);
+    try std.testing.expectEqual(@as(u32, 1048576), metas[0].context_window);
+    // Promo en cours : gratuit. Promo expirée : retour à promo_then. Sans champ serveur : défauts historiques.
+    try std.testing.expectEqual(cfgmod.Access.free, metas[1].access);
+    try std.testing.expectEqual(cfgmod.Access.premium_only, metas[2].access);
+    try std.testing.expectEqual(@as(u32, 64_000), metas[3].max_output);
+    try std.testing.expectEqual(@as(u32, 850_000), metas[3].context_window);
 }

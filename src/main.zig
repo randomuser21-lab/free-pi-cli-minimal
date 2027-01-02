@@ -23,7 +23,7 @@ const app_views = @import("app_views.zig");
 const app_worker = @import("app_worker.zig");
 const runopts = @import("runopts.zig");
 
-pub const VERSION = "0.6.46";
+pub const VERSION = "0.6.55";
 
 const StatusRow = struct {
     version: []const u8,
